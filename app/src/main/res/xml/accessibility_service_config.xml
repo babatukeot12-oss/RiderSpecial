@@ -5,5 +5,5 @@
     android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows|flagReportViewIds|flagIncludeNotImportantViews"
     android:canPerformGestures="true"
     android:canRetrieveWindowContent="true"
-    android:description="Captain Smart Pro Auto Accept"
+    android:description="@string/captain_smart_pro_acc_desc"
     android:notificationTimeout="0" />
