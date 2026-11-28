@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -22,11 +23,13 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.MediaStore
 import android.provider.Settings
 import android.speech.RecognitionListener
@@ -35,6 +38,7 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.text.InputType
+import android.text.TextUtils
 import android.util.Base64
 import android.view.Gravity
 import android.view.View
@@ -106,7 +110,7 @@ class MainActivity : Activity() {
 
     private val currentAppVersionCode = 2
     private val adminPassport = "dinakeot1990"
-    private var configurableTrialDays = 30L
+    private var configurableTrialDays = 3L
 
     private var plan1MonthPrice = 49
     private var plan2MonthPrice = 70
@@ -115,7 +119,7 @@ class MainActivity : Activity() {
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
-    private var selectedLang = "EN" // "EN", "HI", "AS"
+    private var selectedLang = "HI" // "EN", "HI", "AS"
     private var onNextTtsDone: (() -> Unit)? = null
 
     private var speechRecognizer: SpeechRecognizer? = null
@@ -132,9 +136,9 @@ class MainActivity : Activity() {
     private var updateDeadlineMillis = 0L
 
     private var broadcastMessage = ""
-    private var customQrTitle = "SBI / Rider Payment QR"
+    private var customQrTitle = "UPI / Rider Payment QR"
     private var customQrBase64 = ""
-    private var sbiUpiId = "9954681428@sbi"
+    private var sbiUpiId = "9954681428@naviaxis"
     private var payeeName = "Dina Keot"
 
     private var updateEnabledFlag = false
@@ -147,6 +151,7 @@ class MainActivity : Activity() {
     private val reqEngineLocationPerm = 4092
     private val reqAudioPerm = 4093
     private var lastNotifiedMsgKey = ""
+    private var lowBatteryAlertSpoken = false
 
     private var latestLat: Double? = null
     private var latestLng: Double? = null
@@ -237,7 +242,7 @@ class MainActivity : Activity() {
         startRiderMessageWatcher(ctx)
 
         val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
-        selectedLang = prefs.getString("app_lang", "EN") ?: "EN"
+        selectedLang = prefs.getString("app_lang", "HI") ?: "HI"
 
         tts = TextToSpeech(ctx) { status ->
             if (status == TextToSpeech.SUCCESS) {
@@ -268,6 +273,79 @@ class MainActivity : Activity() {
             ?: "unknown_device"
 
         loadAndStart(ctx, hardwareId)
+    }
+
+    private fun getBatteryStatusInfo(ctx: Context): Pair<Int, Boolean> {
+        return try {
+            val intent = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+            val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+            val pct = if (level >= 0 && scale > 0) ((level * 100f) / scale).toInt() else 100
+            val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
+            Pair(pct.coerceIn(0, 100), isCharging)
+        } catch (_: Exception) {
+            Pair(100, false)
+        }
+    }
+
+    private fun isIgnoringBatteryOptimizations(ctx: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                val pm = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
+                pm.isIgnoringBatteryOptimizations(ctx.packageName)
+            } catch (_: Exception) {
+                false
+            }
+        } else {
+            true
+        }
+    }
+
+    private fun openBatterySettingsScreen(ctx: Context) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !isIgnoringBatteryOptimizations(ctx)) {
+                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                    data = Uri.parse("package:${ctx.packageName}")
+                }
+                ctx.startActivity(intent)
+                return
+            }
+        } catch (_: Exception) {
+        }
+        try {
+            val appDetails = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.parse("package:${ctx.packageName}")
+            }
+            ctx.startActivity(appDetails)
+        } catch (_: Exception) {
+            try {
+                ctx.startActivity(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS))
+            } catch (_: Exception) {
+                Toast.makeText(ctx, "Open Phone Settings > Battery > Captain Smart Pro > No restrictions", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun isAccessibilityEnabledForThisApp(ctx: Context): Boolean {
+        if (AutoAcceptService.isServiceRunning()) return true
+        return try {
+            val expected = "${ctx.packageName}/${AutoAcceptService::class.java.name}"
+            val enabledServices = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
+            val splitter = TextUtils.SimpleStringSplitter(':')
+            splitter.setString(enabledServices)
+            while (splitter.hasNext()) {
+                val component = splitter.next()
+                if (component.equals(expected, ignoreCase = true) ||
+                    component.equals("${ctx.packageName}/.AutoAcceptService", ignoreCase = true)
+                ) {
+                    return true
+                }
+            }
+            false
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun cleanRiderId(rawId: String): String {
@@ -824,18 +902,16 @@ class MainActivity : Activity() {
                 q.contains("किराया") || q.contains("फेयर") || q.contains("fare") || q.contains("अमाउंट") || q.contains("ऑफ") ->
                 "पिकअप, ड्रॉप और किराया तीनों ऑफ रहने और ऑटो एक्सेप्ट ऑन रहने पर दूरी या किराए की कोई रोक नहीं लगती। जब कोई नियम ऑन रहता है, तो उसी तय सीमा के अनुसार नियम काम करता है।"
             q.contains("इंजन") || q.contains("engine") || q.contains("लोकेशन") || q.contains("gps") || q.contains("location") ->
-                "ऊपर दाएँ कोने के तीन डॉट मेनू से एक्टिवेट इंजन दबाएं, और फ़ोन में लोकेशन व जीपीएस चालू रखें। इससे आपकी लाइव लोकेशन अपडेट होती है और शेयर लाइव लोकेशन से परिवार या दोस्त को लिंक भेज सकते हैं।"
+                "ऊपर दाएँ कोने के तीन डॉट मेनू से एक्टिवेट इंजन दबाएं, और फ़ोन में लोकेशन व जीपीएस चालू रखें। इससे आपकी लाइव लोकेशन अपडेट होती है।"
             q.contains("स्क्रीनशॉट") || q.contains("screenshot") || q.contains("गैलरी") || q.contains("gallery") ||
                 q.contains("एक्सेसिबिलिटी") || q.contains("accessibility") ->
-                "फ़ोन की एक्सेसिबिलिटी सेटिंग्स ऑन रखना ज़रूरी है ताकि स्क्रीनशॉट क्लिक हो सके और आपकी गैलरी में सेव हो सके।"
+                "फ़ोन की एक्सेसिबिलिटी में Downloaded apps के अंदर Captain Smart Pro ऑन रखना ज़रूरी है ताकि ऑर्डर तुरंत ऑटो एक्सेप्ट हो सके।"
+            q.contains("बैटरी") || q.contains("battery") ->
+                "बैटरी सेटिंग्स में ऐप को No restrictions पर रखें और कम बैटरी होने पर समय पर चार्ज करें।"
             q.contains("पार्सल") || q.contains("parcel") ->
                 "पार्सल बटन ऑन रखने पर केवल पार्सल मोड सक्रिय रहता है, और सामान्य काम के लिए आप इसे ऑफ रख सकते हैं।"
-            q.contains("भाषा") || q.contains("language") || q.contains("हिंदी") || q.contains("असमिया") ->
-                "ऊपर तीन डॉट मेनू में जाकर लैंग्वेज चुनें, वहाँ से आप इंग्लिश, हिन्दी या असमिया भाषा चुन सकते हैं।"
-            q.contains("चैट") || q.contains("chat") || q.contains("एडमिन") || q.contains("admin") || q.contains("फोटो") ->
-                "तीन डॉट मेनू के लाइव चैट से आप एडमिन को मैसेज और फ़ोटो भेज सकते हैं। ज़रूरत पड़ने पर एडमिन आपसे संपर्क करेंगे।"
             else ->
-                "आपका सवाल सुना गया। इस ऐप में पिकअप, ड्रॉप और किराए के ऑन-ऑफ़ स्विच और मान सेट करके सेव करें, ऊपर तीन डॉट मेनू से इंजन एक्टिव करें और लोकेशन व एक्सेसिबिलिटी चालू रखें।"
+                "आपका सवाल सुना गया। ऊपर तीन डॉट मेनू से इंजन एक्टिव करें, Downloaded apps में Accessibility ऑन रखें और बैटरी परमिशन दें।"
         }
     }
 
@@ -1395,7 +1471,7 @@ class MainActivity : Activity() {
         try {
             ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         } catch (_: Exception) {
-            Toast.makeText(ctx, "Open Phone Settings > Accessibility", Toast.LENGTH_LONG).show()
+            Toast.makeText(ctx, "Open Phone Settings > Accessibility > Downloaded apps", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -1442,7 +1518,7 @@ class MainActivity : Activity() {
         AlertDialog.Builder(ctx)
             .setTitle(tr("🌐 Select Language", "🌐 भाषा चुनें", "🌐 ভাষা বাছনি কৰক"))
             .setSingleChoiceItems(options, currentIdx) { dialog, which ->
-                val chosen = codes.getOrElse(which) { "EN" }
+                val chosen = codes.getOrElse(which) { "HI" }
                 selectedLang = chosen
                 applyTtsLanguageAndSoftVoice()
                 ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
@@ -1468,65 +1544,29 @@ class MainActivity : Activity() {
             en = """
 Captain Smart Pro — Companion for Every Rider
 
-Dear Rider Brothers,
-Respect and salutation to every captain working hard across weather, traffic, and daily challenges to support family and dreams. Captain Smart Pro is designed to make your daily work smooth, clear, and organized—whether you ride Bike, Auto, Cab, E-Rickshaw, EV Scooty, Scooty, or Go-Go.
+1. Downloaded Apps Accessibility & 0.00s Auto Accept
+• Open Settings > Accessibility > Downloaded apps > Captain Smart Pro and turn it ON.
+• Turn ON Engine from ⋮ menu and tap AUTO ACCEPT ON for fast order click + voice alert.
 
-1. How Rules Work (Pickup, Drop, Fare & Auto Accept)
-• Pickup Distance (Km), Drop Distance (Km), and Ride Amount / Fare (₹) each have their editable value box and On/Off switch right alongside.
-• When a rule is ON, the app checks according to that set distance or fare limit.
-• When Pickup, Drop, and Ride Amount / Fare are all OFF and Auto Accept is ON, there is no distance or fare filter restriction.
-• Always tap SAVE RIDER PREFERENCES after updating rules.
-
-2. Step-by-Step Guide to Use the App
-1) Profile & Vehicle: Enter name, mobile number, and tap your vehicle icon.
-2) Rules & Parcel Mode: Edit values and set Pickup, Drop, and Fare On/Off switches. Use PARCEL: ON for parcel-only shifts or keep as needed.
-3) Engine, Location & Accessibility: Open top-right ⋮ menu and tap Activate Engine. Keep Phone Location (GPS) and Accessibility Settings ON. Accessibility Settings must be ON so screenshots can be captured and saved to Gallery.
-4) Voice / TTS Alerts: Toggling switches and buttons announces On/Off status when Media Volume is up.
-5) Share Live Location: Tap SHARE LIVE LOCATION to share your current location link and status with family or friends via WhatsApp or other apps.
-6) AI Voice Help (3 Questions / 24h): Turn ON the AI Help switch and tap AI HELP (with Mic permission) to ask up to 3 voice questions in Hindi every 24 hours.
-
-Keep moving forward and stay safe—your hard work is your biggest strength.
+2. Battery & GPS Settings
+• Keep Phone Location (GPS) ON and set Battery Saver to No Restrictions so background auto-accept never stops.
             """.trimIndent(),
             hi = """
 Captain Smart Pro — राइडर भाइयों का अपना साथी
 
-प्यारे राइडर भाइयों,
-सड़क पर हर मौसम, हर ट्रैफ़िक और हर चुनौती के बीच मेहनत करके अपने परिवार और सपनों को आगे बढ़ाने वाले हर कप्तान को दिल से सलाम। Captain Smart Pro इसी सोच के साथ बनाया गया है कि आपके रोज़ के काम को आसान, साफ़ और व्यवस्थित बनाया जाए। चाहे आप Bike, Auto, Cab, E-Rickshaw, EV Scooty, Scooty या Go-Go चलाते हों—सही नियम और सही आदतों से काम करना हमेशा फ़ायदेमंद होता है।
+1. Downloaded apps में Accessibility और 0.00s Auto Accept
+• फ़ोन की Settings > Accessibility > Downloaded apps > Captain Smart Pro को ON करें।
+• ऐप में ⋮ मेनू से इंजन एक्टिव करें और AUTO ACCEPT ON दबाएं ताकि ऑर्डर आते ही तुरंत क्लिक हो और आवाज़ में बोलकर बताए।
 
-1. नियम कैसे काम करते हैं? (Pickup, Drop, Fare और Auto Accept)
-• Pickup Distance (Km), Drop Distance (Km) और Ride Amount / Fare (₹)—हर एक के साथ उसी लाइन में बदलने लायक मान (Km/₹) और On/Off स्विच दिया गया है।
-• जब कोई नियम On रहता है, तो ऐप उसी तय दूरी या किराए के हिसाब से नियम लागू करता है।
-• जब Pickup, Drop और Ride Amount / Fare तीनों Off रहते हैं और Auto Accept On रहता है, तो ऐप की किसी भी दूरी या किराए वाले नियम की रोक नहीं लगती।
-• नियम बदलने के बाद SAVE RIDER PREFERENCES दबाना न भूलें।
-
-2. ऐप को शुरू से कैसे चलाना है?
-1) वाहन और प्रोफ़ाइल: अपना नाम, मोबाइल नंबर और सही वाहन चुनें।
-2) नियम और पार्सल मोड: मान बदलें और Pickup, Drop व Fare के On/Off स्विच सेट करें। केवल पार्सल के काम के लिए PARCEL: ON और सामान्य काम के लिए अपनी सुविधा अनुसार रखें।
-3) इंजन, लोकेशन और एक्सेसिबिलिटी: ऊपर ⋮ मेनू से Activate Engine दबाएं। फ़ोन में Location (GPS) और Accessibility Settings चालू रखें। Accessibility Settings ऑन रहना ज़रूरी है ताकि स्क्रीनशॉट क्लिक हो और गैलरी में सेव हो सके।
-4) आवाज़ (TTS) की सूचना: बटन या स्विच On/Off करने पर आवाज़ में सूचना मिलती है (फ़ोन की मीडिया आवाज़ चालू रखें)।
-5) लाइव लोकेशन शेयर करना: SHARE LIVE LOCATION दबाकर अपनी ताज़ा लोकेशन का लिंक और स्थिति WhatsApp या अन्य ऐप से घर, परिवार या दोस्त को भेजें।
-6) AI वॉइस मदद (24 घंटे में 3 सवाल): AI Help स्विच चालू रखें और AI HELP दबाकर (माइक अनुमति ऑन करके) 24 घंटे में 3 बार हिन्दी में बोलकर सवाल पूछें।
-
-आगे बढ़ते रहिए, सुरक्षित रहिए—आपकी मेहनत ही आपकी सबसे बड़ी ताकत है।
+2. बैटरी और GPS सेटिंग्स
+• फ़ोन में Location (GPS) चालू रखें और बैटरी सेटिंग्स में ऐप को No Restrictions पर रखें ताकि बैकग्राउंड में सर्विस न रुके।
             """.trimIndent(),
             asText = """
 Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন সংগী
 
-মৰমৰ ৰাইডাৰ ভাইসকল,
-পৰিয়াল আৰু সপোন আগবঢ়াই নিবলৈ ৰ'দ-বৰষুণ, যান-জঁট আৰু প্ৰত্যাহ্বানৰ মাজত পৰিশ্ৰম কৰা প্ৰতিগৰাকী কেপ্টেইনলৈ আন্তৰিক শ্ৰদ্ধা। Bike, Auto, Cab, E-Rickshaw, EV Scooty, Scooty বা Go-Go যিয়েই নচলাওক—সঠিক নিয়ম আৰু অভ্যাসে কাম সহজ আৰু সুশৃংখল কৰে।
-
-১. নিয়ম কেনেকৈ চলে? (Pickup, Drop, Fare আৰু Auto Accept)
-• Pickup Distance (Km), Drop Distance (Km) আৰু Ride Amount / Fare (₹)—প্ৰতিটোৰ লগতে মান সলনি কৰিব পৰা বক্স আৰু On/Off চুইচ আছে।
-• নিয়ম ON থাকিলে নিৰ্ধাৰিত দূৰত্ব বা ভাড়া অনুসৰি পৰীক্ষা কৰা হয়।
-• Pickup, Drop আৰু Ride Amount / Fare তিনিওটা OFF আৰু Auto Accept ON থাকিলে কোনো দূৰত্ব বা ভাড়াৰ বাধা নাথাকে।
-• সলনি কৰাৰ পাছত SAVE RIDER PREFERENCES টিপিব।
-
-২. এপ কেনেকৈ চলাব?
-১) প্ৰফাইল আৰু বাহন: নাম, মোবাইল নম্বৰ আৰু বাহনৰ আইকন বাছনি কৰক।
-২) নিয়ম আৰু পাৰ্চেল মোড: মান সলনি কৰি Pickup, Drop আৰু Fare চুইচ ছেট কৰক; পাৰ্চেলৰ বাবে PARCEL: ON ব্যৱহাৰ কৰক।
-৩) ইঞ্জিন, লোকেচন আৰু এক্সেচিবিলিটি: ওপৰৰ ⋮ মেনুৰ পৰা Activate Engine টিপক। Location (GPS) আৰু Accessibility Settings ON ৰাখক।
-
-আগবাঢ়ি যাওক, সুৰক্ষিত থাকক—আপোনাৰ পৰিশ্ৰমেই আটাইতকৈ ডাঙৰ শক্তি।
+১. Downloaded apps ত Accessibility আৰু 0.00s Auto Accept
+• ফোনৰ Settings > Accessibility > Downloaded apps > Captain Smart Pro অন কৰক।
+• ⋮ মেনুৰ পৰা ইঞ্জিন এক্টিভ কৰি AUTO ACCEPT ON কৰক।
             """.trimIndent()
         )
     }
@@ -1672,7 +1712,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         }
     }
 
-    // Zoom removed to avoid app crash; Download to Gallery only
     private fun openLargePhotoDialog(ctx: Context, bmp: Bitmap, title: String) {
         try {
             val screenW = ctx.resources.displayMetrics.widthPixels
@@ -1726,7 +1765,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
         val nowMillis = System.currentTimeMillis()
 
-        configurableTrialDays = prefs.getLong("trial_days_global", 30L).coerceAtLeast(0L)
+        configurableTrialDays = prefs.getLong("trial_days_global", 3L).coerceAtLeast(0L)
         plan1MonthPrice = prefs.getInt("plan_1m_price", 49)
         plan2MonthPrice = prefs.getInt("plan_2m_price", 70)
         plan3MonthPrice = prefs.getInt("plan_3m_price", 99)
@@ -1741,9 +1780,9 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         updateDeadlineMillis = prefs.getLong("upd_deadline", 0L)
 
         broadcastMessage = prefs.getString("broadcast_msg", "") ?: ""
-        customQrTitle = prefs.getString("custom_qr_title", "SBI / Rider Payment QR") ?: "SBI / Rider Payment QR"
+        customQrTitle = prefs.getString("custom_qr_title", "UPI / Rider Payment QR") ?: "UPI / Rider Payment QR"
         customQrBase64 = prefs.getString("custom_qr_b64", "") ?: ""
-        sbiUpiId = prefs.getString("sbi_upi_id", "9954681428@sbi") ?: "9954681428@sbi"
+        sbiUpiId = prefs.getString("sbi_upi_id", "9954681428@naviaxis") ?: "9954681428@naviaxis"
 
         updateEnabledFlag = prefs.getBoolean("app_update_enabled", false)
         updateReleasedAtMillis = prefs.getLong("app_update_released_at", 0L)
@@ -1777,9 +1816,16 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         }
 
         var trialStart = prefs.getLong("trial_start_$riderId", 0L)
-        if (trialStart == 0L) {
-            trialStart = nowMillis
+        val hwTrialStart = prefs.getLong("hw_trial_start_$hardwareId", 0L)
+        if (trialStart == 0L && hwTrialStart > 0L) {
+            trialStart = hwTrialStart
             prefs.edit().putLong("trial_start_$riderId", trialStart).apply()
+        } else if (trialStart == 0L) {
+            trialStart = nowMillis
+            prefs.edit()
+                .putLong("trial_start_$riderId", trialStart)
+                .putLong("hw_trial_start_$hardwareId", trialStart)
+                .apply()
         }
         val activeUntil = prefs.getLong("active_until_$riderId", 0L)
         val trialEnd = trialStart + TimeUnit.DAYS.toMillis(configurableTrialDays)
@@ -2186,12 +2232,15 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     Toast.makeText(ctx, "Please tap a vehicle icon first", Toast.LENGTH_LONG).show()
                     return@setOnClickListener
                 }
+                val existingHwTrial = prefs.getLong("hw_trial_start_$hardwareId", 0L)
+                val startTs = if (existingHwTrial > 0L) existingHwTrial else System.currentTimeMillis()
                 prefs.edit()
                     .putString("rider_full_name", fullName)
                     .putString("rider_mobile_id", mobileId)
                     .putString("rider_vehicle_type", chosenVehicle.key)
                     .putString("rider_photo_b64", photoB64)
-                    .putLong("trial_start_$mobileId", System.currentTimeMillis())
+                    .putLong("trial_start_$mobileId", startTs)
+                    .putLong("hw_trial_start_$hardwareId", startTs)
                     .remove("blocked_$mobileId")
                     .apply()
                 loadAndStart(ctx, hardwareId)
@@ -2471,7 +2520,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         }
 
         val mSub = "💳 Subscription (Days +/-)"
-        val mPlans = "🏷️ Plan Prices & SBI UPI"
+        val mPlans = "🏷️ Plan Prices & UPI"
         val mTrial = "⏳ Free Trial Days"
         val mUpdateCtrl = "🔄 App Update Control & Links (TG/WA Group)"
         val mChat = "💬 Rider Chat & Voice Listen"
@@ -2780,7 +2829,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             inputType = InputType.TYPE_CLASS_NUMBER
         }
         val sbiEt = EditText(ctx).apply {
-            hint = "SBI UPI ID (e.g. 9954681428@sbi)"
+            hint = "UPI ID (e.g. 9954681428@naviaxis)"
             setText(sbiUpiId)
         }
 
@@ -2790,17 +2839,17 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         box.addView(p2Et)
         box.addView(TextView(ctx).apply { text = "3 Months Plan (₹):" })
         box.addView(p3Et)
-        box.addView(TextView(ctx).apply { text = "SBI UPI ID:" })
+        box.addView(TextView(ctx).apply { text = "UPI ID:" })
         box.addView(sbiEt)
 
         AlertDialog.Builder(ctx)
-            .setTitle("🏷️ Plan Prices & SBI UPI")
+            .setTitle("🏷️ Plan Prices & UPI")
             .setView(box)
             .setPositiveButton("Save Prices") { _, _ ->
                 plan1MonthPrice = p1Et.text.toString().trim().toIntOrNull() ?: 49
                 plan2MonthPrice = p2Et.text.toString().trim().toIntOrNull() ?: 70
                 plan3MonthPrice = p3Et.text.toString().trim().toIntOrNull() ?: 99
-                sbiUpiId = sbiEt.text.toString().trim().ifEmpty { "9954681428@sbi" }
+                sbiUpiId = sbiEt.text.toString().trim().ifEmpty { "9954681428@naviaxis" }
 
                 prefs.edit()
                     .putInt("plan_1m_price", plan1MonthPrice)
@@ -2825,7 +2874,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 }
                 Toast.makeText(
                     ctx,
-                    "Saved: 1M ₹$plan1MonthPrice | 2M ₹$plan2MonthPrice | 3M ₹$plan3MonthPrice | SBI: $sbiUpiId",
+                    "Saved: 1M ₹$plan1MonthPrice | 2M ₹$plan2MonthPrice | 3M ₹$plan3MonthPrice | UPI: $sbiUpiId",
                     Toast.LENGTH_LONG
                 ).show()
             }
@@ -3044,7 +3093,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             setText(cleanId)
         }
         val trialEt = EditText(ctx).apply {
-            hint = "Free Trial Days (e.g. 30, 7, 3)"
+            hint = "Free Trial Days (e.g. 3, 7, 30)"
             setText(configurableTrialDays.toString())
             inputType = InputType.TYPE_CLASS_NUMBER
         }
@@ -3057,7 +3106,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             .setTitle("⏳ Free Trial Manager")
             .setView(box)
             .setPositiveButton("Save") { _, _ ->
-                val tDays = trialEt.text.toString().trim().toLongOrNull() ?: 30L
+                val tDays = trialEt.text.toString().trim().toLongOrNull() ?: 3L
                 val targetId = cleanRiderId(riderIdEt.text.toString().trim())
                 configurableTrialDays = tDays.coerceAtLeast(0L)
                 prefs.edit().putLong("trial_days_global", configurableTrialDays).apply()
@@ -3272,7 +3321,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         box.addView(Button(ctx).apply {
             text = "💾 Save QR & Social Links"
             setOnClickListener {
-                customQrTitle = qrTitleEt.text.toString().trim().ifEmpty { "SBI / Rider Payment QR" }
+                customQrTitle = qrTitleEt.text.toString().trim().ifEmpty { "UPI / Rider Payment QR" }
                 customQrBase64 = tempQrB64
                 fbUrl = fbEt.text.toString().trim()
                 waUrl = waEt.text.toString().trim()
@@ -3549,14 +3598,14 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
         val planCard = makeCard(ctx, cardDark, borderSlate)
         planCard.addView(TextView(ctx).apply {
-            text = tr("🏷️ Select Subscription Plan (UPI / SBI)", "🏷️ प्लान चुनें और UPI / SBI से पेमेंट करें", "🏷️ প্লেন বাছনি কৰক আৰু UPI / SBI পেমেণ্ট কৰক")
+            text = tr("🏷️ Select Subscription Plan (UPI)", "🏷️ प्लान चुनें और UPI से पेमेंट करें", "🏷️ প্লেন বাছনি কৰক আৰু UPI পেমেণ্ট কৰক")
             textSize = 15f
             setTypeface(null, Typeface.BOLD)
             setTextColor(textWhite)
             setPadding(0, 0, 0, 8)
         })
         val selectedPlanTv = TextView(ctx).apply {
-            text = "Selected: $selectedPlanLabel (₹$selectedPlanAmount) • SBI UPI: $sbiUpiId"
+            text = "Selected: $selectedPlanLabel (₹$selectedPlanAmount) • UPI: $sbiUpiId"
             textSize = 12f
             setTextColor(accentGreenBright)
             setPadding(0, 0, 0, 10)
@@ -3568,7 +3617,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             setOnClickListener {
                 selectedPlanLabel = "1 Month"
                 selectedPlanAmount = plan1MonthPrice
-                selectedPlanTv.text = "Selected: $selectedPlanLabel (₹$selectedPlanAmount) • SBI UPI: $sbiUpiId"
+                selectedPlanTv.text = "Selected: $selectedPlanLabel (₹$selectedPlanAmount) • UPI: $sbiUpiId"
                 launchUpiAppIntent(ctx, selectedPlanAmount, selectedPlanLabel, riderId)
             }
         })
@@ -3578,7 +3627,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             setOnClickListener {
                 selectedPlanLabel = "2 Months"
                 selectedPlanAmount = plan2MonthPrice
-                selectedPlanTv.text = "Selected: $selectedPlanLabel (₹$selectedPlanAmount) • SBI UPI: $sbiUpiId"
+                selectedPlanTv.text = "Selected: $selectedPlanLabel (₹$selectedPlanAmount) • UPI: $sbiUpiId"
                 launchUpiAppIntent(ctx, selectedPlanAmount, selectedPlanLabel, riderId)
             }
         })
@@ -3588,7 +3637,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             setOnClickListener {
                 selectedPlanLabel = "3 Months"
                 selectedPlanAmount = plan3MonthPrice
-                selectedPlanTv.text = "Selected: $selectedPlanLabel (₹$selectedPlanAmount) • SBI UPI: $sbiUpiId"
+                selectedPlanTv.text = "Selected: $selectedPlanLabel (₹$selectedPlanAmount) • UPI: $sbiUpiId"
                 launchUpiAppIntent(ctx, selectedPlanAmount, selectedPlanLabel, riderId)
             }
         })
@@ -3598,7 +3647,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             gravity = Gravity.CENTER_HORIZONTAL
         }
         payCard.addView(TextView(ctx).apply {
-            text = "$riderName ($riderId)\nSBI UPI: $sbiUpiId"
+            text = "$riderName ($riderId)\nUPI ID: $sbiUpiId"
             textSize = 13f
             setTypeface(null, Typeface.BOLD)
             setTextColor(textWhite)
@@ -3715,8 +3764,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             ).show()
         }
 
-        var isEngineActivated = false
-        var isAutoAcceptEnabled = false
+        var isEngineActivated = prefs.getBoolean("engine_activated_live", false)
+        var isAutoAcceptEnabled = prefs.getBoolean("auto_accept_live", false)
         var isParcelModeOn = prefs.getBoolean("parcel_mode_on", false)
 
         val root = LinearLayout(ctx).apply {
@@ -3826,6 +3875,35 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         })
         homeLayout.addView(statsStrip)
 
+        // Quick Health & Battery Status Strip (Accessibility + Battery + 0.00s Counter)
+        val healthCard = makeCard(ctx, cardElevated, borderSlate)
+        val healthStatusTv = TextView(ctx).apply {
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(textWhite)
+        }
+        val healthActionRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 8, 0, 0)
+        }
+        val btnAccShortcut = makeStyledButton(ctx, "♿ Downloaded Apps", accentBlue).apply {
+            textSize = 10f
+            setPadding(10, 8, 10, 8)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 6 }
+            setOnClickListener { openAccessibilityScreen(ctx) }
+        }
+        val btnBatShortcut = makeStyledButton(ctx, "🔋 Battery Settings", accentPurple).apply {
+            textSize = 10f
+            setPadding(10, 8, 10, 8)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = 6 }
+            setOnClickListener { openBatterySettingsScreen(ctx) }
+        }
+        healthActionRow.addView(btnAccShortcut)
+        healthActionRow.addView(btnBatShortcut)
+        healthCard.addView(healthStatusTv)
+        healthCard.addView(healthActionRow)
+        homeLayout.addView(healthCard)
+
         if (broadcastMessage.isNotBlank()) {
             val noticeCard = makeCard(ctx, cardElevated, accentGold)
             noticeCard.addView(TextView(ctx).apply {
@@ -3846,8 +3924,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         fleetLeft.addView(TextView(ctx).apply {
-            text = "⚡ Rapido / Ola / Uber"
-            textSize = 17f
+            text = "⚡ Rapido / Ola / Uber (0.00s)"
+            textSize = 16f
             setTypeface(null, Typeface.BOLD)
             setTextColor(textWhite)
         })
@@ -3858,13 +3936,15 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             setPadding(0, 4, 0, 4)
         })
         val fleetStateTv = TextView(ctx).apply {
-            text = tr(
-                "⏸️ Standby (Open ⋮ to Activate Engine)",
-                "⏸️ स्टैंडबाय (⋮ से इंजन एक्टिव करें)",
-                "⏸️ ষ্টেণ্ডবাই (⋮ ৰ পৰা ইঞ্জিন এক্টিভ কৰক)"
-            )
+            text = if (isEngineActivated && isAutoAcceptEnabled) {
+                tr("✅ Active • 0.00s Auto Accept ON", "✅ सक्रिय • 0.00s ऑटो एक्सेप्ट चालू", "✅ সক্ৰিয় • 0.00s অটো এক্সেপ্ট চালু")
+            } else if (isEngineActivated) {
+                tr("✅ Engine Activated • Location Live", "✅ इंजन एक्टिव • लोकेशन लाइव", "✅ ইঞ্জিন এক্টিভ • লোকেচন লাইভ")
+            } else {
+                tr("⏸️ Standby (Open ⋮ to Activate Engine)", "⏸️ स्टैंडबाय (⋮ से इंजन एक्टिव करें)", "⏸️ ষ্টেণ্ডবাই (⋮ ৰ পৰা ইঞ্জিন এক্টিভ কৰক)")
+            }
             textSize = 12f
-            setTextColor(Color.parseColor("#F87171"))
+            setTextColor(if (isEngineActivated) accentGreenBright else Color.parseColor("#F87171"))
         }
         val gpsSyncTv = TextView(ctx).apply {
             text = formatLastSyncAge(System.currentTimeMillis())
@@ -3875,10 +3955,30 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         fleetLeft.addView(fleetStateTv)
         fleetLeft.addView(gpsSyncTv)
 
+        fun updateHealthBanner() {
+            val accOk = isAccessibilityEnabledForThisApp(ctx)
+            val (batPct, charging) = getBatteryStatusInfo(ctx)
+            val batSafe = isIgnoringBatteryOptimizations(ctx)
+            val caughtCount = prefs.getInt("auto_accepted_count", 0)
+            val accLabel = if (accOk) "♿ Accessibility: ON" else "♿ Accessibility: OFF (Tap below)"
+            val batLabel = "🔋 Battery: $batPct%${if (charging) " ⚡" else ""} (${if (batSafe) "No Limit" else "Optimize"})"
+            healthStatusTv.text = "$accLabel  |  $batLabel  |  ⚡ Caught: $caughtCount"
+            healthStatusTv.setTextColor(if (accOk && batPct > 15) accentGreenBright else Color.parseColor("#F87171"))
+
+            if (!charging && batPct <= 15 && !lowBatteryAlertSpoken) {
+                lowBatteryAlertSpoken = true
+                speakText(ctx, true, "चेतावनी: फ़ोन की बैटरी $batPct प्रतिशत बची है, कृपया चार्ज पर लगाएं।")
+            } else if (batPct > 20 || charging) {
+                lowBatteryAlertSpoken = false
+            }
+        }
+        updateHealthBanner()
+
         val gpsUiHandler = Handler(Looper.getMainLooper())
         val gpsUiRunnable = object : Runnable {
             override fun run() {
                 gpsSyncTv.text = formatLastSyncAge(System.currentTimeMillis())
+                updateHealthBanner()
                 gpsUiHandler.postDelayed(this, 4_000L)
             }
         }
@@ -3920,8 +4020,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         val swDropLimit = Switch(ctx).apply { isChecked = dropLimitDef }
         val swFareLimit = Switch(ctx).apply { isChecked = fareLimitDef }
         val swAiHelp = Switch(ctx).apply { isChecked = aiHelpDef }
-        val swOnlyOlaRapido = Switch(ctx).apply { isChecked = true }
-        val swSoundTts = Switch(ctx).apply { isChecked = true }
+        val swOnlyOlaRapido = Switch(ctx).apply { isChecked = prefs.getBoolean("only_ola_rapido_on", true) }
+        val swSoundTts = Switch(ctx).apply { isChecked = prefs.getBoolean("sound_tts_on", true) }
         val swAutoAccept = Switch(ctx).apply { isChecked = true }
         val swScreenshot = Switch(ctx).apply { isChecked = true }
 
@@ -3954,29 +4054,35 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
         swPickupLimit.setOnCheckedChangeListener { _, isChecked ->
             updateStatusPillBadge(badgePickup, isChecked)
+            prefs.edit().putBoolean("pickup_limit_on", isChecked).apply()
             refreshRulesSummary()
             speakText(ctx, swSoundTts.isChecked, if (isChecked) "दूरी/किराया सीमा पिकअप ON" else "दूरी/किराया सीमा पिकअप OFF")
         }
         swDropLimit.setOnCheckedChangeListener { _, isChecked ->
             updateStatusPillBadge(badgeDrop, isChecked)
+            prefs.edit().putBoolean("drop_limit_on", isChecked).apply()
             refreshRulesSummary()
             speakText(ctx, swSoundTts.isChecked, if (isChecked) "दूरी/किराया सीमा ड्रॉप ON" else "दूरी/किराया सीमा ड्रॉप OFF")
         }
         swFareLimit.setOnCheckedChangeListener { _, isChecked ->
             updateStatusPillBadge(badgeFare, isChecked)
+            prefs.edit().putBoolean("fare_limit_on", isChecked).apply()
             refreshRulesSummary()
             speakText(ctx, swSoundTts.isChecked, if (isChecked) "दूरी/किराया सीमा किराया ON" else "दूरी/किराया सीमा किराया OFF")
         }
         swAiHelp.setOnCheckedChangeListener { _, isChecked ->
             updateStatusPillBadge(badgeAiHelp, isChecked)
+            prefs.edit().putBoolean("ai_help_on", isChecked).apply()
             speakSwitchState(ctx, swSoundTts.isChecked, tr("AI Help", "AI हेल्प", "AI সহায়"), isChecked)
         }
         swOnlyOlaRapido.setOnCheckedChangeListener { _, isChecked ->
             updateStatusPillBadge(badgeOlaRapido, isChecked)
+            prefs.edit().putBoolean("only_ola_rapido_on", isChecked).apply()
             speakSwitchState(ctx, swSoundTts.isChecked, tr("Only Ola Rapido", "केवल ओला रैपिडो", "কেৱল ওলা ৰেপিড'"), isChecked)
         }
         swSoundTts.setOnCheckedChangeListener { _, isChecked ->
             updateStatusPillBadge(badgeSoundTts, isChecked)
+            prefs.edit().putBoolean("sound_tts_on", isChecked).apply()
             speakText(
                 ctx,
                 true,
@@ -4003,6 +4109,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 .putString("fare_rs", amountEt.text.toString().trim())
                 .putBoolean("fare_limit_on", swFareLimit.isChecked)
                 .putBoolean("ai_help_on", swAiHelp.isChecked)
+                .putBoolean("only_ola_rapido_on", swOnlyOlaRapido.isChecked)
+                .putBoolean("sound_tts_on", swSoundTts.isChecked)
                 .putBoolean("parcel_mode_on", isParcelModeOn)
                 .apply()
             speakText(ctx, swSoundTts.isChecked, tr("Rider preferences saved", "सेटिंग्स सेव हो गई हैं", "ৰাইডাৰ ছেটিংছ ছেভ কৰা হৈছে"))
@@ -4011,6 +4119,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
         val activateEngineNow: () -> Unit = {
             isEngineActivated = true
+            prefs.edit().putBoolean("engine_activated_live", true).apply()
             val vKey = prefs.getString("rider_vehicle_type", "bike")
             val pB64 = prefs.getString("rider_photo_b64", "") ?: ""
             val hw = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown"
@@ -4025,8 +4134,9 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
         val autoAcceptBtn = makeStyledButton(
             ctx,
-            tr("⚡ AUTO ACCEPT\nOFF", "⚡ ऑटो एक्सेप्ट\nबंद", "⚡ অটো এক্সেপ্ট\nবন্ধ"),
-            cardElevated
+            if (isAutoAcceptEnabled) tr("⚡ AUTO ACCEPT\nON", "⚡ ऑटो एक्सेप्ट\nचालू", "⚡ অটো এক্সেপ্ট\nচালু")
+            else tr("⚡ AUTO ACCEPT\nOFF", "⚡ ऑटो एक्सेप्ट\nबंद", "⚡ অটো এক্সেপ্ট\nবন্ধ"),
+            if (isAutoAcceptEnabled) accentGreen else cardElevated
         ).apply {
             setOnClickListener {
                 if (!isEngineActivated) {
@@ -4037,11 +4147,25 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     ).show()
                     return@setOnClickListener
                 }
+                if (!isAccessibilityEnabledForThisApp(ctx)) {
+                    Toast.makeText(
+                        ctx,
+                        tr(
+                            "Turn ON Captain Smart Pro in Accessibility > Downloaded apps first",
+                            "पहले Accessibility > Downloaded apps में Captain Smart Pro चालू करें",
+                            "প্ৰথমে Accessibility > Downloaded apps ত Captain Smart Pro অন কৰক"
+                        ),
+                        Toast.LENGTH_LONG
+                    ).show()
+                    openAccessibilityScreen(ctx)
+                    return@setOnClickListener
+                }
                 isAutoAcceptEnabled = !isAutoAcceptEnabled
+                prefs.edit().putBoolean("auto_accept_live", isAutoAcceptEnabled).apply()
                 if (isAutoAcceptEnabled) {
                     text = tr("⚡ AUTO ACCEPT\nON", "⚡ ऑटो एक्सेप्ट\nचालू", "⚡ অটো এক্সেপ্ট\nচালু")
                     background = make3dPill(accentGreen, accentGold, 14f)
-                    fleetStateTv.text = tr("✅ Active • Auto Accept ON", "✅ सक्रिय • ऑटो एक्सेप्ट चालू", "✅ সক্ৰিয় • অটো এক্সেপ্ট চালু")
+                    fleetStateTv.text = tr("✅ Active • 0.00s Auto Accept ON", "✅ सक्रिय • 0.00s ऑटो एक्सेप्ट चालू", "✅ সক্ৰিয় • 0.00s অটো এক্সেপ্ট চালু")
                     fleetStateTv.setTextColor(accentGreenBright)
                     speakSwitchState(ctx, swSoundTts.isChecked, tr("Auto accept", "ऑटो एक्सेप्ट", "অটো এক্সেপ্ট"), true)
                 } else {
@@ -4062,6 +4186,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 tr("▶️ Activate Engine", "▶️ इंजन चालू करें", "▶️ ইঞ্জিন চালু কৰক")
             }
             val accLabel = tr("♿ Accessibility Settings", "♿ एक्सेसिबिलिटी सेटिंग", "♿ এক্সেচিবিলিটি ছেটিংছ")
+            val batLabel = tr("🔋 Battery Settings", "🔋 बैटरी सेटिंग्स", "🔋 বেটাৰী ছেটিংছ")
             val setLabel = tr("⚙️ Settings", "⚙️ सेटिंग्स", "⚙️ ছেটিংছ")
             val langLabel = tr("🌐 Language", "🌐 भाषा", "🌐 ভাষা")
             val chatLabel = tr("💬 Live Chat", "💬 लाइव चैट", "💬 লাইভ চেট")
@@ -4071,6 +4196,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
             popup.menu.add(actLabel)
             popup.menu.add(accLabel)
+            popup.menu.add(batLabel)
             popup.menu.add(setLabel)
             popup.menu.add(langLabel)
             popup.menu.add(chatLabel)
@@ -4086,6 +4212,10 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                         } else {
                             isEngineActivated = false
                             isAutoAcceptEnabled = false
+                            prefs.edit()
+                                .putBoolean("engine_activated_live", false)
+                                .putBoolean("auto_accept_live", false)
+                                .apply()
                             stopLocationLoop()
                             autoAcceptBtn.text = tr("⚡ AUTO ACCEPT\nOFF", "⚡ ऑटो एक्सेप्ट\nबंद", "⚡ অটো এক্সেপ্ট\nবন্ধ")
                             autoAcceptBtn.background = make3dPill(cardElevated, accentGold, 14f)
@@ -4095,6 +4225,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                         }
                     }
                     accLabel -> openAccessibilityScreen(ctx)
+                    batLabel -> openBatterySettingsScreen(ctx)
                     setLabel -> openRiderSettingsDialog(
                         ctx, riderId, pickupEt, swPickupLimit, dropEt, swDropLimit,
                         amountEt, swFareLimit, swAiHelp, swOnlyOlaRapido, swSoundTts, swAutoAccept, swScreenshot, savePrefsAction
