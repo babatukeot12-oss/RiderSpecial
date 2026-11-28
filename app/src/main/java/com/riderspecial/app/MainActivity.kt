@@ -40,6 +40,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.text.InputType
 import android.text.TextUtils
+import android.util.Base64
 import android.view.Gravity
 import android.view.View
 import android.view.accessibility.AccessibilityEvent
@@ -138,6 +139,7 @@ class MainActivity : Activity() {
     private var updateDeadlineMillis = 0L
 
     private var broadcastMessage = ""
+    private var customAboutText = ""
     private var customQrTitle = "UPI / Rider Payment QR"
     private var customQrBase64 = ""
     private var sbiUpiId = "9954681428@naviaxis"
@@ -465,6 +467,13 @@ class MainActivity : Activity() {
         }
     }
 
+    // Hide/block update option once user is already on the latest/required version
+    private fun shouldShowUpdateOptionToRider(nowMillis: Long = System.currentTimeMillis()): Boolean {
+        val alreadyUpdated = currentAppVersionCode >= requiredMinVersionCode && !updateEnabledFlag
+        if (alreadyUpdated) return false
+        return isNewUpdateReadyNow(nowMillis)
+    }
+
     private fun isNewUpdateReadyNow(nowMillis: Long = System.currentTimeMillis()): Boolean {
         if (!updateEnabledFlag) return false
         if (updateReleasedAtMillis <= 0L) return false
@@ -484,10 +493,10 @@ class MainActivity : Activity() {
     }
 
     private fun handleRiderAppNewUpdateClick(ctx: Context, soundEnabled: Boolean) {
-        if (!isNewUpdateReadyNow()) {
+        if (!shouldShowUpdateOptionToRider()) {
             val statusMsg = getUpdateRemainingHoursText()
-            Toast.makeText(ctx, "$statusMsg • आपका मौजूदा ऐप सामान्य रूप से चलता रहेगा।", Toast.LENGTH_LONG).show()
-            speakText(ctx, soundEnabled, "अभी कोई नया ऐप अपडेट उपलब्ध नहीं है। आपका ऐप सामान्य रूप से चल रहा है।")
+            Toast.makeText(ctx, "$statusMsg • आपका ऐप अपडेटेड है या नया अपडेट उपलब्ध नहीं है।", Toast.LENGTH_LONG).show()
+            speakText(ctx, soundEnabled, "आपका ऐप पहले से अपडेट है।")
             return
         }
         showUpdateDownloadLinksDialog(ctx)
@@ -1543,6 +1552,7 @@ class MainActivity : Activity() {
     }
 
     private fun buildAboutBodyText(): String {
+        if (customAboutText.isNotBlank()) return customAboutText
         return tr(
             en = """
 Captain Smart Pro — Companion for Every Rider
@@ -1572,6 +1582,45 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 • ⋮ মেনুৰ পৰা ইঞ্জিন এক্টিভ কৰি AUTO ACCEPT ON কৰক।
             """.trimIndent()
         )
+    }
+
+    private fun openAdminAboutEditorDialog(ctx: Context) {
+        val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+        val box = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(28, 20, 28, 16)
+        }
+        box.addView(TextView(ctx).apply {
+            text = "जो भी यहाँ लिखकर सेव करेंगे, राइडर्स को About सेक्शन में वही दिखेगा:"
+            textSize = 12f
+            setPadding(0, 0, 0, 8)
+        })
+        val aboutEt = EditText(ctx).apply {
+            setText(buildAboutBodyText())
+            minLines = 6
+            gravity = Gravity.TOP or Gravity.START
+        }
+        box.addView(aboutEt)
+
+        AlertDialog.Builder(ctx)
+            .setTitle("✏️ Edit About Section (For Riders)")
+            .setView(box)
+            .setPositiveButton("Save About") { _, _ ->
+                val newAbout = aboutEt.text.toString().trim()
+                customAboutText = newAbout
+                prefs.edit().putString("custom_about_text", newAbout).apply()
+                try {
+                    FirebaseDatabase.getInstance().reference
+                        .child("captain_smart_pro")
+                        .child("config")
+                        .child("aboutText")
+                        .setValue(newAbout)
+                } catch (_: Exception) {
+                }
+                Toast.makeText(ctx, "About text updated for riders", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun openAboutSectionDialog(ctx: Context) {
@@ -1783,6 +1832,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         updateDeadlineMillis = prefs.getLong("upd_deadline", 0L)
 
         broadcastMessage = prefs.getString("broadcast_msg", "") ?: ""
+        customAboutText = prefs.getString("custom_about_text", "") ?: ""
         customQrTitle = prefs.getString("custom_qr_title", "UPI / Rider Payment QR") ?: "UPI / Rider Payment QR"
         customQrBase64 = prefs.getString("custom_qr_b64", "") ?: ""
         sbiUpiId = prefs.getString("sbi_upi_id", "9954681428@naviaxis") ?: "9954681428@naviaxis"
@@ -1878,6 +1928,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 updateDeadlineMillis = snap.child("updDeadline").getValue(Long::class.java) ?: updateDeadlineMillis
 
                 broadcastMessage = snap.child("broadcast").getValue(String::class.java) ?: broadcastMessage
+                val dbAbout = snap.child("aboutText").getValue(String::class.java)
+                if (!dbAbout.isNullOrBlank()) customAboutText = dbAbout
                 customQrTitle = snap.child("qrTitle").getValue(String::class.java) ?: customQrTitle
                 customQrBase64 = snap.child("qrBase64").getValue(String::class.java) ?: customQrBase64
                 sbiUpiId = snap.child("sbiUpiId").getValue(String::class.java) ?: sbiUpiId
@@ -1902,6 +1954,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     .putInt("req_min_ver", requiredMinVersionCode)
                     .putLong("upd_deadline", updateDeadlineMillis)
                     .putString("broadcast_msg", broadcastMessage)
+                    .putString("custom_about_text", customAboutText)
                     .putString("custom_qr_title", customQrTitle)
                     .putString("custom_qr_b64", customQrBase64)
                     .putString("sbi_upi_id", sbiUpiId)
@@ -2525,6 +2578,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         val mSub = "💳 Subscription (Days +/-)"
         val mPlans = "🏷️ Plan Prices & UPI"
         val mTrial = "⏳ Free Trial Days"
+        val mAboutEdit = "✏️ Edit About Text"
         val mUpdateCtrl = "🔄 App Update Control & Links (TG/WA Group)"
         val mChat = "💬 Rider Chat & Voice Listen"
         val mBlock = "🛡️ Block / Unblock Rider"
@@ -2538,6 +2592,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             popup.menu.add(mSub)
             popup.menu.add(mPlans)
             popup.menu.add(mTrial)
+            popup.menu.add(mAboutEdit)
             popup.menu.add(mUpdateCtrl)
             popup.menu.add(mChat)
             popup.menu.add(mBlock)
@@ -2550,6 +2605,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     mSub -> openSubscriptionManagerDialog(ctx, defaultRiderId)
                     mPlans -> openPlanPricesDialog(ctx)
                     mTrial -> openTrialManagerDialog(ctx, defaultRiderId)
+                    mAboutEdit -> openAdminAboutEditorDialog(ctx)
                     mUpdateCtrl -> openAdminAppUpdateControlDialog(ctx)
                     mChat -> openAdminRiderChatDialog(ctx, defaultRiderId)
                     mBlock -> openBlockRiderDialog(ctx, defaultRiderId)
@@ -4204,7 +4260,9 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             popup.menu.add(chatLabel)
             popup.menu.add(linksLabel)
             popup.menu.add(aboutLabel)
-            popup.menu.add(newUpdateLabel)
+            if (shouldShowUpdateOptionToRider()) {
+                popup.menu.add(newUpdateLabel)
+            }
 
             popup.setOnMenuItemClickListener { item ->
                 when (item.title.toString()) {
