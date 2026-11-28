@@ -1,5 +1,6 @@
 package com.riderspecial.app
 
+import android.accessibilityservice.AccessibilityService
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.NotificationChannel
@@ -39,9 +40,10 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.text.InputType
 import android.text.TextUtils
-import android.util.Base64
 import android.view.Gravity
 import android.view.View
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -328,16 +330,17 @@ class MainActivity : Activity() {
     }
 
     private fun isAccessibilityEnabledForThisApp(ctx: Context): Boolean {
-        if (AutoAcceptService.isServiceRunning()) return true
         return try {
-            val expected = "${ctx.packageName}/${AutoAcceptService::class.java.name}"
+            val expectedInner = "${ctx.packageName}/${MainActivity::class.java.name}\$RideAutoAcceptService"
+            val expectedShort = "${ctx.packageName}/.MainActivity\$RideAutoAcceptService"
             val enabledServices = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
             val splitter = TextUtils.SimpleStringSplitter(':')
             splitter.setString(enabledServices)
             while (splitter.hasNext()) {
                 val component = splitter.next()
-                if (component.equals(expected, ignoreCase = true) ||
-                    component.equals("${ctx.packageName}/.AutoAcceptService", ignoreCase = true)
+                if (component.equals(expectedInner, ignoreCase = true) ||
+                    component.equals(expectedShort, ignoreCase = true) ||
+                    component.contains("RideAutoAcceptService", ignoreCase = true)
                 ) {
                     return true
                 }
@@ -3875,7 +3878,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         })
         homeLayout.addView(statsStrip)
 
-        // Quick Health & Battery Status Strip (Accessibility + Battery + 0.00s Counter)
         val healthCard = makeCard(ctx, cardElevated, borderSlate)
         val healthStatusTv = TextView(ctx).apply {
             textSize = 11f
@@ -4703,5 +4705,67 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             }
         }
         return Bitmap.createScaledBitmap(bmp, 320, 320, false)
+    }
+
+    inner class RideAutoAcceptService : AccessibilityService() {
+        private var lastAutoClickMs = 0L
+
+        override fun onServiceConnected() {
+            super.onServiceConnected()
+            getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean("acc_service_connected", true)
+                .apply()
+        }
+
+        override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+            if (event == null) return
+            val pkg = event.packageName?.toString() ?: return
+            if (pkg == packageName) return
+
+            val prefs = getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+            if (!prefs.getBoolean("engine_activated_live", false) || !prefs.getBoolean("auto_accept_live", false)) return
+
+            val now = System.currentTimeMillis()
+            if (now - lastAutoClickMs < 600L) return
+
+            val root = rootInActiveWindow ?: return
+            val target = findAcceptButton(root) ?: return
+            val clicked = target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            if (clicked) {
+                lastAutoClickMs = now
+                val count = prefs.getInt("auto_accepted_count", 0) + 1
+                prefs.edit().putInt("auto_accepted_count", count).apply()
+                if (prefs.getBoolean("sound_tts_on", true)) {
+                    speakText(applicationContext, true, "नया ऑर्डर एक्सेप्ट हो गया है")
+                }
+            }
+        }
+
+        private fun findAcceptButton(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+            if (node == null) return null
+            val label = "${node.text ?: ""} ${node.contentDescription ?: ""}".trim().lowercase(Locale.US)
+            if (node.isVisibleToUser &&
+                (label.contains("accept") || label.contains("confirm order") || label.contains("एक्सेप्ट")) &&
+                !label.contains("accepted") && !label.contains("auto accept")
+            ) {
+                return node
+            }
+            for (i in 0 until node.childCount) {
+                val found = findAcceptButton(node.getChild(i))
+                if (found != null) return found
+            }
+            return null
+        }
+
+        override fun onInterrupt() {}
+
+        override fun onUnbind(intent: Intent?): Boolean {
+            getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean("acc_service_connected", false)
+                .apply()
+            return super.onUnbind(intent)
+        }
     }
 }
