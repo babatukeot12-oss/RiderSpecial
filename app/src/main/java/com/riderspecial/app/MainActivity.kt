@@ -170,6 +170,8 @@ class MainActivity : Activity() {
     private var activeLocationPhotoB64: String = ""
     private var activeLocationHardwareId: String = ""
 
+    private var onResumeRefreshCallback: (() -> Unit)? = null
+
     private val gpsListener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
             if (isLocationMocked(location)) return
@@ -277,6 +279,11 @@ class MainActivity : Activity() {
             ?: "unknown_device"
 
         loadAndStart(ctx, hardwareId)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        onResumeRefreshCallback?.invoke()
     }
 
     private fun getBatteryStatusInfo(ctx: Context): Pair<Int, Boolean> {
@@ -467,7 +474,6 @@ class MainActivity : Activity() {
         }
     }
 
-    // Hide/block update option once user is already on the latest/required version
     private fun shouldShowUpdateOptionToRider(nowMillis: Long = System.currentTimeMillis()): Boolean {
         val alreadyUpdated = currentAppVersionCode >= requiredMinVersionCode && !updateEnabledFlag
         if (alreadyUpdated) return false
@@ -4018,7 +4024,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             val (batPct, charging) = getBatteryStatusInfo(ctx)
             val batSafe = isIgnoringBatteryOptimizations(ctx)
             val caughtCount = prefs.getInt("auto_accepted_count", 0)
-            val accLabel = if (accOk) "♿ Accessibility: ON" else "♿ Accessibility: OFF (Tap below)"
+            val accLabel = if (accOk) "♿ Accessibility: ON" else "♿ Accessibility: OFF"
             val batLabel = "🔋 Battery: $batPct%${if (charging) " ⚡" else ""} (${if (batSafe) "No Limit" else "Optimize"})"
             healthStatusTv.text = "$accLabel  |  $batLabel  |  ⚡ Caught: $caughtCount"
             healthStatusTv.setTextColor(if (accOk && batPct > 15) accentGreenBright else Color.parseColor("#F87171"))
@@ -4031,6 +4037,10 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             }
         }
         updateHealthBanner()
+        onResumeRefreshCallback = {
+            gpsSyncTv.text = formatLastSyncAge(System.currentTimeMillis())
+            updateHealthBanner()
+        }
 
         val gpsUiHandler = Handler(Looper.getMainLooper())
         val gpsUiRunnable = object : Runnable {
@@ -4206,15 +4216,10 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     return@setOnClickListener
                 }
                 if (!isAccessibilityEnabledForThisApp(ctx)) {
-                    Toast.makeText(
-                        ctx,
-                        tr(
-                            "Turn ON Captain Smart Pro in Accessibility > Downloaded apps first",
-                            "पहले Accessibility > Downloaded apps में Captain Smart Pro चालू करें",
-                            "প্ৰথমে Accessibility > Downloaded apps ত Captain Smart Pro অন কৰক"
-                        ),
-                        Toast.LENGTH_LONG
-                    ).show()
+                    isAutoAcceptEnabled = false
+                    prefs.edit().putBoolean("auto_accept_live", false).apply()
+                    text = tr("⚡ AUTO ACCEPT\nOFF", "⚡ ऑटो एक्सेप्ट\nबंद", "⚡ অটো এক্সেপ্ট\nবন্ধ")
+                    background = make3dPill(cardElevated, accentGold, 14f)
                     openAccessibilityScreen(ctx)
                     return@setOnClickListener
                 }
@@ -4676,6 +4681,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
     }
 
     override fun onDestroy() {
+        onResumeRefreshCallback = null
         stopLocationLoop()
         try { speechRecognizer?.destroy() } catch (_: Exception) {}
         tts?.stop()
