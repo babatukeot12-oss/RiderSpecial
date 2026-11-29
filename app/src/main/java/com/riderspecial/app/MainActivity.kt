@@ -41,6 +41,7 @@ import android.speech.tts.UtteranceProgressListener
 import android.text.InputType
 import android.text.TextUtils
 import android.util.Base64
+import android.view.Display
 import android.view.Gravity
 import android.view.View
 import android.view.accessibility.AccessibilityEvent
@@ -4091,7 +4092,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         val swOnlyOlaRapido = Switch(ctx).apply { isChecked = prefs.getBoolean("only_ola_rapido_on", true) }
         val swSoundTts = Switch(ctx).apply { isChecked = prefs.getBoolean("sound_tts_on", true) }
         val swAutoAccept = Switch(ctx).apply { isChecked = true }
-        val swScreenshot = Switch(ctx).apply { isChecked = true }
+        val swScreenshot = Switch(ctx).apply { isChecked = prefs.getBoolean("screenshot_gallery_on", true) }
 
         val badgePickup = makeStatusPillBadge(ctx, swPickupLimit.isChecked)
         val badgeDrop = makeStatusPillBadge(ctx, swDropLimit.isChecked)
@@ -4164,6 +4165,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         }
         swScreenshot.setOnCheckedChangeListener { _, isChecked ->
             updateStatusPillBadge(badgeScreenshot, isChecked)
+            prefs.edit().putBoolean("screenshot_gallery_on", isChecked).apply()
             speakSwitchState(ctx, swSoundTts.isChecked, tr("Screenshot save", "स्क्रीनशॉट सेव", "স্ক্ৰীণশ্বট ছেভ"), isChecked)
         }
 
@@ -4179,6 +4181,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 .putBoolean("ai_help_on", swAiHelp.isChecked)
                 .putBoolean("only_ola_rapido_on", swOnlyOlaRapido.isChecked)
                 .putBoolean("sound_tts_on", swSoundTts.isChecked)
+                .putBoolean("screenshot_gallery_on", swScreenshot.isChecked)
                 .putBoolean("parcel_mode_on", isParcelModeOn)
                 .apply()
             speakText(ctx, swSoundTts.isChecked, tr("Rider preferences saved", "सेटिंग्स सेव हो गई हैं", "ৰাইডাৰ ছেটিংছ ছেভ কৰা হৈছে"))
@@ -4782,6 +4785,39 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 .apply()
         }
 
+        private fun captureOrderScreenshotToGallery(prefs: android.content.SharedPreferences) {
+            if (!prefs.getBoolean("screenshot_gallery_on", true)) return
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+            try {
+                val exec = java.util.concurrent.Executors.newSingleThreadExecutor()
+                takeScreenshot(
+                    Display.DEFAULT_DISPLAY,
+                    exec,
+                    object : TakeScreenshotCallback {
+                        override fun onSuccess(screenshot: ScreenshotResult) {
+                            try {
+                                val hwBuf = screenshot.hardwareBuffer
+                                val colorSpace = screenshot.colorSpace
+                                val bmp = Bitmap.wrapHardwareBuffer(hwBuf, colorSpace)?.copy(Bitmap.Config.ARGB_8888, false)
+                                hwBuf.close()
+                                if (bmp != null) {
+                                    saveBitmapToGallery(applicationContext, bmp, "OrderAccept")
+                                }
+                            } catch (_: Exception) {
+                            } finally {
+                                exec.shutdown()
+                            }
+                        }
+
+                        override fun onFailure(errorCode: Int) {
+                            exec.shutdown()
+                        }
+                    }
+                )
+            } catch (_: Exception) {
+            }
+        }
+
         override fun onAccessibilityEvent(event: AccessibilityEvent?) {
             if (event == null) return
             val pkg = event.packageName?.toString() ?: return
@@ -4798,6 +4834,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             val clicked = target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
             if (clicked) {
                 lastAutoClickMs = now
+                captureOrderScreenshotToGallery(prefs)
                 val count = prefs.getInt("auto_accepted_count", 0) + 1
                 prefs.edit().putInt("auto_accepted_count", count).apply()
                 if (prefs.getBoolean("sound_tts_on", true)) {
