@@ -1,6 +1,7 @@
 package com.riderspecial.app
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.NotificationChannel
@@ -15,6 +16,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
@@ -4843,6 +4845,23 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             }
         }
 
+        private fun performGestureClickAtNode(node: AccessibilityNodeInfo): Boolean {
+            return try {
+                val rect = Rect()
+                node.getBoundsInScreen(rect)
+                if (rect.width() <= 0 || rect.height() <= 0) return false
+                val cx = rect.exactCenterX()
+                val cy = rect.exactCenterY()
+                val path = Path().apply { moveTo(cx, cy) }
+                val stroke = GestureDescription.StrokeDescription(path, 0L, 45L)
+                val gesture = GestureDescription.Builder().addStroke(stroke).build()
+                dispatchGesture(gesture, null, null)
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+
         private fun clickTargetOrClickableParent(node: AccessibilityNodeInfo): Boolean {
             var current: AccessibilityNodeInfo? = node
             var depth = 0
@@ -4853,7 +4872,10 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 current = current.parent
                 depth++
             }
-            return node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                return true
+            }
+            return performGestureClickAtNode(node)
         }
 
         private fun isAcceptLabel(label: String): Boolean {
