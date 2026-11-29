@@ -4831,7 +4831,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
             val root = rootInActiveWindow ?: return
             val target = findAcceptButton(root) ?: return
-            val clicked = target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            val clicked = clickTargetOrClickableParent(target)
             if (clicked) {
                 lastAutoClickMs = now
                 captureOrderScreenshotToGallery(prefs)
@@ -4843,12 +4843,33 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             }
         }
 
+        private fun clickTargetOrClickableParent(node: AccessibilityNodeInfo): Boolean {
+            var current: AccessibilityNodeInfo? = node
+            var depth = 0
+            while (current != null && depth < 5) {
+                if (current.isClickable && current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    return true
+                }
+                current = current.parent
+                depth++
+            }
+            return node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        }
+
+        private fun isAcceptLabel(label: String): Boolean {
+            if (label.isBlank()) return false
+            if (label.contains("accepted") || label.contains("auto accept")) return false
+            return label.contains("accept") ||
+                label.contains("confirm order") ||
+                label.contains("एक्सेप्ट") ||
+                label.contains("स्वीकार")
+        }
+
         private fun findAcceptButton(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
             if (node == null) return null
             val label = "${node.text ?: ""} ${node.contentDescription ?: ""}".trim().lowercase(Locale.US)
             if (node.isVisibleToUser &&
-                (label.contains("accept") || label.contains("confirm order") || label.contains("एक्सेप्ट")) &&
-                !label.contains("accepted") && !label.contains("auto accept")
+                isAcceptLabel(label)
             ) {
                 return node
             }
