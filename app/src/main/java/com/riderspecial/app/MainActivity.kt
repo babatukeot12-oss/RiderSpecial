@@ -4865,15 +4865,15 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             val h = dm.heightPixels
             if (w <= 0 || h <= 0) return false
             val hasOrderHint = containsOrderCardHint(root)
-            val fallbackX = if (hasOrderHint) w * 0.63f else w * 0.60f
-            val fallbackY = if (hasOrderHint) h * 0.605f else h * 0.62f
+            val fallbackX = if (hasOrderHint) w * 0.65f else w * 0.63f
+            val fallbackY = if (hasOrderHint) h * 0.565f else h * 0.58f
             val firstOk = dispatchTapAtPoint(fallbackX, fallbackY) {
                 onAcceptedActionDone(prefs)
             }
             if (firstOk) {
                 retryHandler.postDelayed({
-                    dispatchTapAtPoint(fallbackX - (w * 0.03f), fallbackY, null)
-                }, 320L)
+                    dispatchTapAtPoint(fallbackX + (w * 0.03f), fallbackY, null)
+                }, 280L)
             }
             return firstOk
         }
@@ -4881,7 +4881,9 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         private fun containsOrderCardHint(node: AccessibilityNodeInfo?): Boolean {
             if (node == null) return false
             val txt = "${node.text ?: ""} ${node.contentDescription ?: ""}".lowercase(Locale.US)
-            if (txt.contains("km") || txt.contains("₹") || txt.contains("bike") || txt.contains("order")) {
+            if (txt.contains("km") || txt.contains("₹") || txt.contains("bike") || txt.contains("order") ||
+                txt.contains("cash") || txt.contains("rapido") || txt.contains("एक्सेप्ट") || txt.contains("स्वीकार")
+            ) {
                 return true
             }
             for (i in 0 until node.childCount) {
