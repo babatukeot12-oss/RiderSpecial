@@ -461,8 +461,12 @@ class MainActivity : Activity() {
             floatingBubbleView = bubbleContainer
             prefs.edit().putBoolean("floating_overlay_active", true).apply()
             onStateSync()
-        } catch (_: Exception) {
-            Toast.makeText(appCtx, "Unable to show floating icon", Toast.LENGTH_SHORT).show()
+        } catch (ex: Exception) {
+            Toast.makeText(
+                appCtx,
+                "Overlay blocked by phone/OS: ${ex.javaClass.simpleName}",
+                Toast.LENGTH_LONG
+            ).show()
         }
     }
 
