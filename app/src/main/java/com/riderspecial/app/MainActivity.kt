@@ -4864,18 +4864,28 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             val w = dm.widthPixels
             val h = dm.heightPixels
             if (w <= 0 || h <= 0) return false
-            val hasOrderHint = containsOrderCardHint(root)
-            val fallbackX = if (hasOrderHint) w * 0.65f else w * 0.63f
-            val fallbackY = if (hasOrderHint) h * 0.565f else h * 0.58f
-            val firstOk = dispatchTapAtPoint(fallbackX, fallbackY) {
-                onAcceptedActionDone(prefs)
+            val targetX = w * 0.65f
+            val yFactors = listOf(0.565f, 0.39f, 0.65f)
+            var anyDispatched = false
+            yFactors.forEachIndexed { idx, yFactor ->
+                val delayMs = idx * 210L
+                val isPrimary = idx == 0
+                val actionToRun: (() -> Unit)? = if (isPrimary) {
+                    { onAcceptedActionDone(prefs) }
+                } else {
+                    null
+                }
+                if (delayMs == 0L) {
+                    if (dispatchTapAtPoint(targetX, h * yFactor, actionToRun)) {
+                        anyDispatched = true
+                    }
+                } else {
+                    retryHandler.postDelayed({
+                        dispatchTapAtPoint(targetX, h * yFactor, actionToRun)
+                    }, delayMs)
+                }
             }
-            if (firstOk) {
-                retryHandler.postDelayed({
-                    dispatchTapAtPoint(fallbackX + (w * 0.03f), fallbackY, null)
-                }, 280L)
-            }
-            return firstOk
+            return anyDispatched
         }
 
         private fun containsOrderCardHint(node: AccessibilityNodeInfo?): Boolean {
