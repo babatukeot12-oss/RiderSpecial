@@ -4833,9 +4833,9 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
             val root = rootInActiveWindow ?: return
             val target = findAcceptButton(root) ?: return
-            val clicked = clickTargetOrClickableParent(target)
-            if (clicked) {
-                lastAutoClickMs = now
+
+            lastAutoClickMs = now
+            val dispatched = clickTargetOrClickableParent(target) {
                 captureOrderScreenshotToGallery(prefs)
                 val count = prefs.getInt("auto_accepted_count", 0) + 1
                 prefs.edit().putInt("auto_accepted_count", count).apply()
@@ -4843,39 +4843,66 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     speakText(applicationContext, true, "नया ऑर्डर एक्सेप्ट हो गया है")
                 }
             }
+            if (!dispatched) {
+                lastAutoClickMs = 0L
+            }
         }
 
-        private fun performGestureClickAtNode(node: AccessibilityNodeInfo): Boolean {
+        private fun onClickSuccess(action: () -> Unit) {
+            Handler(Looper.getMainLooper()).post { action() }
+        }
+
+        private fun performGestureClickAtNode(node: AccessibilityNodeInfo, onSuccess: () -> Unit): Boolean {
             return try {
+                var targetForBounds: AccessibilityNodeInfo? = node
                 val rect = Rect()
                 node.getBoundsInScreen(rect)
-                if (rect.width() <= 0 || rect.height() <= 0) return false
+                if ((rect.width() <= 0 || rect.height() <= 0) && node.parent != null) {
+                    node.parent?.getBoundsInScreen(rect)
+                    targetForBounds = node.parent
+                }
+                if (targetForBounds == null || rect.width() <= 0 || rect.height() <= 0) return false
+
                 val cx = rect.exactCenterX()
                 val cy = rect.exactCenterY()
                 val path = Path().apply { moveTo(cx, cy) }
-                val stroke = GestureDescription.StrokeDescription(path, 0L, 45L)
+                val stroke = GestureDescription.StrokeDescription(path, 0L, 50L)
                 val gesture = GestureDescription.Builder().addStroke(stroke).build()
-                dispatchGesture(gesture, null, null)
+
+                dispatchGesture(
+                    gesture,
+                    object : GestureResultCallback() {
+                        override fun onCompleted(gestureDescription: GestureDescription?) {
+                            onClickSuccess(onSuccess)
+                        }
+
+                        override fun onCancelled(gestureDescription: GestureDescription?) {
+                        }
+                    },
+                    null
+                )
                 true
             } catch (_: Exception) {
                 false
             }
         }
 
-        private fun clickTargetOrClickableParent(node: AccessibilityNodeInfo): Boolean {
+        private fun clickTargetOrClickableParent(node: AccessibilityNodeInfo, onSuccess: () -> Unit): Boolean {
             var current: AccessibilityNodeInfo? = node
             var depth = 0
             while (current != null && depth < 5) {
                 if (current.isClickable && current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    onClickSuccess(onSuccess)
                     return true
                 }
                 current = current.parent
                 depth++
             }
             if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                onClickSuccess(onSuccess)
                 return true
             }
-            return performGestureClickAtNode(node)
+            return performGestureClickAtNode(node, onSuccess)
         }
 
         private fun isAcceptLabel(label: String): Boolean {
@@ -4890,9 +4917,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         private fun findAcceptButton(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
             if (node == null) return null
             val label = "${node.text ?: ""} ${node.contentDescription ?: ""}".trim().lowercase(Locale.US)
-            if (node.isVisibleToUser &&
-                isAcceptLabel(label)
-            ) {
+            if (node.isVisibleToUser && isAcceptLabel(label)) {
                 return node
             }
             for (i in 0 until node.childCount) {
