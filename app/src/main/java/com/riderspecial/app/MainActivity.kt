@@ -4820,6 +4820,66 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             }
         }
 
+        private fun onAcceptedActionDone(prefs: android.content.SharedPreferences) {
+            Handler(Looper.getMainLooper()).post {
+                captureOrderScreenshotToGallery(prefs)
+                val count = prefs.getInt("auto_accepted_count", 0) + 1
+                prefs.edit().putInt("auto_accepted_count", count).apply()
+                if (prefs.getBoolean("sound_tts_on", true)) {
+                    speakText(applicationContext, true, "नया ऑर्डर एक्सेप्ट हो गया है")
+                }
+            }
+        }
+
+        private fun dispatchTapAtPoint(x: Float, y: Float, onCompletedAction: (() -> Unit)? = null): Boolean {
+            return try {
+                if (x <= 0f || y <= 0f) return false
+                val path = Path().apply { moveTo(x, y) }
+                val stroke = GestureDescription.StrokeDescription(path, 0L, 55L)
+                val gesture = GestureDescription.Builder().addStroke(stroke).build()
+                dispatchGesture(
+                    gesture,
+                    object : GestureResultCallback() {
+                        override fun onCompleted(gestureDescription: GestureDescription?) {
+                            onCompletedAction?.invoke()
+                        }
+
+                        override fun onCancelled(gestureDescription: GestureDescription?) {
+                        }
+                    },
+                    null
+                )
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        private fun tryYellowAcceptZoneFallback(root: AccessibilityNodeInfo, prefs: android.content.SharedPreferences): Boolean {
+            val dm = resources.displayMetrics
+            val w = dm.widthPixels
+            val h = dm.heightPixels
+            if (w <= 0 || h <= 0) return false
+            val hasOrderHint = containsOrderCardHint(root)
+            val fallbackX = if (hasOrderHint) w * 0.63f else w * 0.60f
+            val fallbackY = if (hasOrderHint) h * 0.605f else h * 0.62f
+            return dispatchTapAtPoint(fallbackX, fallbackY) {
+                onAcceptedActionDone(prefs)
+            }
+        }
+
+        private fun containsOrderCardHint(node: AccessibilityNodeInfo?): Boolean {
+            if (node == null) return false
+            val txt = "${node.text ?: ""} ${node.contentDescription ?: ""}".lowercase(Locale.US)
+            if (txt.contains("km") || txt.contains("₹") || txt.contains("bike") || txt.contains("order")) {
+                return true
+            }
+            for (i in 0 until node.childCount) {
+                if (containsOrderCardHint(node.getChild(i))) return true
+            }
+            return false
+        }
+
         override fun onAccessibilityEvent(event: AccessibilityEvent?) {
             if (event == null) return
             val pkg = event.packageName?.toString() ?: return
@@ -4832,24 +4892,20 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             if (now - lastAutoClickMs < 600L) return
 
             val root = rootInActiveWindow ?: return
-            val target = findAcceptButton(root) ?: return
+            val target = findAcceptButton(root)
 
             lastAutoClickMs = now
-            val dispatched = clickTargetOrClickableParent(target) {
-                captureOrderScreenshotToGallery(prefs)
-                val count = prefs.getInt("auto_accepted_count", 0) + 1
-                prefs.edit().putInt("auto_accepted_count", count).apply()
-                if (prefs.getBoolean("sound_tts_on", true)) {
-                    speakText(applicationContext, true, "नया ऑर्डर एक्सेप्ट हो गया है")
+            val dispatched = if (target != null) {
+                clickTargetOrClickableParent(target) {
+                    onAcceptedActionDone(prefs)
                 }
+            } else {
+                tryYellowAcceptZoneFallback(root, prefs)
             }
+
             if (!dispatched) {
                 lastAutoClickMs = 0L
             }
-        }
-
-        private fun onClickSuccess(action: () -> Unit) {
-            Handler(Looper.getMainLooper()).post { action() }
         }
 
         private fun performGestureClickAtNode(node: AccessibilityNodeInfo, onSuccess: () -> Unit): Boolean {
@@ -4865,23 +4921,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
                 val cx = rect.exactCenterX()
                 val cy = rect.exactCenterY()
-                val path = Path().apply { moveTo(cx, cy) }
-                val stroke = GestureDescription.StrokeDescription(path, 0L, 50L)
-                val gesture = GestureDescription.Builder().addStroke(stroke).build()
-
-                dispatchGesture(
-                    gesture,
-                    object : GestureResultCallback() {
-                        override fun onCompleted(gestureDescription: GestureDescription?) {
-                            onClickSuccess(onSuccess)
-                        }
-
-                        override fun onCancelled(gestureDescription: GestureDescription?) {
-                        }
-                    },
-                    null
-                )
-                true
+                dispatchTapAtPoint(cx, cy, onSuccess)
             } catch (_: Exception) {
                 false
             }
@@ -4903,6 +4943,10 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 return true
             }
             return performGestureClickAtNode(node, onSuccess)
+        }
+
+        private fun onClickSuccess(action: () -> Unit) {
+            Handler(Looper.getMainLooper()).post { action() }
         }
 
         private fun isAcceptLabel(label: String): Boolean {
