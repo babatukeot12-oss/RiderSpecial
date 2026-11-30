@@ -4868,8 +4868,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 Pair(w * 0.65f, h * 0.565f),
                 Pair(w * 0.65f, h * 0.39f),
                 Pair(w * 0.65f, h * 0.65f),
+                Pair(w * 0.54f, h * 0.565f),
                 Pair(w * 0.72f, h * 0.565f),
-                Pair(w * 0.58f, h * 0.565f),
                 Pair(w * 0.65f, h * 0.72f)
             )
             var anyDispatched = false
@@ -4952,11 +4952,11 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 val ok = dispatchTapAtPoint(cx, cy, onSuccess)
                 if (ok) {
                     retryHandler.postDelayed({
-                        dispatchTapAtPoint(cx + 12f, cy, null)
-                    }, 220L)
+                        dispatchTapAtPoint(cx, cy, null)
+                    }, 140L)
                     retryHandler.postDelayed({
-                        dispatchTapAtPoint(cx - 12f, cy, null)
-                    }, 420L)
+                        dispatchTapAtPoint(cx + 12f, cy, null)
+                    }, 280L)
                 }
                 ok
             } catch (_: Exception) {
