@@ -123,6 +123,9 @@ class MainActivity : Activity() {
     private var plan3MonthPrice = 99
     private val dailyTargetRs = 2000
 
+    private var adminMaxDotsAllowed = 30
+    private var autoSlideEnabledGlobal = true
+
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var selectedLang = "HI" // "EN", "HI", "AS"
@@ -1831,6 +1834,9 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         plan2MonthPrice = prefs.getInt("plan_2m_price", 70)
         plan3MonthPrice = prefs.getInt("plan_3m_price", 99)
 
+        adminMaxDotsAllowed = prefs.getInt("admin_max_dots", 30).coerceAtLeast(1)
+        autoSlideEnabledGlobal = prefs.getBoolean("auto_slide_enabled_global", true)
+
         fbUrl = prefs.getString("social_fb", "") ?: ""
         waUrl = prefs.getString("social_wa", "") ?: ""
         tgUrl = prefs.getString("social_tg", "https://t.me/captain_smart_pro") ?: "https://t.me/captain_smart_pro"
@@ -1925,6 +1931,17 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 plan1MonthPrice = snap.child("plan1m").getValue(Int::class.java) ?: plan1MonthPrice
                 plan2MonthPrice = snap.child("plan2m").getValue(Int::class.java) ?: plan2MonthPrice
                 plan3MonthPrice = snap.child("plan3m").getValue(Int::class.java) ?: plan3MonthPrice
+
+                val dbMaxDots = snap.child("maxDots").getValue(Int::class.java)
+                if (dbMaxDots != null && dbMaxDots >= 1) {
+                    adminMaxDotsAllowed = dbMaxDots
+                    prefs.edit().putInt("admin_max_dots", adminMaxDotsAllowed).apply()
+                }
+                val dbAutoSlide = snap.child("autoSlideEnabled").getValue(Boolean::class.java)
+                if (dbAutoSlide != null) {
+                    autoSlideEnabledGlobal = dbAutoSlide
+                    prefs.edit().putBoolean("auto_slide_enabled_global", autoSlideEnabledGlobal).apply()
+                }
 
                 fbUrl = snap.child("facebook").getValue(String::class.java) ?: fbUrl
                 waUrl = snap.child("whatsapp").getValue(String::class.java) ?: waUrl
@@ -2587,6 +2604,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         val mSub = "💳 Subscription (Days +/-)"
         val mPlans = "🏷️ Plan Prices & UPI"
         val mTrial = "⏳ Free Trial Days"
+        val mDotsSlide = "🎯 Dot Limit & Auto Slide (1–30+)"
         val mAboutEdit = "✏️ Edit About Text"
         val mUpdateCtrl = "🔄 App Update Control & Links (TG/WA Group)"
         val mChat = "💬 Rider Chat & Voice Listen"
@@ -2601,6 +2619,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             popup.menu.add(mSub)
             popup.menu.add(mPlans)
             popup.menu.add(mTrial)
+            popup.menu.add(mDotsSlide)
             popup.menu.add(mAboutEdit)
             popup.menu.add(mUpdateCtrl)
             popup.menu.add(mChat)
@@ -2614,6 +2633,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     mSub -> openSubscriptionManagerDialog(ctx, defaultRiderId)
                     mPlans -> openPlanPricesDialog(ctx)
                     mTrial -> openTrialManagerDialog(ctx, defaultRiderId)
+                    mDotsSlide -> openAdminDotAndSlideDialog(ctx)
                     mAboutEdit -> openAdminAboutEditorDialog(ctx)
                     mUpdateCtrl -> openAdminAppUpdateControlDialog(ctx)
                     mChat -> openAdminRiderChatDialog(ctx, defaultRiderId)
@@ -2633,6 +2653,60 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         scroll.addView(col)
         root.addView(scroll)
         setContentView(root)
+    }
+
+    private fun openAdminDotAndSlideDialog(ctx: Context) {
+        val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+        val box = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(32, 24, 32, 20)
+        }
+        val maxDotsEt = EditText(ctx).apply {
+            hint = "Max Dots Allowed (e.g. 30, 50, 10)"
+            setText(adminMaxDotsAllowed.toString())
+            inputType = InputType.TYPE_CLASS_NUMBER
+        }
+        val slideSw = Switch(ctx).apply {
+            text = "Enable Right-to-Left Auto Slide Path"
+            isChecked = autoSlideEnabledGlobal
+        }
+        box.addView(TextView(ctx).apply { text = "Admin Max Dots Limit (1 to 30+):" })
+        box.addView(maxDotsEt)
+        box.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, 10) })
+        box.addView(slideSw)
+
+        AlertDialog.Builder(ctx)
+            .setTitle("🎯 Dot Limit & Auto Slide")
+            .setView(box)
+            .setPositiveButton("Save") { _, _ ->
+                val maxDotsVal = maxDotsEt.text.toString().trim().toIntOrNull()?.coerceIn(1, 100) ?: 30
+                val slideOn = slideSw.isChecked
+                adminMaxDotsAllowed = maxDotsVal
+                autoSlideEnabledGlobal = slideOn
+                prefs.edit()
+                    .putInt("admin_max_dots", adminMaxDotsAllowed)
+                    .putBoolean("auto_slide_enabled_global", autoSlideEnabledGlobal)
+                    .apply()
+                try {
+                    FirebaseDatabase.getInstance().reference
+                        .child("captain_smart_pro")
+                        .child("config")
+                        .updateChildren(
+                            mapOf(
+                                "maxDots" to adminMaxDotsAllowed,
+                                "autoSlideEnabled" to autoSlideEnabledGlobal
+                            )
+                        )
+                } catch (_: Exception) {
+                }
+                Toast.makeText(
+                    ctx,
+                    "Saved: Max Dots = $adminMaxDotsAllowed • Auto Slide = ${if (slideOn) "ON" else "OFF"}",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     private fun openAdminAppUpdateControlDialog(ctx: Context) {
@@ -3820,6 +3894,9 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         val aiHelpDef = prefs.getBoolean("ai_help_on", true)
         val vehicleCat = VehicleCategory.fromKey(prefs.getString("rider_vehicle_type", "bike")) ?: VehicleCategory.BIKE
 
+        val maxAllowed = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
+        val riderDotsCount = prefs.getInt("rider_dot_count", minOf(5, maxAllowed)).coerceIn(1, maxAllowed)
+
         val totalRides = prefs.getInt("total_rides", 0)
         val totalEarnings = prefs.getInt("total_earnings", 0)
         val targetAmt = dailyTargetRs
@@ -4019,33 +4096,25 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             setTextColor(accentGreenBright)
             setPadding(0, 4, 0, 0)
         }
-        val autoStatusTv = TextView(ctx).apply {
-            text = "⚡ Last Auto Action: Waiting"
+        val dotSlideInfoTv = TextView(ctx).apply {
+            text = "🎯 Dots: $riderDotsCount/$maxAllowed • Slide R→L: ${if (autoSlideEnabledGlobal) "ON" else "OFF"}"
             textSize = 11f
             setTextColor(textMuted)
             setPadding(0, 2, 0, 0)
         }
         fleetLeft.addView(fleetStateTv)
         fleetLeft.addView(gpsSyncTv)
-        fleetLeft.addView(autoStatusTv)
+        fleetLeft.addView(dotSlideInfoTv)
 
         fun updateHealthBanner() {
             val accOk = isAccessibilityEnabledForThisApp(ctx)
             val (batPct, charging) = getBatteryStatusInfo(ctx)
             val batSafe = isIgnoringBatteryOptimizations(ctx)
             val caughtCount = prefs.getInt("auto_accepted_count", 0)
-            val lastDispatchedAt = prefs.getLong("last_auto_dispatch_ms", 0L)
             val accLabel = if (accOk) "♿ Accessibility: ON" else "♿ Accessibility: OFF"
             val batLabel = "🔋 Battery: $batPct%${if (charging) " ⚡" else ""} (${if (batSafe) "No Limit" else "Optimize"})"
             healthStatusTv.text = "$accLabel  |  $batLabel  |  ⚡ Caught: $caughtCount"
             healthStatusTv.setTextColor(if (accOk && batPct > 15) accentGreenBright else Color.parseColor("#F87171"))
-
-            autoStatusTv.text = if (lastDispatchedAt > 0L) {
-                val agoSec = ((System.currentTimeMillis() - lastDispatchedAt) / 1000L).coerceAtLeast(0L)
-                "⚡ Last Auto Action: ${agoSec}s ago"
-            } else {
-                "⚡ Last Auto Action: Waiting"
-            }
 
             if (!charging && batPct <= 15 && !lowBatteryAlertSpoken) {
                 lowBatteryAlertSpoken = true
@@ -4095,6 +4164,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         val pickupEt = makeInlineValueBox(pickupDef, "Km", true)
         val dropEt = makeInlineValueBox(dropDef, "Km", true)
         val amountEt = makeInlineValueBox(fareDef, "₹", false)
+        val dotsCountEt = makeInlineValueBox(riderDotsCount.toString(), "1-$maxAllowed", false)
 
         val rulesSummaryTv = TextView(ctx).apply {
             textSize = 12f
@@ -4188,6 +4258,10 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
         val savePrefsAction: () -> Unit = {
             refreshRulesSummary()
+            val curMax = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
+            val chosenDots = (dotsCountEt.text.toString().trim().toIntOrNull() ?: riderDotsCount).coerceIn(1, curMax)
+            dotsCountEt.setText(chosenDots.toString())
+            dotSlideInfoTv.text = "🎯 Dots: $chosenDots/$curMax • Slide R→L: ${if (autoSlideEnabledGlobal) "ON" else "OFF"}"
             prefs.edit()
                 .putString("pickup_km", pickupEt.text.toString().trim())
                 .putBoolean("pickup_limit_on", swPickupLimit.isChecked)
@@ -4195,6 +4269,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 .putBoolean("drop_limit_on", swDropLimit.isChecked)
                 .putString("fare_rs", amountEt.text.toString().trim())
                 .putBoolean("fare_limit_on", swFareLimit.isChecked)
+                .putInt("rider_dot_count", chosenDots)
                 .putBoolean("ai_help_on", swAiHelp.isChecked)
                 .putBoolean("only_ola_rapido_on", swOnlyOlaRapido.isChecked)
                 .putBoolean("sound_tts_on", swSoundTts.isChecked)
@@ -4406,7 +4481,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         val openRideModeBtn = makeStyledButton(ctx, "⚡ Open Ride Mode", cardElevated).apply {
             textSize = 11f
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                rightMargin = 4
+                rightMargin = 6
             }
             setOnClickListener {
                 swPickupLimit.isChecked = false
@@ -4424,24 +4499,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         }
         quickRuleRow.addView(openRideModeBtn)
 
-        val resetRulesBtn = makeStyledButton(ctx, "↺ Reset Rules", cardElevated).apply {
-            textSize = 11f
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                leftMargin = 4
-                rightMargin = 4
-            }
-            setOnClickListener {
-                pickupEt.setText("1.0")
-                dropEt.setText("4.0")
-                amountEt.setText("20")
-                swPickupLimit.isChecked = true
-                swDropLimit.isChecked = false
-                swFareLimit.isChecked = true
-                savePrefsAction()
-            }
-        }
-        quickRuleRow.addView(resetRulesBtn)
-
         lateinit var aiHelpMicBtn: Button
         fun refreshAiButtonLabel() {
             val left = getAiQuestionsRemainingToday(ctx, riderId)
@@ -4451,7 +4508,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         aiHelpMicBtn = makeStyledButton(ctx, "🎙️ AI HELP (${getAiQuestionsRemainingToday(ctx, riderId)}/3)", accentBlue).apply {
             textSize = 11f
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                leftMargin = 4
+                leftMargin = 6
             }
             setOnClickListener {
                 handleAiVoiceHelpClick(ctx, riderId, swAiHelp.isChecked, swSoundTts.isChecked) {
@@ -4528,6 +4585,28 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         rulesCard.addView(buildInlineEditableRuleRow(tr("📍 Pickup (Km)", "📍 पिकअप (किमी)", "📍 পিকআপ (কিঃমিঃ)"), pickupEt, badgePickup, swPickupLimit))
         rulesCard.addView(buildInlineEditableRuleRow(tr("🏁 Drop (Km)", "🏁 ड्रॉप (किमी)", "🏁 ড্ৰপ (কিঃমিঃ)"), dropEt, badgeDrop, swDropLimit))
         rulesCard.addView(buildInlineEditableRuleRow(tr("💰 Fare / Max (₹)", "💰 किराया / मैक्स (₹)", "💰 ভাড়া / মেক্স (₹)"), amountEt, badgeFare, swFareLimit))
+
+        val dotsRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = make3dPill(cardElevated, accentGold, 12f)
+            setPadding(12, 8, 10, 8)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = 8 }
+            addView(TextView(ctx).apply {
+                text = "🎯 Active Dots (1–$maxAllowed)"
+                textSize = 12f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(textWhite)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    rightMargin = 6
+                }
+            })
+            addView(dotsCountEt)
+        }
+        rulesCard.addView(dotsRow)
 
         rulesCard.addView(buildGlowingFeatureRow(tr("🤖 AI Help", "🤖 AI हेल्प", "🤖 AI সহায়"), GlowingFeatureIcon.AI_HELP, badgeAiHelp, swAiHelp))
         rulesCard.addView(buildGlowingFeatureRow(tr("⚡ Only Ola / Rapido", "⚡ केवल Ola / Rapido", "⚡ কেৱল Ola / Rapido"), GlowingFeatureIcon.OLA_RAPIDO, badgeOlaRapido, swOnlyOlaRapido))
@@ -4870,9 +4949,9 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 if (x <= 0f || y <= 0f) return false
                 val path = Path().apply {
                     moveTo(x, y)
-                    lineTo(x + 3f, y)
+                    lineTo(x + 2f, y)
                 }
-                val stroke = GestureDescription.StrokeDescription(path, 0L, 70L)
+                val stroke = GestureDescription.StrokeDescription(path, 0L, 65L)
                 val gesture = GestureDescription.Builder().addStroke(stroke).build()
                 dispatchGesture(
                     gesture,
@@ -4892,38 +4971,63 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             }
         }
 
-        private fun tryYellowAcceptZoneFallback(root: AccessibilityNodeInfo, prefs: android.content.SharedPreferences): Boolean {
+        private fun dispatchRightToLeftSlide(startX: Float, endX: Float, y: Float): Boolean {
+            return try {
+                if (startX <= endX || y <= 0f) return false
+                val path = Path().apply {
+                    moveTo(startX, y)
+                    lineTo(endX, y)
+                }
+                val stroke = GestureDescription.StrokeDescription(path, 0L, 120L)
+                val gesture = GestureDescription.Builder().addStroke(stroke).build()
+                dispatchGesture(gesture, null, null)
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        private fun tryConfiguredDotsAndSlide(root: AccessibilityNodeInfo, prefs: android.content.SharedPreferences): Boolean {
             val dm = resources.displayMetrics
             val w = dm.widthPixels
             val h = dm.heightPixels
             if (w <= 0 || h <= 0) return false
-            val scanPoints = listOf(
-                Pair(w * 0.65f, h * 0.565f),
-                Pair(w * 0.65f, h * 0.39f),
-                Pair(w * 0.65f, h * 0.65f),
-                Pair(w * 0.54f, h * 0.565f),
-                Pair(w * 0.72f, h * 0.565f),
-                Pair(w * 0.65f, h * 0.72f)
-            )
+
+            val maxDots = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
+            val activeDots = prefs.getInt("rider_dot_count", minOf(5, maxDots)).coerceIn(1, maxDots)
+            val slideOn = prefs.getBoolean("auto_slide_enabled_global", autoSlideEnabledGlobal)
+
+            val xRatios = listOf(0.65f, 0.56f, 0.72f, 0.48f, 0.62f)
+            val yRatios = listOf(0.565f, 0.39f, 0.65f, 0.48f, 0.72f)
+
             var anyDispatched = false
-            scanPoints.forEachIndexed { idx, pt ->
-                val delayMs = idx * 140L
-                val isPrimary = idx == 0
+            for (i in 0 until activeDots) {
+                val x = w * xRatios[i % xRatios.size]
+                val y = h * yRatios[i % yRatios.size]
+                val delayMs = i * 90L
+                val isPrimary = i == 0
                 val actionToRun: (() -> Unit)? = if (isPrimary) {
                     { onAcceptedActionDone(prefs) }
                 } else {
                     null
                 }
                 if (delayMs == 0L) {
-                    if (dispatchTapAtPoint(pt.first, pt.second, actionToRun)) {
+                    if (dispatchTapAtPoint(x, y, actionToRun)) {
                         anyDispatched = true
                     }
                 } else {
                     retryHandler.postDelayed({
-                        dispatchTapAtPoint(pt.first, pt.second, actionToRun)
+                        dispatchTapAtPoint(x, y, actionToRun)
                     }, delayMs)
                 }
             }
+
+            if (slideOn) {
+                val slideY = h * 0.565f
+                val okSlide = dispatchRightToLeftSlide(w * 0.82f, w * 0.35f, slideY)
+                anyDispatched = anyDispatched || okSlide
+            }
+
             return anyDispatched || containsOrderCardHint(root)
         }
 
@@ -4956,13 +5060,12 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             val target = findAcceptButton(root)
 
             lastAutoClickMs = now
-            prefs.edit().putLong("last_auto_dispatch_ms", now).apply()
             val dispatched = if (target != null) {
                 clickTargetOrClickableParent(target) {
                     onAcceptedActionDone(prefs)
                 }
             } else {
-                tryYellowAcceptZoneFallback(root, prefs)
+                tryConfiguredDotsAndSlide(root, prefs)
             }
 
             if (!dispatched) {
@@ -4986,11 +5089,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 val ok = dispatchTapAtPoint(cx, cy, onSuccess)
                 if (ok) {
                     retryHandler.postDelayed({
-                        dispatchTapAtPoint(cx, cy, null)
-                    }, 140L)
-                    retryHandler.postDelayed({
-                        dispatchTapAtPoint(cx + 12f, cy, null)
-                    }, 280L)
+                        dispatchTapAtPoint(cx + 8f, cy, null)
+                    }, 220L)
                 }
                 ok
             } catch (_: Exception) {
@@ -5001,7 +5101,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         private fun clickTargetOrClickableParent(node: AccessibilityNodeInfo, onSuccess: () -> Unit): Boolean {
             var current: AccessibilityNodeInfo? = node
             var depth = 0
-            while (current != null && depth < 6) {
+            while (current != null && depth < 5) {
                 if (current.isClickable && current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
                     onClickSuccess(onSuccess)
                     return true
