@@ -16,6 +16,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -45,7 +46,9 @@ import android.text.TextUtils
 import android.util.Base64
 import android.view.Display
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
@@ -178,6 +181,11 @@ class MainActivity : Activity() {
 
     private var onResumeRefreshCallback: (() -> Unit)? = null
 
+    private var overlayWindowManager: WindowManager? = null
+    private var floatingBubbleView: View? = null
+    private var floatingBarView: View? = null
+    private var isFloatingBarExpanded = false
+
     private val gpsListener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
             if (isLocationMocked(location)) return
@@ -290,6 +298,307 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         onResumeRefreshCallback?.invoke()
+    }
+
+    private fun canDrawOverlay(ctx: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Settings.canDrawOverlays(ctx)
+        } else {
+            true
+        }
+    }
+
+    private fun openOverlayPermissionScreen(ctx: Context) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val intent = Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:${ctx.packageName}")
+                )
+                ctx.startActivity(intent)
+                return
+            }
+        } catch (_: Exception) {
+        }
+        try {
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.parse("package:${ctx.packageName}")
+            }
+            ctx.startActivity(intent)
+        } catch (_: Exception) {
+            Toast.makeText(ctx, "Enable Display over other apps for Captain Smart Pro", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun makeOverlayWindowParams(xPos: Int, yPos: Int, focusable: Boolean): WindowManager.LayoutParams {
+        val typeFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+        val baseFlags = if (focusable) {
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        } else {
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        }
+        return WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            typeFlag,
+            baseFlags,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = xPos
+            y = yPos
+        }
+    }
+
+    private fun removeFloatingOverlay(ctx: Context) {
+        val wm = overlayWindowManager ?: (ctx.applicationContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)
+        floatingBarView?.let { v ->
+            try { wm?.removeView(v) } catch (_: Exception) {}
+        }
+        floatingBubbleView?.let { v ->
+            try { wm?.removeView(v) } catch (_: Exception) {}
+        }
+        floatingBarView = null
+        floatingBubbleView = null
+        isFloatingBarExpanded = false
+    }
+
+    private fun showFloatingBubbleOverlay(ctx: Context, onStateSync: () -> Unit) {
+        if (!canDrawOverlay(ctx)) {
+            openOverlayPermissionScreen(ctx)
+            Toast.makeText(
+                ctx,
+                tr(
+                    "Allow Display over other apps first",
+                    "पहले Display over other apps अनुमति चालू करें",
+                    "প্ৰথমে Display over other apps অনুমতি অন কৰক"
+                ),
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+
+        val appCtx = ctx.applicationContext
+        val wm = (appCtx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager) ?: return
+        overlayWindowManager = wm
+        removeFloatingOverlay(appCtx)
+
+        val prefs = appCtx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+        val startX = prefs.getInt("float_x", 24)
+        val startY = prefs.getInt("float_y", 360)
+
+        val bubbleParams = makeOverlayWindowParams(startX, startY, focusable = false)
+        val bubbleContainer = LinearLayout(appCtx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = make3dPill(cardElevated, accentGold, 40f)
+            setPadding(12, 12, 12, 12)
+            addView(ImageView(appCtx).apply {
+                setImageDrawable(createGlowingFeatureDrawable(GlowingFeatureIcon.AUTO_ACCEPT, 68))
+                layoutParams = LinearLayout.LayoutParams(56, 56)
+            })
+            addView(TextView(appCtx).apply {
+                text = "CSP"
+                textSize = 10f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(accentGold)
+                gravity = Gravity.CENTER
+                setPadding(0, 2, 0, 0)
+            })
+        }
+
+        var downRawX = 0f
+        var downRawY = 0f
+        var downWinX = 0
+        var downWinY = 0
+        var moved = false
+
+        bubbleContainer.setOnTouchListener { _, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = event.rawX
+                    downRawY = event.rawY
+                    downWinX = bubbleParams.x
+                    downWinY = bubbleParams.y
+                    moved = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (event.rawX - downRawX).toInt()
+                    val dy = (event.rawY - downRawY).toInt()
+                    if (kotlin.math.abs(dx) > 8 || kotlin.math.abs(dy) > 8) {
+                        moved = true
+                    }
+                    bubbleParams.x = (downWinX + dx).coerceAtLeast(0)
+                    bubbleParams.y = (downWinY + dy).coerceAtLeast(0)
+                    try {
+                        wm.updateViewLayout(bubbleContainer, bubbleParams)
+                    } catch (_: Exception) {
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    prefs.edit()
+                        .putInt("float_x", bubbleParams.x)
+                        .putInt("float_y", bubbleParams.y)
+                        .apply()
+                    if (!moved) {
+                        toggleFloatingControlBar(appCtx, wm, bubbleParams.x + 150, bubbleParams.y, onStateSync)
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+
+        try {
+            wm.addView(bubbleContainer, bubbleParams)
+            floatingBubbleView = bubbleContainer
+            prefs.edit().putBoolean("floating_overlay_active", true).apply()
+            onStateSync()
+        } catch (_: Exception) {
+            Toast.makeText(appCtx, "Unable to show floating button", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun toggleFloatingControlBar(
+        appCtx: Context,
+        wm: WindowManager,
+        barX: Int,
+        barY: Int,
+        onStateSync: () -> Unit
+    ) {
+        if (isFloatingBarExpanded) {
+            floatingBarView?.let { v ->
+                try { wm.removeView(v) } catch (_: Exception) {}
+            }
+            floatingBarView = null
+            isFloatingBarExpanded = false
+            return
+        }
+
+        val prefs = appCtx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+        val maxDots = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
+        var curDots = prefs.getInt("rider_dot_count", minOf(5, maxDots)).coerceIn(1, maxDots)
+        var isRunning = prefs.getBoolean("auto_accept_live", false)
+        var slideOn = prefs.getBoolean("auto_slide_enabled_global", autoSlideEnabledGlobal)
+
+        val barParams = makeOverlayWindowParams(barX.coerceAtLeast(16), barY.coerceAtLeast(60), focusable = false)
+        val bar = LinearLayout(appCtx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = make3dPill(bgDark, accentGold, 22f)
+            setPadding(12, 14, 12, 14)
+        }
+
+        val statusTv = TextView(appCtx).apply {
+            text = "${if (isRunning) "▶ ON" else "⏸ OFF"} • $curDots"
+            textSize = 10f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(accentGold)
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, 8)
+        }
+
+        fun makeBarBtn(label: String, bgCol: Int, onClick: () -> Unit): Button {
+            return Button(appCtx).apply {
+                text = label
+                textSize = 13f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                background = make3dPill(bgCol, borderSlate, 14f)
+                setPadding(12, 8, 12, 8)
+                layoutParams = LinearLayout.LayoutParams(92, 74).apply { bottomMargin = 8 }
+                setOnClickListener { onClick() }
+            }
+        }
+
+        lateinit var playBtn: Button
+        playBtn = makeBarBtn(if (isRunning) "⏸" else "▶", if (isRunning) accentGreen else accentBlue) {
+            isRunning = !isRunning
+            prefs.edit()
+                .putBoolean("engine_activated_live", true)
+                .putBoolean("auto_accept_live", isRunning)
+                .apply()
+            playBtn.text = if (isRunning) "⏸" else "▶"
+            playBtn.background = make3dPill(if (isRunning) accentGreen else accentBlue, borderSlate, 14f)
+            statusTv.text = "${if (isRunning) "▶ ON" else "⏸ OFF"} • $curDots"
+            onStateSync()
+        }
+
+        val plusBtn = makeBarBtn("+", cardElevated) {
+            val latestMax = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
+            curDots = (curDots + 1).coerceIn(1, latestMax)
+            prefs.edit().putInt("rider_dot_count", curDots).apply()
+            statusTv.text = "${if (isRunning) "▶ ON" else "⏸ OFF"} • $curDots"
+            onStateSync()
+        }
+
+        val minusBtn = makeBarBtn("−", cardElevated) {
+            val latestMax = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
+            curDots = (curDots - 1).coerceIn(1, latestMax)
+            prefs.edit().putInt("rider_dot_count", curDots).apply()
+            statusTv.text = "${if (isRunning) "▶ ON" else "⏸ OFF"} • $curDots"
+            onStateSync()
+        }
+
+        lateinit var slideBtn: Button
+        slideBtn = makeBarBtn(if (slideOn) "⇄ ON" else "⇄ OFF", if (slideOn) accentPurple else cardElevated) {
+            slideOn = !slideOn
+            autoSlideEnabledGlobal = slideOn
+            prefs.edit().putBoolean("auto_slide_enabled_global", slideOn).apply()
+            slideBtn.text = if (slideOn) "⇄ ON" else "⇄ OFF"
+            slideBtn.background = make3dPill(if (slideOn) accentPurple else cardElevated, borderSlate, 14f)
+            onStateSync()
+        }
+
+        val closeBtn = makeBarBtn("✕", accentRed) {
+            prefs.edit().putBoolean("floating_overlay_active", false).apply()
+            removeFloatingOverlay(appCtx)
+            onStateSync()
+        }
+
+        bar.addView(statusTv)
+        bar.addView(playBtn)
+        bar.addView(plusBtn)
+        bar.addView(minusBtn)
+        bar.addView(slideBtn)
+        bar.addView(closeBtn)
+
+        var barDownRawX = 0f
+        var barDownRawY = 0f
+        var barDownX = 0
+        var barDownY = 0
+        bar.setOnTouchListener { _, ev ->
+            when (ev.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    barDownRawX = ev.rawX
+                    barDownRawY = ev.rawY
+                    barDownX = barParams.x
+                    barDownY = barParams.y
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    barParams.x = (barDownX + (ev.rawX - barDownRawX).toInt()).coerceAtLeast(0)
+                    barParams.y = (barDownY + (ev.rawY - barDownRawY).toInt()).coerceAtLeast(0)
+                    try { wm.updateViewLayout(bar, barParams) } catch (_: Exception) {}
+                    true
+                }
+                else -> false
+            }
+        }
+
+        try {
+            wm.addView(bar, barParams)
+            floatingBarView = bar
+            isFloatingBarExpanded = true
+        } catch (_: Exception) {
+        }
     }
 
     private fun getBatteryStatusInfo(ctx: Context): Pair<Int, Boolean> {
@@ -4033,17 +4342,33 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         val btnAccShortcut = makeStyledButton(ctx, "♿ Downloaded Apps", accentBlue).apply {
             textSize = 10f
             setPadding(10, 8, 10, 8)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 6 }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 4 }
             setOnClickListener { openAccessibilityScreen(ctx) }
         }
         val btnBatShortcut = makeStyledButton(ctx, "🔋 Battery Settings", accentPurple).apply {
             textSize = 10f
             setPadding(10, 8, 10, 8)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = 6 }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                leftMargin = 4
+                rightMargin = 4
+            }
             setOnClickListener { openBatterySettingsScreen(ctx) }
+        }
+        val btnOverlayShortcut = makeStyledButton(ctx, "🫧 Overlay Icon", accentTeal).apply {
+            textSize = 10f
+            setPadding(10, 8, 10, 8)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = 4 }
+            setOnClickListener {
+                if (canDrawOverlay(ctx)) {
+                    showFloatingBubbleOverlay(ctx) {}
+                } else {
+                    openOverlayPermissionScreen(ctx)
+                }
+            }
         }
         healthActionRow.addView(btnAccShortcut)
         healthActionRow.addView(btnBatShortcut)
+        healthActionRow.addView(btnOverlayShortcut)
         healthCard.addView(healthStatusTv)
         healthCard.addView(healthActionRow)
         homeLayout.addView(healthCard)
@@ -4097,7 +4422,10 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             setPadding(0, 4, 0, 0)
         }
         val dotSlideInfoTv = TextView(ctx).apply {
-            text = "🎯 Dots: $riderDotsCount/$maxAllowed • Slide R→L: ${if (autoSlideEnabledGlobal) "ON" else "OFF"}"
+            val activeDotNow = prefs.getInt("rider_dot_count", riderDotsCount)
+            val curMaxNow = prefs.getInt("admin_max_dots", maxAllowed)
+            val floatNow = prefs.getBoolean("floating_overlay_active", floatingBubbleView != null)
+            text = "🎯 Dots: $activeDotNow/$curMaxNow • Slide: ${if (autoSlideEnabledGlobal) "ON" else "OFF"} • Bar: ${if (floatNow) "ON" else "OFF"}"
             textSize = 11f
             setTextColor(textMuted)
             setPadding(0, 2, 0, 0)
@@ -4106,14 +4434,25 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         fleetLeft.addView(gpsSyncTv)
         fleetLeft.addView(dotSlideInfoTv)
 
+        val syncDashboardFromPrefs: () -> Unit = {
+            isEngineActivated = prefs.getBoolean("engine_activated_live", isEngineActivated)
+            isAutoAcceptEnabled = prefs.getBoolean("auto_accept_live", isAutoAcceptEnabled)
+            val activeDotNow = prefs.getInt("rider_dot_count", riderDotsCount)
+            val curMaxNow = prefs.getInt("admin_max_dots", maxAllowed)
+            val floatNow = prefs.getBoolean("floating_overlay_active", floatingBubbleView != null)
+            dotSlideInfoTv.text = "🎯 Dots: $activeDotNow/$curMaxNow • Slide: ${if (autoSlideEnabledGlobal) "ON" else "OFF"} • Bar: ${if (floatNow) "ON" else "OFF"}"
+        }
+
         fun updateHealthBanner() {
             val accOk = isAccessibilityEnabledForThisApp(ctx)
+            val ovOk = canDrawOverlay(ctx)
             val (batPct, charging) = getBatteryStatusInfo(ctx)
             val batSafe = isIgnoringBatteryOptimizations(ctx)
             val caughtCount = prefs.getInt("auto_accepted_count", 0)
-            val accLabel = if (accOk) "♿ Accessibility: ON" else "♿ Accessibility: OFF"
-            val batLabel = "🔋 Battery: $batPct%${if (charging) " ⚡" else ""} (${if (batSafe) "No Limit" else "Optimize"})"
-            healthStatusTv.text = "$accLabel  |  $batLabel  |  ⚡ Caught: $caughtCount"
+            val accLabel = if (accOk) "♿ Acc: ON" else "♿ Acc: OFF"
+            val ovLabel = if (ovOk) "🫧 Overlay: ON" else "🫧 Overlay: OFF"
+            val batLabel = "🔋 $batPct%${if (charging) " ⚡" else ""} (${if (batSafe) "No Limit" else "Opt"})"
+            healthStatusTv.text = "$accLabel  |  $ovLabel  |  $batLabel  |  ⚡ $caughtCount"
             healthStatusTv.setTextColor(if (accOk && batPct > 15) accentGreenBright else Color.parseColor("#F87171"))
 
             if (!charging && batPct <= 15 && !lowBatteryAlertSpoken) {
@@ -4127,6 +4466,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         onResumeRefreshCallback = {
             gpsSyncTv.text = formatLastSyncAge(System.currentTimeMillis())
             updateHealthBanner()
+            syncDashboardFromPrefs()
         }
 
         val gpsUiHandler = Handler(Looper.getMainLooper())
@@ -4134,6 +4474,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             override fun run() {
                 gpsSyncTv.text = formatLastSyncAge(System.currentTimeMillis())
                 updateHealthBanner()
+                syncDashboardFromPrefs()
                 gpsUiHandler.postDelayed(this, 4_000L)
             }
         }
@@ -4261,7 +4602,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             val curMax = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
             val chosenDots = (dotsCountEt.text.toString().trim().toIntOrNull() ?: riderDotsCount).coerceIn(1, curMax)
             dotsCountEt.setText(chosenDots.toString())
-            dotSlideInfoTv.text = "🎯 Dots: $chosenDots/$curMax • Slide R→L: ${if (autoSlideEnabledGlobal) "ON" else "OFF"}"
+            val floatNow = prefs.getBoolean("floating_overlay_active", floatingBubbleView != null)
+            dotSlideInfoTv.text = "🎯 Dots: $chosenDots/$curMax • Slide: ${if (autoSlideEnabledGlobal) "ON" else "OFF"} • Bar: ${if (floatNow) "ON" else "OFF"}"
             prefs.edit()
                 .putString("pickup_km", pickupEt.text.toString().trim())
                 .putBoolean("pickup_limit_on", swPickupLimit.isChecked)
@@ -4325,14 +4667,18 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     background = make3dPill(accentGreen, accentGold, 14f)
                     fleetStateTv.text = tr("✅ Active • 0.00s Auto Accept ON", "✅ सक्रिय • 0.00s ऑटो एक्सेप्ट चालू", "✅ সক্ৰিয় • 0.00s অটো এক্সেপ্ট চালু")
                     fleetStateTv.setTextColor(accentGreenBright)
+                    showFloatingBubbleOverlay(ctx, syncDashboardFromPrefs)
                     speakSwitchState(ctx, swSoundTts.isChecked, tr("Auto accept", "ऑटो एक्सेप्ट", "অটো এক্সেপ্ট"), true)
                 } else {
                     text = tr("⚡ AUTO ACCEPT\nOFF", "⚡ ऑटो एक्सेप्ट\nबंद", "⚡ অটো এক্সেপ্ট\nবন্ধ")
                     background = make3dPill(cardElevated, accentGold, 14f)
                     fleetStateTv.text = tr("⏸️ Activated • Auto Accept OFF", "⏸️ एक्टिव • ऑटो एक्सेप्ट बंद", "⏸️ এক্টিভ • অটো এক্সেপ্ট বন্ধ")
                     fleetStateTv.setTextColor(accentGold)
+                    removeFloatingOverlay(ctx)
+                    prefs.edit().putBoolean("floating_overlay_active", false).apply()
                     speakSwitchState(ctx, swSoundTts.isChecked, tr("Auto accept", "ऑटो एक्सेप्ट", "অটো এক্সেপ্ট"), false)
                 }
+                syncDashboardFromPrefs()
             }
         }
 
@@ -4342,6 +4688,11 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 tr("⏹️ Deactivate Engine", "⏹️ इंजन बंद करें", "⏹️ ইঞ্জিন বন্ধ কৰক")
             } else {
                 tr("▶️ Activate Engine", "▶️ इंजन चालू करें", "▶️ ইঞ্জিন চালু কৰক")
+            }
+            val floatLabel = if (floatingBubbleView != null) {
+                tr("🫧 Hide Floating Icon", "🫧 फ़्लोटिंग आइकन छुपाएं", "🫧 ফ্লটিং আইকন লুকাওক")
+            } else {
+                tr("🫧 Show Floating Icon", "🫧 फ़्लोटिंग आइकन दिखाएं", "🫧 ফ্লটিং আইকন দেখুৱাওক")
             }
             val accLabel = tr("♿ Accessibility Settings", "♿ एक्सेसिबिलिटी सेटिंग", "♿ এক্সেচিবিলিটি ছেটিংছ")
             val batLabel = tr("🔋 Battery Settings", "🔋 बैटरी सेटिंग्स", "🔋 বেটাৰী ছেটিংছ")
@@ -4353,6 +4704,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             val newUpdateLabel = "🔄 App New Update"
 
             popup.menu.add(actLabel)
+            popup.menu.add(floatLabel)
             popup.menu.add(accLabel)
             popup.menu.add(batLabel)
             popup.menu.add(setLabel)
@@ -4375,14 +4727,25 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                             prefs.edit()
                                 .putBoolean("engine_activated_live", false)
                                 .putBoolean("auto_accept_live", false)
+                                .putBoolean("floating_overlay_active", false)
                                 .apply()
                             stopLocationLoop()
+                            removeFloatingOverlay(ctx)
                             autoAcceptBtn.text = tr("⚡ AUTO ACCEPT\nOFF", "⚡ ऑटो एक्सेप्ट\nबंद", "⚡ অটো এক্সেপ্ট\nবন্ধ")
                             autoAcceptBtn.background = make3dPill(cardElevated, accentGold, 14f)
                             fleetStateTv.text = tr("⏸️ Standby (Deactivated)", "⏸️ स्टैंडबाय", "⏸️ ষ্টেণ্ডবাই")
                             fleetStateTv.setTextColor(Color.parseColor("#F87171"))
                             speakText(ctx, swSoundTts.isChecked, tr("Engine deactivated", "इंजन बंद हो गया है", "ইঞ্জিন বন্ধ হৈছে"))
                         }
+                    }
+                    floatLabel -> {
+                        if (floatingBubbleView != null) {
+                            removeFloatingOverlay(ctx)
+                            prefs.edit().putBoolean("floating_overlay_active", false).apply()
+                        } else {
+                            showFloatingBubbleOverlay(ctx, syncDashboardFromPrefs)
+                        }
+                        syncDashboardFromPrefs()
                     }
                     accLabel -> openAccessibilityScreen(ctx)
                     batLabel -> openBatterySettingsScreen(ctx)
