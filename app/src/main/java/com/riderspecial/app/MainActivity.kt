@@ -4019,18 +4019,33 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             setTextColor(accentGreenBright)
             setPadding(0, 4, 0, 0)
         }
+        val autoStatusTv = TextView(ctx).apply {
+            text = "⚡ Last Auto Action: Waiting"
+            textSize = 11f
+            setTextColor(textMuted)
+            setPadding(0, 2, 0, 0)
+        }
         fleetLeft.addView(fleetStateTv)
         fleetLeft.addView(gpsSyncTv)
+        fleetLeft.addView(autoStatusTv)
 
         fun updateHealthBanner() {
             val accOk = isAccessibilityEnabledForThisApp(ctx)
             val (batPct, charging) = getBatteryStatusInfo(ctx)
             val batSafe = isIgnoringBatteryOptimizations(ctx)
             val caughtCount = prefs.getInt("auto_accepted_count", 0)
+            val lastDispatchedAt = prefs.getLong("last_auto_dispatch_ms", 0L)
             val accLabel = if (accOk) "♿ Accessibility: ON" else "♿ Accessibility: OFF"
             val batLabel = "🔋 Battery: $batPct%${if (charging) " ⚡" else ""} (${if (batSafe) "No Limit" else "Optimize"})"
             healthStatusTv.text = "$accLabel  |  $batLabel  |  ⚡ Caught: $caughtCount"
             healthStatusTv.setTextColor(if (accOk && batPct > 15) accentGreenBright else Color.parseColor("#F87171"))
+
+            autoStatusTv.text = if (lastDispatchedAt > 0L) {
+                val agoSec = ((System.currentTimeMillis() - lastDispatchedAt) / 1000L).coerceAtLeast(0L)
+                "⚡ Last Auto Action: ${agoSec}s ago"
+            } else {
+                "⚡ Last Auto Action: Waiting"
+            }
 
             if (!charging && batPct <= 15 && !lowBatteryAlertSpoken) {
                 lowBatteryAlertSpoken = true
@@ -4391,7 +4406,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         val openRideModeBtn = makeStyledButton(ctx, "⚡ Open Ride Mode", cardElevated).apply {
             textSize = 11f
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                rightMargin = 6
+                rightMargin = 4
             }
             setOnClickListener {
                 swPickupLimit.isChecked = false
@@ -4409,6 +4424,24 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         }
         quickRuleRow.addView(openRideModeBtn)
 
+        val resetRulesBtn = makeStyledButton(ctx, "↺ Reset Rules", cardElevated).apply {
+            textSize = 11f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                leftMargin = 4
+                rightMargin = 4
+            }
+            setOnClickListener {
+                pickupEt.setText("1.0")
+                dropEt.setText("4.0")
+                amountEt.setText("20")
+                swPickupLimit.isChecked = true
+                swDropLimit.isChecked = false
+                swFareLimit.isChecked = true
+                savePrefsAction()
+            }
+        }
+        quickRuleRow.addView(resetRulesBtn)
+
         lateinit var aiHelpMicBtn: Button
         fun refreshAiButtonLabel() {
             val left = getAiQuestionsRemainingToday(ctx, riderId)
@@ -4418,7 +4451,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         aiHelpMicBtn = makeStyledButton(ctx, "🎙️ AI HELP (${getAiQuestionsRemainingToday(ctx, riderId)}/3)", accentBlue).apply {
             textSize = 11f
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                leftMargin = 6
+                leftMargin = 4
             }
             setOnClickListener {
                 handleAiVoiceHelpClick(ctx, riderId, swAiHelp.isChecked, swSoundTts.isChecked) {
@@ -4923,6 +4956,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             val target = findAcceptButton(root)
 
             lastAutoClickMs = now
+            prefs.edit().putLong("last_auto_dispatch_ms", now).apply()
             val dispatched = if (target != null) {
                 clickTargetOrClickableParent(target) {
                     onAcceptedActionDone(prefs)
