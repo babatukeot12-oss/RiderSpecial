@@ -4837,9 +4837,9 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 if (x <= 0f || y <= 0f) return false
                 val path = Path().apply {
                     moveTo(x, y)
-                    lineTo(x + 2f, y)
+                    lineTo(x + 3f, y)
                 }
-                val stroke = GestureDescription.StrokeDescription(path, 0L, 65L)
+                val stroke = GestureDescription.StrokeDescription(path, 0L, 70L)
                 val gesture = GestureDescription.Builder().addStroke(stroke).build()
                 dispatchGesture(
                     gesture,
@@ -4864,11 +4864,17 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             val w = dm.widthPixels
             val h = dm.heightPixels
             if (w <= 0 || h <= 0) return false
-            val targetX = w * 0.65f
-            val yFactors = listOf(0.565f, 0.39f, 0.65f)
+            val scanPoints = listOf(
+                Pair(w * 0.65f, h * 0.565f),
+                Pair(w * 0.65f, h * 0.39f),
+                Pair(w * 0.65f, h * 0.65f),
+                Pair(w * 0.72f, h * 0.565f),
+                Pair(w * 0.58f, h * 0.565f),
+                Pair(w * 0.65f, h * 0.72f)
+            )
             var anyDispatched = false
-            yFactors.forEachIndexed { idx, yFactor ->
-                val delayMs = idx * 210L
+            scanPoints.forEachIndexed { idx, pt ->
+                val delayMs = idx * 140L
                 val isPrimary = idx == 0
                 val actionToRun: (() -> Unit)? = if (isPrimary) {
                     { onAcceptedActionDone(prefs) }
@@ -4876,16 +4882,16 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     null
                 }
                 if (delayMs == 0L) {
-                    if (dispatchTapAtPoint(targetX, h * yFactor, actionToRun)) {
+                    if (dispatchTapAtPoint(pt.first, pt.second, actionToRun)) {
                         anyDispatched = true
                     }
                 } else {
                     retryHandler.postDelayed({
-                        dispatchTapAtPoint(targetX, h * yFactor, actionToRun)
+                        dispatchTapAtPoint(pt.first, pt.second, actionToRun)
                     }, delayMs)
                 }
             }
-            return anyDispatched
+            return anyDispatched || containsOrderCardHint(root)
         }
 
         private fun containsOrderCardHint(node: AccessibilityNodeInfo?): Boolean {
@@ -4946,8 +4952,11 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 val ok = dispatchTapAtPoint(cx, cy, onSuccess)
                 if (ok) {
                     retryHandler.postDelayed({
-                        dispatchTapAtPoint(cx + 8f, cy, null)
-                    }, 300L)
+                        dispatchTapAtPoint(cx + 12f, cy, null)
+                    }, 220L)
+                    retryHandler.postDelayed({
+                        dispatchTapAtPoint(cx - 12f, cy, null)
+                    }, 420L)
                 }
                 ok
             } catch (_: Exception) {
@@ -4958,7 +4967,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         private fun clickTargetOrClickableParent(node: AccessibilityNodeInfo, onSuccess: () -> Unit): Boolean {
             var current: AccessibilityNodeInfo? = node
             var depth = 0
-            while (current != null && depth < 5) {
+            while (current != null && depth < 6) {
                 if (current.isClickable && current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
                     onClickSuccess(onSuccess)
                     return true
