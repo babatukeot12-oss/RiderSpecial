@@ -4778,6 +4778,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
     inner class RideAutoAcceptService : AccessibilityService() {
         private var lastAutoClickMs = 0L
+        private val retryHandler = Handler(Looper.getMainLooper())
 
         override fun onServiceConnected() {
             super.onServiceConnected()
@@ -4834,8 +4835,11 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         private fun dispatchTapAtPoint(x: Float, y: Float, onCompletedAction: (() -> Unit)? = null): Boolean {
             return try {
                 if (x <= 0f || y <= 0f) return false
-                val path = Path().apply { moveTo(x, y) }
-                val stroke = GestureDescription.StrokeDescription(path, 0L, 55L)
+                val path = Path().apply {
+                    moveTo(x, y)
+                    lineTo(x + 2f, y)
+                }
+                val stroke = GestureDescription.StrokeDescription(path, 0L, 65L)
                 val gesture = GestureDescription.Builder().addStroke(stroke).build()
                 dispatchGesture(
                     gesture,
@@ -4863,9 +4867,15 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             val hasOrderHint = containsOrderCardHint(root)
             val fallbackX = if (hasOrderHint) w * 0.63f else w * 0.60f
             val fallbackY = if (hasOrderHint) h * 0.605f else h * 0.62f
-            return dispatchTapAtPoint(fallbackX, fallbackY) {
+            val firstOk = dispatchTapAtPoint(fallbackX, fallbackY) {
                 onAcceptedActionDone(prefs)
             }
+            if (firstOk) {
+                retryHandler.postDelayed({
+                    dispatchTapAtPoint(fallbackX - (w * 0.03f), fallbackY, null)
+                }, 320L)
+            }
+            return firstOk
         }
 
         private fun containsOrderCardHint(node: AccessibilityNodeInfo?): Boolean {
@@ -4921,7 +4931,13 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
                 val cx = rect.exactCenterX()
                 val cy = rect.exactCenterY()
-                dispatchTapAtPoint(cx, cy, onSuccess)
+                val ok = dispatchTapAtPoint(cx, cy, onSuccess)
+                if (ok) {
+                    retryHandler.postDelayed({
+                        dispatchTapAtPoint(cx + 8f, cy, null)
+                    }, 300L)
+                }
+                ok
             } catch (_: Exception) {
                 false
             }
@@ -4974,6 +4990,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         override fun onInterrupt() {}
 
         override fun onUnbind(intent: Intent?): Boolean {
+            retryHandler.removeCallbacksAndMessages(null)
             getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
                 .edit()
                 .putBoolean("acc_service_connected", false)
