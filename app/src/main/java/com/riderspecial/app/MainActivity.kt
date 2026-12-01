@@ -124,6 +124,9 @@ class MainActivity : Activity() {
     private var plan1MonthPrice = 49
     private var plan2MonthPrice = 70
     private var plan3MonthPrice = 99
+    private var discount1mPct = 35
+    private var discount2mPct = 55
+    private var discount3mPct = 75
     private val dailyTargetRs = 2000
 
     private var adminMaxDotsAllowed = 30
@@ -245,7 +248,7 @@ class MainActivity : Activity() {
     private val cardDark = Color.parseColor("#14110A")
     private val cardElevated = Color.parseColor("#1E180C")
     private val borderSlate = Color.parseColor("#8A6914")
-    private val accentGreen = Color.parseColor("#166534")
+    private val accentGreen = Color.parseColor("#16A34A")
     private val accentGreenBright = Color.parseColor("#FACC15")
     private val accentBlue = Color.parseColor("#3A2B07")
     private val accentPurple = Color.parseColor("#4A3506")
@@ -361,6 +364,59 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun create3dMultiLogoDrawable(sizePx: Int = 84): Drawable {
+        val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val s = sizePx.toFloat()
+
+        val outerGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#FACC15")
+            alpha = 90
+        }
+        canvas.drawRoundRect(RectF(2f, 2f, s - 2f, s - 2f), s * 0.28f, s * 0.28f, outerGlow)
+
+        val basePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#181307")
+        }
+        val goldBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#FACC15")
+            style = Paint.Style.STROKE
+            strokeWidth = s * 0.055f
+        }
+        canvas.drawRoundRect(RectF(6f, 6f, s - 6f, s - 6f), s * 0.24f, s * 0.24f, basePaint)
+        canvas.drawRoundRect(RectF(6f, 6f, s - 6f, s - 6f), s * 0.24f, s * 0.24f, goldBorder)
+
+        val blueRing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#2563EB")
+            style = Paint.Style.FILL
+        }
+        val brightRing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#FEF08A")
+            style = Paint.Style.STROKE
+            strokeWidth = s * 0.035f
+        }
+        canvas.drawCircle(s * 0.50f, s * 0.46f, s * 0.24f, blueRing)
+        canvas.drawCircle(s * 0.50f, s * 0.46f, s * 0.24f, brightRing)
+
+        val numPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = s * 0.24f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText("123", s * 0.50f, s * 0.54f, numPaint)
+
+        val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#FACC15")
+            textSize = s * 0.14f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText("MULTI", s * 0.50f, s * 0.86f, badgePaint)
+
+        return BitmapDrawable(resources, bmp)
+    }
+
     private fun rebuildFloatingDots(appCtx: Context, wm: WindowManager, count: Int) {
         floatingDotViews.forEach { v -> try { wm.removeView(v) } catch (_: Exception) {} }
         floatingDotViews.clear()
@@ -474,18 +530,10 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             background = make3dPill(cardElevated, accentGold, 40f)
-            setPadding(12, 12, 12, 12)
+            setPadding(10, 10, 10, 10)
             addView(ImageView(appCtx).apply {
-                setImageDrawable(createGlowingFeatureDrawable(GlowingFeatureIcon.AUTO_ACCEPT, 68))
-                layoutParams = LinearLayout.LayoutParams(56, 56)
-            })
-            addView(TextView(appCtx).apply {
-                text = "MULTI TAP"
-                textSize = 9f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(accentGold)
-                gravity = Gravity.CENTER
-                setPadding(0, 2, 0, 0)
+                setImageDrawable(create3dMultiLogoDrawable(84))
+                layoutParams = LinearLayout.LayoutParams(68, 68)
             })
         }
 
@@ -597,7 +645,7 @@ class MainActivity : Activity() {
         }
 
         val statusTv = TextView(appCtx).apply {
-            text = "${if (isRunning) "▶ ON" else "⏸ OFF"} • P:$curDots/$maxDots"
+            text = if (isRunning) "▶ ON" else "⏸ OFF"
             textSize = 10f
             setTypeface(null, Typeface.BOLD)
             setTextColor(accentGold)
@@ -636,7 +684,7 @@ class MainActivity : Activity() {
                 .apply()
             playBtn.text = if (isRunning) "⏸" else "▶"
             playBtn.background = make3dPill(if (isRunning) accentGreen else accentBlue, borderSlate, 14f)
-            statusTv.text = "${if (isRunning) "▶ ON" else "⏸ OFF"} • P:$curDots/$maxDots"
+            statusTv.text = if (isRunning) "▶ ON" else "⏸ OFF"
             onStateSync()
         }
 
@@ -649,7 +697,6 @@ class MainActivity : Activity() {
             curDots = (curDots + 1).coerceIn(1, latestMax)
             prefs.edit().putInt("rider_dot_count", curDots).apply()
             rebuildFloatingDots(appCtx, wm, curDots)
-            statusTv.text = "${if (isRunning) "▶ ON" else "⏸ OFF"} • P:$curDots/$latestMax"
             onStateSync()
         }
 
@@ -658,7 +705,6 @@ class MainActivity : Activity() {
             curDots = (curDots - 1).coerceIn(1, latestMax)
             prefs.edit().putInt("rider_dot_count", curDots).apply()
             rebuildFloatingDots(appCtx, wm, curDots)
-            statusTv.text = "${if (isRunning) "▶ ON" else "⏸ OFF"} • P:$curDots/$latestMax"
             onStateSync()
         }
 
@@ -717,414 +763,6 @@ class MainActivity : Activity() {
             isFloatingBarExpanded = true
         } catch (_: Exception) {
         }
-    }
-
-    private fun refreshInScreenDraggableDots(
-        ctx: Context,
-        parentContainer: FrameLayout,
-        dotCount: Int
-    ) {
-        val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
-        val maxDots = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
-        val safeCount = dotCount.coerceIn(1, maxDots)
-
-        val toRemove = mutableListOf<View>()
-        for (i in 0 until parentContainer.childCount) {
-            val child = parentContainer.getChildAt(i)
-            val tagStr = child.tag?.toString() ?: ""
-            if (tagStr.startsWith("csp_inscreen_dot_")) {
-                toRemove.add(child)
-            }
-        }
-        toRemove.forEach { parentContainer.removeView(it) }
-
-        val w = parentContainer.width.takeIf { it > 200 } ?: ctx.resources.displayMetrics.widthPixels.coerceAtLeast(400)
-        val h = parentContainer.height.takeIf { it > 300 } ?: ctx.resources.displayMetrics.heightPixels.coerceAtLeast(600)
-
-        for (idx in 0 until safeCount) {
-            val defX = ((w * 0.20f) + ((idx % 4) * 112f)).toInt().coerceAtLeast(16)
-            val defY = ((h * 0.24f) + ((idx / 4) * 116f)).toInt().coerceAtLeast(40)
-            val savedX = prefs.getInt("in_dot_x_$idx", defX)
-            val savedY = prefs.getInt("in_dot_y_$idx", defY)
-
-            val dotLp = FrameLayout.LayoutParams(84, 84, Gravity.TOP or Gravity.START).apply {
-                leftMargin = savedX
-                topMargin = savedY
-            }
-
-            val dotBtn = TextView(ctx).apply {
-                tag = "csp_inscreen_dot_$idx"
-                text = "${idx + 1}"
-                textSize = 14f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(Color.WHITE)
-                gravity = Gravity.CENTER
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Color.parseColor("#2563EB"))
-                    setStroke(4, accentGold)
-                }
-                layoutParams = dotLp
-            }
-
-            var dRawX = 0f
-            var dRawY = 0f
-            var startLeft = 0
-            var startTop = 0
-
-            dotBtn.setOnTouchListener { v, ev ->
-                val lp = v.layoutParams as FrameLayout.LayoutParams
-                when (ev.action) {
-                    MotionEvent.ACTION_DOWN -> {
-                        dRawX = ev.rawX
-                        dRawY = ev.rawY
-                        startLeft = lp.leftMargin
-                        startTop = lp.topMargin
-                        true
-                    }
-                    MotionEvent.ACTION_MOVE -> {
-                        lp.leftMargin = (startLeft + (ev.rawX - dRawX).toInt()).coerceIn(0, (w - 84).coerceAtLeast(0))
-                        lp.topMargin = (startTop + (ev.rawY - dRawY).toInt()).coerceIn(0, (h - 84).coerceAtLeast(0))
-                        v.layoutParams = lp
-                        true
-                    }
-                    MotionEvent.ACTION_UP -> {
-                        prefs.edit()
-                            .putInt("in_dot_x_$idx", lp.leftMargin)
-                            .putInt("in_dot_y_$idx", lp.topMargin)
-                            .apply()
-                        true
-                    }
-                    else -> false
-                }
-            }
-
-            parentContainer.addView(dotBtn)
-        }
-    }
-
-    private fun showInScreenSideTokenPanel(
-        ctx: Context,
-        parentContainer: FrameLayout,
-        initialDots: Int,
-        maxDots: Int,
-        onDotsChanged: (Int) -> Unit
-    ) {
-        val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
-        val safeMax = maxDots.coerceAtLeast(1)
-        var curDots = initialDots.coerceIn(1, safeMax)
-        var slideOn = prefs.getBoolean("auto_slide_enabled_global", autoSlideEnabledGlobal)
-        var isRunning = prefs.getBoolean("auto_accept_live", false)
-
-        parentContainer.findViewWithTag<View>("csp_side_token_panel")?.let { old ->
-            parentContainer.removeView(old)
-        }
-
-        val w = parentContainer.width.takeIf { it > 200 } ?: ctx.resources.displayMetrics.widthPixels.coerceAtLeast(400)
-        val h = parentContainer.height.takeIf { it > 300 } ?: ctx.resources.displayMetrics.heightPixels.coerceAtLeast(600)
-
-        val panelLp = FrameLayout.LayoutParams(
-            132,
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP or Gravity.START
-        ).apply {
-            leftMargin = prefs.getInt("side_panel_x", (w - 144).coerceAtLeast(8))
-            topMargin = prefs.getInt("side_panel_y", (h * 0.34f).toInt().coerceAtLeast(24))
-        }
-
-        val panel = LinearLayout(ctx).apply {
-            tag = "csp_side_token_panel"
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            background = make3dPill(bgDark, accentGold, 18f)
-            setPadding(10, 12, 10, 12)
-            layoutParams = panelLp
-        }
-
-        val tokenBadge = TextView(ctx).apply {
-            text = "P:$curDots/$safeMax"
-            textSize = 10f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(accentGold)
-            gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 8)
-        }
-
-        fun makeTokenBtn(label: String, bgCol: Int, onTap: () -> Unit): Button {
-            return Button(ctx).apply {
-                text = label
-                textSize = 12f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(Color.WHITE)
-                background = make3dPill(bgCol, borderSlate, 12f)
-                setPadding(8, 6, 8, 6)
-                layoutParams = LinearLayout.LayoutParams(100, 62).apply { bottomMargin = 6 }
-                setOnClickListener { onTap() }
-            }
-        }
-
-        lateinit var playTokenBtn: Button
-        playTokenBtn = makeTokenBtn(if (isRunning) "⏸ ON" else "▶ OFF", if (isRunning) accentGreen else accentBlue) {
-            isRunning = !isRunning
-            prefs.edit()
-                .putBoolean("engine_activated_live", true)
-                .putBoolean("auto_accept_live", isRunning)
-                .apply()
-            playTokenBtn.text = if (isRunning) "⏸ ON" else "▶ OFF"
-            playTokenBtn.background = make3dPill(if (isRunning) accentGreen else accentBlue, borderSlate, 12f)
-        }
-
-        val plusTokenBtn = makeTokenBtn("+", cardElevated) {
-            val latestMax = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
-            if (curDots >= latestMax) {
-                Toast.makeText(ctx, "Admin limit: $latestMax points", Toast.LENGTH_SHORT).show()
-                return@makeTokenBtn
-            }
-            curDots = (curDots + 1).coerceIn(1, latestMax)
-            prefs.edit().putInt("rider_dot_count", curDots).apply()
-            tokenBadge.text = "P:$curDots/$latestMax"
-            refreshInScreenDraggableDots(ctx, parentContainer, curDots)
-            onDotsChanged(curDots)
-        }
-
-        val minusTokenBtn = makeTokenBtn("−", cardElevated) {
-            val latestMax = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
-            curDots = (curDots - 1).coerceIn(1, latestMax)
-            prefs.edit().putInt("rider_dot_count", curDots).apply()
-            tokenBadge.text = "P:$curDots/$latestMax"
-            refreshInScreenDraggableDots(ctx, parentContainer, curDots)
-            onDotsChanged(curDots)
-        }
-
-        lateinit var slideTokenBtn: Button
-        slideTokenBtn = makeTokenBtn(if (slideOn) "⇄ ON" else "⇄ OFF", if (slideOn) accentPurple else cardElevated) {
-            slideOn = !slideOn
-            autoSlideEnabledGlobal = slideOn
-            prefs.edit().putBoolean("auto_slide_enabled_global", slideOn).apply()
-            slideTokenBtn.text = if (slideOn) "⇄ ON" else "⇄ OFF"
-            slideTokenBtn.background = make3dPill(if (slideOn) accentPurple else cardElevated, borderSlate, 12f)
-        }
-
-        val closeTokenBtn = makeTokenBtn("✕", accentRed) {
-            parentContainer.findViewWithTag<View>("csp_side_token_panel")?.let { v ->
-                parentContainer.removeView(v)
-            }
-            val dotViews = mutableListOf<View>()
-            for (i in 0 until parentContainer.childCount) {
-                val c = parentContainer.getChildAt(i)
-                if ((c.tag?.toString() ?: "").startsWith("csp_inscreen_dot_")) {
-                    dotViews.add(c)
-                }
-            }
-            dotViews.forEach { parentContainer.removeView(it) }
-        }
-
-        var pDownX = 0f
-        var pDownY = 0f
-        var pStartLeft = 0
-        var pStartTop = 0
-        tokenBadge.setOnTouchListener { _, ev ->
-            val lp = panel.layoutParams as FrameLayout.LayoutParams
-            when (ev.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    pDownX = ev.rawX
-                    pDownY = ev.rawY
-                    pStartLeft = lp.leftMargin
-                    pStartTop = lp.topMargin
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    lp.leftMargin = (pStartLeft + (ev.rawX - pDownX).toInt()).coerceIn(0, (w - 132).coerceAtLeast(0))
-                    lp.topMargin = (pStartTop + (ev.rawY - pDownY).toInt()).coerceIn(0, (h - 280).coerceAtLeast(0))
-                    panel.layoutParams = lp
-                    true
-                }
-                MotionEvent.ACTION_UP -> {
-                    prefs.edit()
-                        .putInt("side_panel_x", lp.leftMargin)
-                        .putInt("side_panel_y", lp.topMargin)
-                        .apply()
-                    true
-                }
-                else -> false
-            }
-        }
-
-        panel.addView(tokenBadge)
-        panel.addView(playTokenBtn)
-        panel.addView(plusTokenBtn)
-        panel.addView(minusTokenBtn)
-        panel.addView(slideTokenBtn)
-        panel.addView(closeTokenBtn)
-        parentContainer.addView(panel)
-        refreshInScreenDraggableDots(ctx, parentContainer, curDots)
-    }
-
-    private fun applyGalleryOrMediaTapProfile(
-        ctx: Context,
-        mediaLabel: String,
-        enableSwipe: Boolean,
-        dotCount: Int
-    ) {
-        val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
-        val maxDots = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
-        val safeDots = dotCount.coerceIn(1, maxDots)
-        autoSlideEnabledGlobal = enableSwipe
-
-        prefs.edit()
-            .putString("active_media_tap_target", mediaLabel)
-            .putInt("rider_dot_count", safeDots)
-            .putBoolean("auto_slide_enabled_global", enableSwipe)
-            .apply()
-
-        val wm = overlayWindowManager
-        if (floatingBubbleView != null && wm != null) {
-            try {
-                rebuildFloatingDots(ctx.applicationContext, wm, safeDots)
-            } catch (_: Exception) {
-            }
-        }
-
-        Toast.makeText(
-            ctx,
-            "Media/Gallery Tap Ready ($mediaLabel) • Dots: $safeDots/$maxDots • Swipe: ${if (enableSwipe) "ON" else "OFF"}",
-            Toast.LENGTH_LONG
-        ).show()
-    }
-
-    private fun openGalleryMediaTapDialog(ctx: Context, onApplied: () -> Unit) {
-        val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
-        val maxDots = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
-        val curDots = prefs.getInt("rider_dot_count", minOf(2, maxDots)).coerceIn(1, maxDots)
-
-        val box = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(28, 22, 28, 18)
-        }
-        box.addView(TextView(ctx).apply {
-            text = "Gallery / Photo / Video Auto-Tap Setup (Admin Max: $maxDots):"
-            textSize = 13f
-            setTypeface(null, Typeface.BOLD)
-            setPadding(0, 0, 0, 10)
-        })
-
-        val dotsEt = EditText(ctx).apply {
-            hint = "Dots count (1 to $maxDots)"
-            setText(curDots.toString())
-            inputType = InputType.TYPE_CLASS_NUMBER
-        }
-        val swipeSw = Switch(ctx).apply {
-            text = "Enable Swipe (⇄) on Gallery / Media"
-            isChecked = prefs.getBoolean("auto_slide_enabled_global", autoSlideEnabledGlobal)
-        }
-
-        box.addView(TextView(ctx).apply { text = "Number of Tap Points (1–$maxDots):" })
-        box.addView(dotsEt)
-        box.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, 8) })
-        box.addView(swipeSw)
-        box.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, 12) })
-
-        box.addView(Button(ctx).apply {
-            text = "🖼️ Open Gallery & Apply Tap Points"
-            setOnClickListener {
-                val chosen = dotsEt.text.toString().trim().toIntOrNull()?.coerceIn(1, maxDots) ?: curDots
-                applyGalleryOrMediaTapProfile(ctx, "Gallery", swipeSw.isChecked, chosen)
-                onApplied()
-                try {
-                    val galleryIntent = Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
-                    ctx.startActivity(galleryIntent)
-                } catch (_: Exception) {
-                    Toast.makeText(ctx, "Gallery tap profile saved", Toast.LENGTH_SHORT).show()
-                }
-            }
-        })
-
-        AlertDialog.Builder(ctx)
-            .setTitle("🖼️ Gallery / Photo / Video Tap")
-            .setView(box)
-            .setNegativeButton("Close", null)
-            .show()
-    }
-
-    private fun openQuickStatusAndPresetsDialog(ctx: Context, riderId: String, onUpdated: () -> Unit) {
-        val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
-        val maxDots = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
-        val curDots = prefs.getInt("rider_dot_count", 1).coerceIn(1, maxDots)
-        val speedMs = prefs.getLong("repeat_tap_interval_ms", 450L)
-        val accOk = isAccessibilityEnabledForThisApp(ctx)
-        val ovOk = canDrawOverlay(ctx)
-        val (batPct, charging) = getBatteryStatusInfo(ctx)
-        val caught = prefs.getInt("auto_accepted_count", 0)
-        val savedNote = prefs.getString("rider_profile_note", "") ?: ""
-        val parcelOn = prefs.getBoolean("parcel_mode_on", false)
-
-        val summary = """
-Rider ID: $riderId
-Mode: ${if (parcelOn) "Parcel Only" else "Ride / Multi"} • Points: $curDots / $maxDots • Speed: ${speedMs}ms
-Accessibility: ${if (accOk) "ON" else "OFF"} | Overlay: ${if (ovOk) "ON" else "OFF"}
-Battery: $batPct%${if (charging) " (Charging)" else ""} | Tap Count: $caught
-Route / Note: ${if (savedNote.isBlank()) "None" else savedNote}
-Note: Display must remain ON for screen gestures.
-        """.trimIndent()
-
-        AlertDialog.Builder(ctx)
-            .setTitle("⚡ Monitor & Quick Presets")
-            .setMessage(summary)
-            .setPositiveButton("🎮 Game 1-Tap (Fast)") { _, _ ->
-                prefs.edit()
-                    .putBoolean("game_single_tap_mode", true)
-                    .putBoolean("pickup_limit_on", false)
-                    .putBoolean("drop_limit_on", false)
-                    .putBoolean("fare_limit_on", false)
-                    .putInt("rider_dot_count", 1)
-                    .putLong("repeat_tap_interval_ms", 180L)
-                    .apply()
-                onUpdated()
-                Toast.makeText(ctx, "Applied Game 1-Tap Fast Preset", Toast.LENGTH_SHORT).show()
-            }
-            .setNeutralButton("🎯 Reset Dots to 1") { _, _ ->
-                prefs.edit().putInt("rider_dot_count", 1).apply()
-                onUpdated()
-                Toast.makeText(ctx, "Dots reset to 1", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton("Close", null)
-            .show()
-    }
-
-    private fun openRiderNoteAndTapStatsDialog(ctx: Context, riderId: String, onUpdated: () -> Unit) {
-        val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
-        val box = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(28, 22, 28, 18)
-        }
-        val noteEt = EditText(ctx).apply {
-            hint = "Go-To / Route / Area note (e.g. Home side / Avoid traffic)..."
-            setText(prefs.getString("rider_profile_note", "") ?: "")
-            minLines = 3
-        }
-        val tapCountTv = TextView(ctx).apply {
-            text = "Recorded Auto-Tap Count: ${prefs.getInt("auto_accepted_count", 0)}"
-            textSize = 12f
-            setPadding(0, 10, 0, 6)
-        }
-        box.addView(noteEt)
-        box.addView(tapCountTv)
-
-        AlertDialog.Builder(ctx)
-            .setTitle("📝 Route Note & Tap Counter ($riderId)")
-            .setView(box)
-            .setPositiveButton("Save Note") { _, _ ->
-                prefs.edit().putString("rider_profile_note", noteEt.text.toString().trim()).apply()
-                onUpdated()
-                Toast.makeText(ctx, "Route / setup note saved", Toast.LENGTH_SHORT).show()
-            }
-            .setNeutralButton("Reset Tap Count") { _, _ ->
-                prefs.edit().putInt("auto_accepted_count", 0).apply()
-                onUpdated()
-                Toast.makeText(ctx, "Tap count reset to 0", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton("Close", null)
-            .show()
     }
 
     private fun getBatteryStatusInfo(ctx: Context): Pair<Int, Boolean> {
@@ -2416,7 +2054,7 @@ Captain Smart Pro — राइडर भाइयों का अपना स
 
 1. नियम, मॉनिटर और Game / Multi-Tap मोड
 • फ़ोन की Settings > Accessibility > Downloaded apps > Captain Smart Pro को ON करें।
-• Pickup (Km), Drop (Km), Fare (₹) और Parcel मोड साफ़ रखें, या किसी गेम/गैलरी पर तय पॉइंट टैप के लिए Game / Single-Tap मोड इस्तेमाल करें (डिस्प्ले चालू रखते हुए)।
+• Pickup (Km), Drop (Km), Fare (₹) और Parcel मोड साफ़ रखें, या किसी गेम/स्क्रीन पर तय पॉइंट टैप के लिए Game मोड इस्तेमाल करें (डिस्प्ले चालू रखते हुए)।
 
 2. बैटरी और GPS सेटिंग्स
 • फ़ोन में Location (GPS) चालू रखें और बैटरी सेटिंग्स में ऐप को No Restrictions पर रखें ताकि बैकग्राउंड में सर्विस न रुके।
@@ -2426,7 +2064,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
 ১. নিয়ম, মনিটৰ আৰু Game / Multi-Tap মোড
 • ফোনৰ Settings > Accessibility > Downloaded apps > Captain Smart Pro অন কৰক।
-• Pickup, Drop আৰু Fare বন্ধ ৰাখি Game / Single-Tap মোড ব্যৱহাৰ কৰক।
+• Pickup, Drop আৰু Fare বন্ধ ৰাখি Game মোড ব্যৱহাৰ কৰক।
             """.trimIndent()
         )
     }
@@ -2668,6 +2306,9 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         plan1MonthPrice = prefs.getInt("plan_1m_price", 49)
         plan2MonthPrice = prefs.getInt("plan_2m_price", 70)
         plan3MonthPrice = prefs.getInt("plan_3m_price", 99)
+        discount1mPct = prefs.getInt("disc_1m_pct", 35).coerceIn(0, 95)
+        discount2mPct = prefs.getInt("disc_2m_pct", 55).coerceIn(0, 95)
+        discount3mPct = prefs.getInt("disc_3m_pct", 75).coerceIn(0, 95)
 
         adminMaxDotsAllowed = prefs.getInt("admin_max_dots", 30).coerceAtLeast(1)
         autoSlideEnabledGlobal = prefs.getBoolean("auto_slide_enabled_global", true)
@@ -2766,6 +2407,9 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 plan1MonthPrice = snap.child("plan1m").getValue(Int::class.java) ?: plan1MonthPrice
                 plan2MonthPrice = snap.child("plan2m").getValue(Int::class.java) ?: plan2MonthPrice
                 plan3MonthPrice = snap.child("plan3m").getValue(Int::class.java) ?: plan3MonthPrice
+                discount1mPct = (snap.child("disc1m").getValue(Int::class.java) ?: discount1mPct).coerceIn(0, 95)
+                discount2mPct = (snap.child("disc2m").getValue(Int::class.java) ?: discount2mPct).coerceIn(0, 95)
+                discount3mPct = (snap.child("disc3m").getValue(Int::class.java) ?: discount3mPct).coerceIn(0, 95)
 
                 val dbMaxDots = snap.child("maxDots").getValue(Int::class.java)
                 if (dbMaxDots != null && dbMaxDots >= 1) {
@@ -2806,6 +2450,9 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     .putInt("plan_1m_price", plan1MonthPrice)
                     .putInt("plan_2m_price", plan2MonthPrice)
                     .putInt("plan_3m_price", plan3MonthPrice)
+                    .putInt("disc_1m_pct", discount1mPct)
+                    .putInt("disc_2m_pct", discount2mPct)
+                    .putInt("disc_3m_pct", discount3mPct)
                     .putString("social_fb", fbUrl)
                     .putString("social_wa", waUrl)
                     .putString("social_tg", tgUrl)
@@ -3437,7 +3084,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         }
 
         val mSub = "💳 Subscription (Days +/-)"
-        val mPlans = "🏷️ Plan Prices & UPI"
+        val mPlans = "🏷️ Plan Prices, Discounts & UPI"
         val mTrial = "⏳ Free Trial Days"
         val mDotsSlide = "🎯 Dot Limit & Auto Slide (1–30+)"
         val mAboutEdit = "✏️ Edit About Text"
@@ -3786,6 +3433,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
     private fun openPlanPricesDialog(ctx: Context) {
         val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+        val scroll = ScrollView(ctx)
         val box = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(32, 24, 32, 20)
@@ -3795,9 +3443,19 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             setText(plan1MonthPrice.toString())
             inputType = InputType.TYPE_CLASS_NUMBER
         }
+        val d1Et = EditText(ctx).apply {
+            hint = "1 Month Save % (e.g. 35)"
+            setText(discount1mPct.toString())
+            inputType = InputType.TYPE_CLASS_NUMBER
+        }
         val p2Et = EditText(ctx).apply {
             hint = "2 Months Price (₹)"
             setText(plan2MonthPrice.toString())
+            inputType = InputType.TYPE_CLASS_NUMBER
+        }
+        val d2Et = EditText(ctx).apply {
+            hint = "2 Months Save % (e.g. 55)"
+            setText(discount2mPct.toString())
             inputType = InputType.TYPE_CLASS_NUMBER
         }
         val p3Et = EditText(ctx).apply {
@@ -3805,33 +3463,48 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             setText(plan3MonthPrice.toString())
             inputType = InputType.TYPE_CLASS_NUMBER
         }
+        val d3Et = EditText(ctx).apply {
+            hint = "3 Months Save % (e.g. 75)"
+            setText(discount3mPct.toString())
+            inputType = InputType.TYPE_CLASS_NUMBER
+        }
         val sbiEt = EditText(ctx).apply {
             hint = "UPI ID (e.g. 9954681428@naviaxis)"
             setText(sbiUpiId)
         }
 
-        box.addView(TextView(ctx).apply { text = "1 Month Plan (₹):" })
+        box.addView(TextView(ctx).apply { text = "1 Month Plan Price (₹) & Save %:" })
         box.addView(p1Et)
-        box.addView(TextView(ctx).apply { text = "2 Months Plan (₹):" })
+        box.addView(d1Et)
+        box.addView(TextView(ctx).apply { text = "2 Months Plan Price (₹) & Save %:" })
         box.addView(p2Et)
-        box.addView(TextView(ctx).apply { text = "3 Months Plan (₹):" })
+        box.addView(d2Et)
+        box.addView(TextView(ctx).apply { text = "3 Months Plan Price (₹) & Save %:" })
         box.addView(p3Et)
+        box.addView(d3Et)
         box.addView(TextView(ctx).apply { text = "UPI ID:" })
         box.addView(sbiEt)
+        scroll.addView(box)
 
         AlertDialog.Builder(ctx)
-            .setTitle("🏷️ Plan Prices & UPI")
-            .setView(box)
+            .setTitle("🏷️ Plan Prices, Discounts & UPI")
+            .setView(scroll)
             .setPositiveButton("Save Prices") { _, _ ->
                 plan1MonthPrice = p1Et.text.toString().trim().toIntOrNull() ?: 49
                 plan2MonthPrice = p2Et.text.toString().trim().toIntOrNull() ?: 70
                 plan3MonthPrice = p3Et.text.toString().trim().toIntOrNull() ?: 99
+                discount1mPct = (d1Et.text.toString().trim().toIntOrNull() ?: 35).coerceIn(0, 95)
+                discount2mPct = (d2Et.text.toString().trim().toIntOrNull() ?: 55).coerceIn(0, 95)
+                discount3mPct = (d3Et.text.toString().trim().toIntOrNull() ?: 75).coerceIn(0, 95)
                 sbiUpiId = sbiEt.text.toString().trim().ifEmpty { "9954681428@naviaxis" }
 
                 prefs.edit()
                     .putInt("plan_1m_price", plan1MonthPrice)
                     .putInt("plan_2m_price", plan2MonthPrice)
                     .putInt("plan_3m_price", plan3MonthPrice)
+                    .putInt("disc_1m_pct", discount1mPct)
+                    .putInt("disc_2m_pct", discount2mPct)
+                    .putInt("disc_3m_pct", discount3mPct)
                     .putString("sbi_upi_id", sbiUpiId)
                     .apply()
 
@@ -3844,6 +3517,9 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                                 "plan1m" to plan1MonthPrice,
                                 "plan2m" to plan2MonthPrice,
                                 "plan3m" to plan3MonthPrice,
+                                "disc1m" to discount1mPct,
+                                "disc2m" to discount2mPct,
+                                "disc3m" to discount3mPct,
                                 "sbiUpiId" to sbiUpiId
                             )
                         )
@@ -3851,7 +3527,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 }
                 Toast.makeText(
                     ctx,
-                    "Saved: 1M ₹$plan1MonthPrice | 2M ₹$plan2MonthPrice | 3M ₹$plan3MonthPrice | UPI: $sbiUpiId",
+                    "Saved: 1M ₹$plan1MonthPrice (-$discount1mPct%) | 2M ₹$plan2MonthPrice (-$discount2mPct%) | 3M ₹$plan3MonthPrice (-$discount3mPct%)",
                     Toast.LENGTH_LONG
                 ).show()
             }
@@ -4438,7 +4114,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         swAiHelp: Switch,
         swOnlyOlaRapido: Switch,
         swSoundTts: Switch,
-        swAutoAccept: Switch,
+        swAutoClicker: Switch,
         swScreenshot: Switch,
         onSaved: () -> Unit
     ) {
@@ -4485,7 +4161,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         }
         val s3 = Switch(ctx).apply {
             text = tr("Auto Clicker", "ऑटो क्लिकर", "অটো ক্লিকাৰ")
-            isChecked = swAutoAccept.isChecked
+            isChecked = swAutoClicker.isChecked
         }
         val s4 = Switch(ctx).apply {
             text = tr("Screenshot Save to Gallery", "स्क्रीनशॉट गैलरी में सेव करें", "স্ক্ৰীণশ্বট গেলাৰীত ছেভ কৰক")
@@ -4525,7 +4201,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 swAiHelp.isChecked = aiSw.isChecked
                 swOnlyOlaRapido.isChecked = s1.isChecked
                 swSoundTts.isChecked = s2.isChecked
-                swAutoAccept.isChecked = s3.isChecked
+                swAutoClicker.isChecked = s3.isChecked
                 swScreenshot.isChecked = s4.isChecked
                 onSaved()
             }
@@ -4544,6 +4220,74 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             .setView(box)
             .setNegativeButton(tr("Close", "बंद करें", "বন্ধ কৰক"), null)
             .show()
+    }
+
+    private fun buildSubscriptionPlanTile(
+        ctx: Context,
+        title: String,
+        priceRs: Int,
+        savePct: Int,
+        badgeText: String,
+        perDayText: String,
+        bgColor: Int,
+        borderColor: Int,
+        isSelected: Boolean,
+        onSelect: () -> Unit
+    ): LinearLayout {
+        val activeBorder = if (isSelected) accentGreenBright else borderColor
+        val activeBg = if (isSelected) lightenColor(bgColor, 0.10f) else bgColor
+        return LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = make3dPill(activeBg, activeBorder, 16f)
+            setPadding(14, 12, 14, 12)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = 10 }
+
+            val topRow = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            topRow.addView(TextView(ctx).apply {
+                text = title
+                textSize = 15f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(textWhite)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            topRow.addView(TextView(ctx).apply {
+                text = badgeText
+                textSize = 10f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.BLACK)
+                background = make3dPill(accentGold, Color.parseColor("#FEF08A"), 10f)
+                setPadding(10, 4, 10, 4)
+            })
+
+            val midRow = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, 6, 0, 2)
+            }
+            midRow.addView(TextView(ctx).apply {
+                text = "🔥 SAVE $savePct% • $perDayText"
+                textSize = 13f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(accentGreenBright)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            midRow.addView(TextView(ctx).apply {
+                text = "₹$priceRs >"
+                textSize = 16f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(textWhite)
+            })
+
+            addView(topRow)
+            addView(midRow)
+            setOnClickListener { onSelect() }
+        }
     }
 
     private fun showPaymentLockScreen(ctx: Context, riderId: String, riderName: String) {
@@ -4589,35 +4333,73 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         }
         planCard.addView(selectedPlanTv)
 
-        planCard.addView(makeStyledButton(ctx, "1 Month — ₹$plan1MonthPrice (Open UPI)", accentBlue).apply {
-            textSize = 12f
-            setOnClickListener {
-                selectedPlanLabel = "1 Month"
-                selectedPlanAmount = plan1MonthPrice
-                selectedPlanTv.text = "Selected: $selectedPlanLabel (₹$selectedPlanAmount) • UPI: $sbiUpiId"
-                launchUpiAppIntent(ctx, selectedPlanAmount, selectedPlanLabel, riderId)
-            }
-        })
-        planCard.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, 8) })
-        planCard.addView(makeStyledButton(ctx, "2 Months — ₹$plan2MonthPrice (Open UPI)", accentPurple).apply {
-            textSize = 12f
-            setOnClickListener {
-                selectedPlanLabel = "2 Months"
-                selectedPlanAmount = plan2MonthPrice
-                selectedPlanTv.text = "Selected: $selectedPlanLabel (₹$selectedPlanAmount) • UPI: $sbiUpiId"
-                launchUpiAppIntent(ctx, selectedPlanAmount, selectedPlanLabel, riderId)
-            }
-        })
-        planCard.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, 8) })
-        planCard.addView(makeStyledButton(ctx, "3 Months — ₹$plan3MonthPrice (Open UPI)", accentTeal).apply {
-            textSize = 12f
-            setOnClickListener {
-                selectedPlanLabel = "3 Months"
-                selectedPlanAmount = plan3MonthPrice
-                selectedPlanTv.text = "Selected: $selectedPlanLabel (₹$selectedPlanAmount) • UPI: $sbiUpiId"
-                launchUpiAppIntent(ctx, selectedPlanAmount, selectedPlanLabel, riderId)
-            }
-        })
+        val planTilesContainer = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        val p1PerDay = "₹${String.format(Locale.US, "%.2f", plan1MonthPrice / 30f)}/day"
+        val p2PerDay = "₹${String.format(Locale.US, "%.2f", plan2MonthPrice / 60f)}/day"
+        val p3PerDay = "₹${String.format(Locale.US, "%.2f", plan3MonthPrice / 90f)}/day"
+
+        fun rebuildPlanTiles() {
+            planTilesContainer.removeAllViews()
+            planTilesContainer.addView(
+                buildSubscriptionPlanTile(
+                    ctx = ctx,
+                    title = "1 Month Plan",
+                    priceRs = plan1MonthPrice,
+                    savePct = discount1mPct,
+                    badgeText = "POPULAR",
+                    perDayText = p1PerDay,
+                    bgColor = cardElevated,
+                    borderColor = borderSlate,
+                    isSelected = selectedPlanLabel == "1 Month"
+                ) {
+                    selectedPlanLabel = "1 Month"
+                    selectedPlanAmount = plan1MonthPrice
+                    selectedPlanTv.text = "Selected: $selectedPlanLabel (₹$selectedPlanAmount) • UPI: $sbiUpiId"
+                    rebuildPlanTiles()
+                    launchUpiAppIntent(ctx, selectedPlanAmount, selectedPlanLabel, riderId)
+                }
+            )
+            planTilesContainer.addView(
+                buildSubscriptionPlanTile(
+                    ctx = ctx,
+                    title = "2 Months Plan",
+                    priceRs = plan2MonthPrice,
+                    savePct = discount2mPct,
+                    badgeText = "MOST POPULAR",
+                    perDayText = p2PerDay,
+                    bgColor = accentPurple,
+                    borderColor = accentGold,
+                    isSelected = selectedPlanLabel == "2 Months"
+                ) {
+                    selectedPlanLabel = "2 Months"
+                    selectedPlanAmount = plan2MonthPrice
+                    selectedPlanTv.text = "Selected: $selectedPlanLabel (₹$selectedPlanAmount) • UPI: $sbiUpiId"
+                    rebuildPlanTiles()
+                    launchUpiAppIntent(ctx, selectedPlanAmount, selectedPlanLabel, riderId)
+                }
+            )
+            planTilesContainer.addView(
+                buildSubscriptionPlanTile(
+                    ctx = ctx,
+                    title = "3 Months Plan",
+                    priceRs = plan3MonthPrice,
+                    savePct = discount3mPct,
+                    badgeText = "👑 PRO DEVICE FREE",
+                    perDayText = p3PerDay,
+                    bgColor = accentTeal,
+                    borderColor = accentGold,
+                    isSelected = selectedPlanLabel == "3 Months"
+                ) {
+                    selectedPlanLabel = "3 Months"
+                    selectedPlanAmount = plan3MonthPrice
+                    selectedPlanTv.text = "Selected: $selectedPlanLabel (₹$selectedPlanAmount) • UPI: $sbiUpiId"
+                    rebuildPlanTiles()
+                    launchUpiAppIntent(ctx, selectedPlanAmount, selectedPlanLabel, riderId)
+                }
+            )
+        }
+        rebuildPlanTiles()
+        planCard.addView(planTilesContainer)
         col.addView(planCard)
 
         val payCard = makeCard(ctx, cardDark, accentGold).apply {
@@ -4867,13 +4649,13 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, 8, 0, 0)
         }
-        val btnAccShortcut = makeStyledButton(ctx, "♿ Downloaded Apps", accentBlue).apply {
+        val btnAccShortcut = makeStyledButton(ctx, "♿ DOWNLOADED APPS", accentBlue).apply {
             textSize = 10f
             setPadding(10, 8, 10, 8)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 4 }
             setOnClickListener { openAccessibilityScreen(ctx) }
         }
-        val btnBatShortcut = makeStyledButton(ctx, "🔋 Battery Settings", accentPurple).apply {
+        val btnBatShortcut = makeStyledButton(ctx, "🔋 BATTERY SETTINGS", accentPurple).apply {
             textSize = 10f
             setPadding(10, 8, 10, 8)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -4882,18 +4664,11 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             }
             setOnClickListener { openBatterySettingsScreen(ctx) }
         }
-        val btnOverlayShortcut = makeStyledButton(ctx, "🎯 Side Token", accentTeal).apply {
+        val btnOverlayShortcut = makeStyledButton(ctx, "🫧 DISPLAY OVER APPS", accentTeal).apply {
             textSize = 10f
             setPadding(10, 8, 10, 8)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = 4 }
-            setOnClickListener {
-                showInScreenSideTokenPanel(
-                    ctx = ctx,
-                    parentContainer = frame,
-                    initialDots = prefs.getInt("rider_dot_count", riderDotsCount),
-                    maxDots = prefs.getInt("admin_max_dots", maxAllowed)
-                ) {}
-            }
+            setOnClickListener { openOverlayPermissionScreen(ctx) }
         }
         healthActionRow.addView(btnAccShortcut)
         healthActionRow.addView(btnBatShortcut)
@@ -4954,8 +4729,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             val activeDotNow = prefs.getInt("rider_dot_count", riderDotsCount)
             val curMaxNow = prefs.getInt("admin_max_dots", maxAllowed)
             val floatNow = prefs.getBoolean("floating_overlay_active", floatingBubbleView != null)
-            val modeTxt = if (gameSingleTapMode) "Game-1Tap" else "Multi"
-            text = "🎯 $modeTxt • Points: $activeDotNow/$curMaxNow • Speed:${tapSpeedMs}ms • Bar:${if (floatNow) "ON" else "OFF"}"
+            val modeTxt = if (gameSingleTapMode) "Game-AlwaysTap" else "Rule-Tap"
+            text = "🎯 $modeTxt • Dots: $activeDotNow/$curMaxNow • Speed:${tapSpeedMs}ms • Multi:${if (floatNow) "ON" else "OFF"}"
             textSize = 11f
             setTextColor(textMuted)
             setPadding(0, 2, 0, 0)
@@ -4972,8 +4747,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             val activeDotNow = prefs.getInt("rider_dot_count", riderDotsCount)
             val curMaxNow = prefs.getInt("admin_max_dots", maxAllowed)
             val floatNow = prefs.getBoolean("floating_overlay_active", floatingBubbleView != null)
-            val modeTxt = if (gameSingleTapMode) "Game-1Tap" else "Multi"
-            dotSlideInfoTv.text = "🎯 $modeTxt • Points: $activeDotNow/$curMaxNow • Speed:${tapSpeedMs}ms • Bar:${if (floatNow) "ON" else "OFF"}"
+            val modeTxt = if (gameSingleTapMode) "Game-AlwaysTap" else "Rule-Tap"
+            dotSlideInfoTv.text = "🎯 $modeTxt • Dots: $activeDotNow/$curMaxNow • Speed:${tapSpeedMs}ms • Multi:${if (floatNow) "ON" else "OFF"}"
         }
 
         fun updateHealthBanner() {
@@ -4983,7 +4758,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             val batSafe = isIgnoringBatteryOptimizations(ctx)
             val caughtCount = prefs.getInt("auto_accepted_count", 0)
             val accLabel = if (accOk) "♿ Acc: ON" else "♿ Acc: OFF"
-            val ovLabel = if (ovOk) "🫧 Ov: ON" else "🫧 Ov: Ready"
+            val ovLabel = if (ovOk) "🫧 Ov: ON" else "🫧 Ov: OFF"
             val batLabel = "🔋 $batPct%${if (charging) " ⚡" else ""} (${if (batSafe) "No Limit" else "Opt"})"
             healthStatusTv.text = "$accLabel  |  $ovLabel  |  $batLabel  |  ⚡ $caughtCount"
             healthStatusTv.setTextColor(if (accOk && batPct > 15) accentGreenBright else Color.parseColor("#F87171"))
@@ -5071,15 +4846,15 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             val pOn = swPickupLimit.isChecked
             val dOn = swDropLimit.isChecked
             val fOn = swFareLimit.isChecked
-            val noteTxt = prefs.getString("rider_profile_note", "")?.trim().orEmpty()
-            val notePart = if (noteTxt.isNotEmpty()) " • Note: $noteTxt" else ""
-            rulesSummaryTv.text = if (shouldAcceptOrderDirectly(pOn, dOn, fOn)) {
-                "Monitor: Open Ride / Game Mode • सभी दूरी/किराया सीमाएँ (Pickup, Drop, Fare) OFF$notePart"
+            rulesSummaryTv.text = if (gameSingleTapMode) {
+                "Game Mode ON: लगातार ऑटो-टैप सक्रिय (डिस्प्ले चालू रखते हुए)"
+            } else if (shouldAcceptOrderDirectly(pOn, dOn, fOn)) {
+                "Pickup, Drop और Max Fare तीनों OFF: ऑर्डर/आइकन दिखने पर ऑटो-टैप चालू"
             } else {
                 val pPart = if (pOn) "Pickup <= ${pKm}Km (ON)" else "Pickup $pKm (OFF)"
                 val dPart = if (dOn) "Drop <= ${dKm}Km (ON)" else "Drop $dKm (OFF)"
-                val fPart = if (fOn) "Fare >= ₹$fRs (ON)" else "Fare ₹$fRs (OFF)"
-                "$pPart • $dPart • $fPart$notePart"
+                val fPart = if (fOn) "Max Fare <= ₹$fRs (ON)" else "Fare ₹$fRs (OFF)"
+                "$pPart • $dPart • $fPart"
             }
         }
         refreshRulesSummary()
@@ -5138,8 +4913,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             val chosenDots = (dotsCountEt.text.toString().trim().toIntOrNull() ?: riderDotsCount).coerceIn(1, curMax)
             dotsCountEt.setText(chosenDots.toString())
             val floatNow = prefs.getBoolean("floating_overlay_active", floatingBubbleView != null)
-            val modeTxt = if (gameSingleTapMode) "Game-1Tap" else "Multi"
-            dotSlideInfoTv.text = "🎯 $modeTxt • Points: $chosenDots/$curMax • Speed:${tapSpeedMs}ms • Bar:${if (floatNow) "ON" else "OFF"}"
+            val modeTxt = if (gameSingleTapMode) "Game-AlwaysTap" else "Rule-Tap"
+            dotSlideInfoTv.text = "🎯 $modeTxt • Dots: $chosenDots/$curMax • Speed:${tapSpeedMs}ms • Multi:${if (floatNow) "ON" else "OFF"}"
             prefs.edit()
                 .putString("pickup_km", pickupEt.text.toString().trim())
                 .putBoolean("pickup_limit_on", swPickupLimit.isChecked)
@@ -5235,9 +5010,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             } else {
                 tr("🫧 Show Multi-Tap Bar", "🫧 मल्टी-टैप बार दिखाएं", "🫧 মাল্টি-টেপ বাৰ দেখুৱাওক")
             }
-            val galleryTapLabel = "🖼️ Gallery / Photo / Video Tap"
-            val presetLabel = "⚡ Monitor & Quick Presets"
-            val noteStatsLabel = "📝 Route Note & Tap Counter"
             val accLabel = tr("♿ Downloaded Apps Accessibility", "♿ डाउनलोड ऐप एक्सेसिबिलिटी", "♿ ডাউনলোড এপ এক্সেচিবিলিটি")
             val batLabel = tr("🔋 Battery Settings", "🔋 बैटरी सेटिंग्स", "🔋 বেটাৰী ছেটিংছ")
             val setLabel = tr("⚙️ Settings", "⚙️ सेटिंग्स", "⚙️ ছেটিংছ")
@@ -5249,9 +5021,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
             popup.menu.add(actLabel)
             popup.menu.add(floatLabel)
-            popup.menu.add(galleryTapLabel)
-            popup.menu.add(presetLabel)
-            popup.menu.add(noteStatsLabel)
             popup.menu.add(accLabel)
             popup.menu.add(batLabel)
             popup.menu.add(setLabel)
@@ -5293,19 +5062,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                             showFloatingBubbleOverlay(ctx, syncDashboardFromPrefs)
                         }
                         syncDashboardFromPrefs()
-                    }
-                    galleryTapLabel -> openGalleryMediaTapDialog(ctx) {
-                        dotsCountEt.setText(prefs.getInt("rider_dot_count", riderDotsCount).toString())
-                        syncDashboardFromPrefs()
-                    }
-                    presetLabel -> openQuickStatusAndPresetsDialog(ctx, riderId) {
-                        dotsCountEt.setText(prefs.getInt("rider_dot_count", riderDotsCount).toString())
-                        refreshRulesSummary()
-                        syncDashboardFromPrefs()
-                    }
-                    noteStatsLabel -> openRiderNoteAndTapStatsDialog(ctx, riderId) {
-                        refreshRulesSummary()
-                        updateHealthBanner()
                     }
                     accLabel -> openAccessibilityScreen(ctx)
                     batLabel -> openBatterySettingsScreen(ctx)
@@ -5387,9 +5143,9 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         gameModeBtn = makeStyledButton(
             ctx,
             if (gameSingleTapMode) {
-                "🎮 GAME 1-TAP: ON (Pickup/Drop/Fare OFF)"
+                "🎮 GAME MODE: ON (Always Auto-Tap)"
             } else {
-                "🎮 GAME / SINGLE-TAP MODE: OFF"
+                "🎮 GAME MODE: OFF (Rule-Based Tap)"
             },
             if (gameSingleTapMode) accentGreen else cardElevated
         ).apply {
@@ -5400,27 +5156,16 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             ).apply { bottomMargin = 8 }
             setOnClickListener {
                 gameSingleTapMode = !gameSingleTapMode
+                prefs.edit().putBoolean("game_single_tap_mode", gameSingleTapMode).apply()
                 if (gameSingleTapMode) {
-                    swPickupLimit.isChecked = false
-                    swDropLimit.isChecked = false
-                    swFareLimit.isChecked = false
-                    dotsCountEt.setText("1")
-                    prefs.edit()
-                        .putBoolean("game_single_tap_mode", true)
-                        .putBoolean("pickup_limit_on", false)
-                        .putBoolean("drop_limit_on", false)
-                        .putBoolean("fare_limit_on", false)
-                        .putInt("rider_dot_count", 1)
-                        .apply()
-                    gameModeBtn.text = "🎮 GAME 1-TAP: ON (Pickup/Drop/Fare OFF)"
+                    gameModeBtn.text = "🎮 GAME MODE: ON (Always Auto-Tap)"
                     gameModeBtn.background = make3dPill(accentGreen, accentGold, 16f)
-                    Toast.makeText(ctx, "Game Single-Tap Mode ON • Pickup, Drop & Fare OFF", Toast.LENGTH_LONG).show()
-                    speakText(ctx, swSoundTts.isChecked, "गेम सिंगल टैप मोड चालू है, पिकअप, ड्रॉप और किराया बंद हैं")
+                    Toast.makeText(ctx, "Game Mode ON • जहाँ ले जाएँगे वहाँ लगातार ऑटो-टैप चलेगा", Toast.LENGTH_LONG).show()
+                    speakText(ctx, swSoundTts.isChecked, "गेम मोड चालू है, अब लगातार ऑटो-टैप चलेगा")
                 } else {
-                    prefs.edit().putBoolean("game_single_tap_mode", false).apply()
-                    gameModeBtn.text = "🎮 GAME / SINGLE-TAP MODE: OFF"
+                    gameModeBtn.text = "🎮 GAME MODE: OFF (Rule-Based Tap)"
                     gameModeBtn.background = make3dPill(cardElevated, accentGold, 16f)
-                    Toast.makeText(ctx, "Game Single-Tap Mode OFF", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(ctx, "Game Mode OFF • अब Pickup, Drop और Max Fare नियमों के अनुसार काम होगा", Toast.LENGTH_SHORT).show()
                 }
                 refreshRulesSummary()
                 syncDashboardFromPrefs()
@@ -5436,8 +5181,17 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             ).apply { bottomMargin = 12 }
         }
         val speeds = listOf("🐢 Slow (900ms)" to 900L, "⚡ Normal (450ms)" to 450L, "🚀 Fast (180ms)" to 180L)
+        val speedButtons = mutableListOf<Pair<Long, Button>>()
+
+        fun refreshSpeedButtonsHighlight() {
+            speedButtons.forEach { (msVal, b) ->
+                val chosen = tapSpeedMs == msVal
+                b.background = make3dPill(if (chosen) accentGreen else cardElevated, accentGold, 14f)
+            }
+        }
+
         speeds.forEachIndexed { idx, (lbl, ms) ->
-            speedRow.addView(makeStyledButton(ctx, lbl, if (tapSpeedMs == ms) accentBlue else cardElevated).apply {
+            val spBtn = makeStyledButton(ctx, lbl, if (tapSpeedMs == ms) accentGreen else cardElevated).apply {
                 textSize = 10f
                 setPadding(8, 10, 8, 10)
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -5446,19 +5200,13 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 setOnClickListener {
                     tapSpeedMs = ms
                     prefs.edit().putLong("repeat_tap_interval_ms", ms).apply()
+                    refreshSpeedButtonsHighlight()
                     syncDashboardFromPrefs()
-                    showInScreenSideTokenPanel(
-                        ctx = ctx,
-                        parentContainer = frame,
-                        initialDots = prefs.getInt("rider_dot_count", riderDotsCount),
-                        maxDots = prefs.getInt("admin_max_dots", maxAllowed)
-                    ) { newD ->
-                        dotsCountEt.setText(newD.toString())
-                        syncDashboardFromPrefs()
-                    }
-                    Toast.makeText(ctx, "Tap interval set to ${ms}ms", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(ctx, "Speed set to ${ms}ms", Toast.LENGTH_SHORT).show()
                 }
-            })
+            }
+            speedButtons.add(ms to spBtn)
+            speedRow.addView(spBtn)
         }
         homeLayout.addView(speedRow)
 
@@ -5495,8 +5243,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     .putBoolean("drop_limit_on", false)
                     .putBoolean("fare_limit_on", false)
                     .apply()
-                Toast.makeText(ctx, "Open Ride Mode • सभी दूरी/किराया सीमाएँ (Pickup, Drop, Fare) OFF", Toast.LENGTH_LONG).show()
-                speakText(ctx, swSoundTts.isChecked, "सभी दूरी/किराया सीमाएँ (Pickup, Drop, Fare) OFF")
+                Toast.makeText(ctx, "Pickup, Drop और Max Fare OFF — ऑर्डर/आइकन दिखने पर ऑटो-टैप चालू", Toast.LENGTH_LONG).show()
+                speakText(ctx, swSoundTts.isChecked, "पिकअप, ड्रॉप और किराया सीमा ऑफ है, ऑर्डर दिखने पर ऑटो-टैप चलेगा")
             }
         }
         quickRuleRow.addView(openRideModeBtn)
@@ -5586,7 +5334,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
         rulesCard.addView(buildInlineEditableRuleRow(tr("📍 Pickup (Km)", "📍 पिकअप (किमी)", "📍 পিকআপ (কিঃমিঃ)"), pickupEt, badgePickup, swPickupLimit))
         rulesCard.addView(buildInlineEditableRuleRow(tr("🏁 Drop / Trip (Km)", "🏁 ड्रॉप / ट्रिप (किमी)", "🏁 ড্ৰপ (কিঃমিঃ)"), dropEt, badgeDrop, swDropLimit))
-        rulesCard.addView(buildInlineEditableRuleRow(tr("💰 Fare / Max (₹)", "💰 किराया / मैक्स (₹)", "💰 ভাড়া / মেক্স (₹)"), amountEt, badgeFare, swFareLimit))
+        rulesCard.addView(buildInlineEditableRuleRow(tr("💰 Max Fare (₹)", "💰 मैक्स किराया (₹)", "💰 মেক্স ভাড়া (₹)"), amountEt, badgeFare, swFareLimit))
 
         val dotsRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -5905,21 +5653,71 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     return
                 }
                 isRepeatLoopActive = true
-                val singleTapGameMode = prefs.getBoolean("game_single_tap_mode", false)
+                val gameAlwaysMode = prefs.getBoolean("game_single_tap_mode", false)
                 val intervalMs = prefs.getLong("repeat_tap_interval_ms", 450L).coerceIn(120L, 2500L)
                 val root = rootInActiveWindow
 
-                if (!singleTapGameMode && root != null) {
+                if (gameAlwaysMode) {
+                    tryConfiguredDotsAndSlide(root, prefs, repeatTapMode = true, forceAlwaysTap = true)
+                } else if (root != null && shouldTriggerByRiderRules(root, prefs)) {
                     val target = findAcceptButton(root)
                     if (target != null) {
                         clickTargetOrClickableParent(target) {
                             onAcceptedActionDone(prefs)
                         }
+                    } else {
+                        tryConfiguredDotsAndSlide(root, prefs, repeatTapMode = true, forceAlwaysTap = false)
                     }
                 }
-                tryConfiguredDotsAndSlide(root, prefs, repeatTapMode = true)
                 retryHandler.postDelayed(this, intervalMs)
             }
+        }
+
+        private fun collectScreenText(node: AccessibilityNodeInfo?, out: StringBuilder) {
+            if (node == null) return
+            val t = node.text?.toString()
+            val d = node.contentDescription?.toString()
+            if (!t.isNullOrBlank()) out.append(t).append(" ")
+            if (!d.isNullOrBlank()) out.append(d).append(" ")
+            for (i in 0 until node.childCount) {
+                collectScreenText(node.getChild(i), out)
+            }
+        }
+
+        private fun shouldTriggerByRiderRules(root: AccessibilityNodeInfo, prefs: android.content.SharedPreferences): Boolean {
+            val pickupOn = prefs.getBoolean("pickup_limit_on", true)
+            val dropOn = prefs.getBoolean("drop_limit_on", false)
+            val fareOn = prefs.getBoolean("fare_limit_on", true)
+
+            if (!pickupOn && !dropOn && !fareOn) {
+                return containsOrderCardHint(root)
+            }
+
+            val sb = StringBuilder()
+            collectScreenText(root, sb)
+            val screenText = sb.toString()
+            val lower = screenText.lowercase(Locale.US)
+
+            val kmMatches = Regex("(\\d+(?:\\.\\d+)?)\\s*km").findAll(lower).mapNotNull { it.groupValues.getOrNull(1)?.toDoubleOrNull() }.toList()
+            val maxPickupKm = prefs.getString("pickup_km", "1.0")?.trim()?.toDoubleOrNull() ?: 1.0
+            val maxDropKm = prefs.getString("drop_km", "4.0")?.trim()?.toDoubleOrNull() ?: 4.0
+            val maxFareRs = prefs.getString("fare_rs", "20")?.trim()?.toDoubleOrNull() ?: 20.0
+
+            if (pickupOn && kmMatches.isNotEmpty() && kmMatches.first() > maxPickupKm) {
+                return false
+            }
+            if (dropOn && kmMatches.size >= 2 && kmMatches[1] > maxDropKm) {
+                return false
+            }
+            if (fareOn) {
+                val fareMatches = Regex("(?:₹|rs\\.?\\s*)(\\d+(?:\\.\\d+)?)").findAll(lower)
+                    .mapNotNull { it.groupValues.getOrNull(1)?.toDoubleOrNull() }
+                    .toList()
+                if (fareMatches.isNotEmpty() && fareMatches.maxOrNull()!! > maxFareRs) {
+                    return false
+                }
+            }
+            return containsOrderCardHint(root)
         }
 
         override fun onServiceConnected() {
@@ -6020,21 +5818,17 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         private fun tryConfiguredDotsAndSlide(
             root: AccessibilityNodeInfo?,
             prefs: android.content.SharedPreferences,
-            repeatTapMode: Boolean = false
+            repeatTapMode: Boolean = false,
+            forceAlwaysTap: Boolean = false
         ): Boolean {
             val dm = resources.displayMetrics
             val w = dm.widthPixels
             val h = dm.heightPixels
             if (w <= 0 || h <= 0) return false
 
-            val singleTapGameMode = prefs.getBoolean("game_single_tap_mode", false)
             val maxDots = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
-            val activeDots = if (singleTapGameMode) {
-                1
-            } else {
-                prefs.getInt("rider_dot_count", minOf(5, maxDots)).coerceIn(1, maxDots)
-            }
-            val slideOn = !singleTapGameMode && prefs.getBoolean("auto_slide_enabled_global", autoSlideEnabledGlobal)
+            val activeDots = prefs.getInt("rider_dot_count", minOf(5, maxDots)).coerceIn(1, maxDots)
+            val slideOn = !forceAlwaysTap && prefs.getBoolean("auto_slide_enabled_global", autoSlideEnabledGlobal)
 
             val xRatios = listOf(0.65f, 0.56f, 0.72f, 0.48f, 0.62f)
             val yRatios = listOf(0.565f, 0.39f, 0.65f, 0.48f, 0.72f)
@@ -6046,8 +5840,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 val x = (prefs.getInt("dot_x_$i", defX) + 44).toFloat()
                 val y = (prefs.getInt("dot_y_$i", defY) + 44).toFloat()
 
-                val delayMs = if (singleTapGameMode) 0L else (i * 55L)
-                val isPrimary = i == 0 && !repeatTapMode && !singleTapGameMode
+                val delayMs = (i * 55L)
+                val isPrimary = i == 0 && !repeatTapMode && !forceAlwaysTap
                 val actionToRun: (() -> Unit)? = if (isPrimary) {
                     { onAcceptedActionDone(prefs) }
                 } else {
@@ -6070,7 +5864,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 anyDispatched = anyDispatched || okSlide
             }
 
-            return anyDispatched || containsOrderCardHint(root)
+            return anyDispatched || forceAlwaysTap || containsOrderCardHint(root)
         }
 
         private fun containsOrderCardHint(node: AccessibilityNodeInfo?): Boolean {
@@ -6104,16 +5898,23 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             val now = System.currentTimeMillis()
             if (now - lastAutoClickMs < 600L) return
 
-            val root = rootInActiveWindow ?: return
-            val target = findAcceptButton(root)
+            val gameAlwaysMode = prefs.getBoolean("game_single_tap_mode", false)
+            val root = rootInActiveWindow
 
             lastAutoClickMs = now
-            val dispatched = if (target != null) {
-                clickTargetOrClickableParent(target) {
-                    onAcceptedActionDone(prefs)
+            val dispatched = if (gameAlwaysMode) {
+                tryConfiguredDotsAndSlide(root, prefs, repeatTapMode = false, forceAlwaysTap = true)
+            } else if (root != null && shouldTriggerByRiderRules(root, prefs)) {
+                val target = findAcceptButton(root)
+                if (target != null) {
+                    clickTargetOrClickableParent(target) {
+                        onAcceptedActionDone(prefs)
+                    }
+                } else {
+                    tryConfiguredDotsAndSlide(root, prefs, repeatTapMode = false, forceAlwaysTap = false)
                 }
             } else {
-                tryConfiguredDotsAndSlide(root, prefs, repeatTapMode = false)
+                false
             }
 
             if (!dispatched) {
