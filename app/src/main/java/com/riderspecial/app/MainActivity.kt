@@ -434,29 +434,15 @@ class MainActivity : Activity() {
         floatingBarView?.let { v ->
             try { wm?.removeView(v) } catch (_: Exception) {}
         }
+        floatingBarView = null
         floatingBubbleView?.let { v ->
             try { wm?.removeView(v) } catch (_: Exception) {}
         }
-        floatingBarView = null
         floatingBubbleView = null
         isFloatingBarExpanded = false
     }
 
     private fun showFloatingBubbleOverlay(ctx: Context, onStateSync: () -> Unit) {
-        if (!canDrawOverlay(ctx)) {
-            openOverlayPermissionScreen(ctx)
-            Toast.makeText(
-                ctx,
-                tr(
-                    "Allow Display over other apps first",
-                    "पहले Display over other apps अनुमति चालू करें",
-                    "প্ৰথমে Display over other apps অনুমতি অন কৰক"
-                ),
-                Toast.LENGTH_LONG
-            ).show()
-            return
-        }
-
         val appCtx = ctx.applicationContext
         val wm = (appCtx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager) ?: return
         overlayWindowManager = wm
@@ -479,7 +465,7 @@ class MainActivity : Activity() {
                 layoutParams = LinearLayout.LayoutParams(56, 56)
             })
             addView(TextView(appCtx).apply {
-                text = "CLICKER"
+                text = "MULTI TAP"
                 textSize = 9f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(accentGold)
@@ -601,6 +587,15 @@ class MainActivity : Activity() {
 
         lateinit var playBtn: Button
         playBtn = makeBarBtn(if (isRunning) "⏸" else "▶", if (isRunning) accentGreen else accentBlue) {
+            if (!isAccessibilityEnabledForThisApp(appCtx)) {
+                Toast.makeText(
+                    appCtx,
+                    "Turn ON Captain Smart Pro in Downloaded apps (Accessibility)",
+                    Toast.LENGTH_LONG
+                ).show()
+                openAccessibilityScreen(appCtx)
+                return@makeBarBtn
+            }
             isRunning = !isRunning
             prefs.edit()
                 .putBoolean("engine_activated_live", true)
@@ -1964,9 +1959,9 @@ class MainActivity : Activity() {
             en = """
 Captain Smart Pro — Companion for Every Rider
 
-1. Downloaded Apps Accessibility & Auto Clicker Overlay
+1. Downloaded Apps Accessibility & Multi-Target Overlay
 • Open Settings > Accessibility > Downloaded apps > Captain Smart Pro and turn it ON.
-• Enable Display over other apps so the movable Auto Clicker icon, dots, and control bar open cleanly.
+• Use the Multi-Tap floating bar (+ / - dots, swipe toggle, play/pause) inside Captain Smart Pro.
 
 2. Battery & GPS Settings
 • Keep Phone Location (GPS) ON and set Battery Saver to No Restrictions so background service never stops.
@@ -1974,9 +1969,9 @@ Captain Smart Pro — Companion for Every Rider
             hi = """
 Captain Smart Pro — राइडर भाइयों का अपना साथी
 
-1. Downloaded apps में Accessibility और Auto Clicker ओवरले
+1. Downloaded apps में Accessibility और Multi-Target ओवरले
 • फ़ोन की Settings > Accessibility > Downloaded apps > Captain Smart Pro को ON करें।
-• Display over other apps चालू रखें ताकि मूवेबल Auto Clicker आइकन, डॉट्स और कंट्रोल बार खुल सके।
+• Captain Smart Pro के अंदर ही Multi-Tap कंट्रोल बार (+ / − डॉट्स, स्वाइप ⇄, Play/Pause) इस्तेमाल करें।
 
 2. बैटरी और GPS सेटिंग्स
 • फ़ोन में Location (GPS) चालू रखें और बैटरी सेटिंग्स में ऐप को No Restrictions पर रखें ताकि बैकग्राउंड में सर्विस न रुके।
@@ -1984,9 +1979,9 @@ Captain Smart Pro — राइडर भाइयों का अपना स
             asText = """
 Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন সংগী
 
-১. Downloaded apps ত Accessibility আৰু Auto Clicker অভাৰলে
+১. Downloaded apps ত Accessibility আৰু Multi-Target অভাৰলে
 • ফোনৰ Settings > Accessibility > Downloaded apps > Captain Smart Pro অন কৰক।
-• Display over other apps অন ৰাখক যাতে Auto Clicker আইকন, ডটছ আৰু কণ্ট্ৰ'ল বাৰ খোল খায়।
+• Captain Smart Pro ৰ ভিতৰতে Multi-Tap কণ্ট্ৰ'ল বাৰ (+ / − ডটছ, ছোৱাইপ ⇄, Play/Pause) ব্যৱহাৰ কৰক।
             """.trimIndent()
         )
     }
@@ -4440,16 +4435,12 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             }
             setOnClickListener { openBatterySettingsScreen(ctx) }
         }
-        val btnOverlayShortcut = makeStyledButton(ctx, "🫧 Overlay Icon", accentTeal).apply {
+        val btnOverlayShortcut = makeStyledButton(ctx, "🎯 Multi Tap Bar", accentTeal).apply {
             textSize = 10f
             setPadding(10, 8, 10, 8)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = 4 }
             setOnClickListener {
-                if (canDrawOverlay(ctx)) {
-                    showFloatingBubbleOverlay(ctx) {}
-                } else {
-                    openOverlayPermissionScreen(ctx)
-                }
+                showFloatingBubbleOverlay(ctx) {}
             }
         }
         healthActionRow.addView(btnAccShortcut)
@@ -4479,7 +4470,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         fleetLeft.addView(TextView(ctx).apply {
-            text = "⚡ Auto Clicker • Repeat Mode"
+            text = "⚡ Auto Clicker • Multi-Target & Swipe"
             textSize = 15f
             setTypeface(null, Typeface.BOLD)
             setTextColor(textWhite)
@@ -4492,7 +4483,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         })
         val fleetStateTv = TextView(ctx).apply {
             text = if (isEngineActivated && isAutoClickerEnabled) {
-                tr("✅ Active • Repeat Clicker ON", "✅ सक्रिय • रिपीट क्लिकर चालू", "✅ সক্ৰিয় • ৰিপিট ক্লিকাৰ চালু")
+                tr("✅ Active • Multi-Tap ON", "✅ सक्रिय • मल्टी-टैप चालू", "✅ সক্ৰিয় • মাল্টি-টেপ চালু")
             } else if (isEngineActivated) {
                 tr("✅ Engine Activated • Location Live", "✅ इंजन एक्टिव • लोकेशन लाइव", "✅ ইঞ্জিন এক্টিভ • লোকেচন লাইভ")
             } else {
@@ -4511,7 +4502,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             val activeDotNow = prefs.getInt("rider_dot_count", riderDotsCount)
             val curMaxNow = prefs.getInt("admin_max_dots", maxAllowed)
             val floatNow = prefs.getBoolean("floating_overlay_active", floatingBubbleView != null)
-            text = "🎯 Points: $activeDotNow/$curMaxNow • Slide: ${if (autoSlideEnabledGlobal) "ON" else "OFF"} • Icon: ${if (floatNow) "ON" else "OFF"}"
+            text = "🎯 Points: $activeDotNow/$curMaxNow • Slide: ${if (autoSlideEnabledGlobal) "ON" else "OFF"} • Bar: ${if (floatNow) "ON" else "OFF"}"
             textSize = 11f
             setTextColor(textMuted)
             setPadding(0, 2, 0, 0)
@@ -4526,7 +4517,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             val activeDotNow = prefs.getInt("rider_dot_count", riderDotsCount)
             val curMaxNow = prefs.getInt("admin_max_dots", maxAllowed)
             val floatNow = prefs.getBoolean("floating_overlay_active", floatingBubbleView != null)
-            dotSlideInfoTv.text = "🎯 Points: $activeDotNow/$curMaxNow • Slide: ${if (autoSlideEnabledGlobal) "ON" else "OFF"} • Icon: ${if (floatNow) "ON" else "OFF"}"
+            dotSlideInfoTv.text = "🎯 Points: $activeDotNow/$curMaxNow • Slide: ${if (autoSlideEnabledGlobal) "ON" else "OFF"} • Bar: ${if (floatNow) "ON" else "OFF"}"
         }
 
         fun updateHealthBanner() {
@@ -4536,7 +4527,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             val batSafe = isIgnoringBatteryOptimizations(ctx)
             val caughtCount = prefs.getInt("auto_accepted_count", 0)
             val accLabel = if (accOk) "♿ Acc: ON" else "♿ Acc: OFF"
-            val ovLabel = if (ovOk) "🫧 Icon: ON" else "🫧 Icon: OFF"
+            val ovLabel = if (ovOk) "🫧 Ov: ON" else "🫧 Ov: Ready"
             val batLabel = "🔋 $batPct%${if (charging) " ⚡" else ""} (${if (batSafe) "No Limit" else "Opt"})"
             healthStatusTv.text = "$accLabel  |  $ovLabel  |  $batLabel  |  ⚡ $caughtCount"
             healthStatusTv.setTextColor(if (accOk && batPct > 15) accentGreenBright else Color.parseColor("#F87171"))
@@ -4689,7 +4680,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             val chosenDots = (dotsCountEt.text.toString().trim().toIntOrNull() ?: riderDotsCount).coerceIn(1, curMax)
             dotsCountEt.setText(chosenDots.toString())
             val floatNow = prefs.getBoolean("floating_overlay_active", floatingBubbleView != null)
-            dotSlideInfoTv.text = "🎯 Points: $chosenDots/$curMax • Slide: ${if (autoSlideEnabledGlobal) "ON" else "OFF"} • Icon: ${if (floatNow) "ON" else "OFF"}"
+            dotSlideInfoTv.text = "🎯 Points: $chosenDots/$curMax • Slide: ${if (autoSlideEnabledGlobal) "ON" else "OFF"} • Bar: ${if (floatNow) "ON" else "OFF"}"
             prefs.edit()
                 .putString("pickup_km", pickupEt.text.toString().trim())
                 .putBoolean("pickup_limit_on", swPickupLimit.isChecked)
@@ -4754,7 +4745,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 if (isAutoClickerEnabled) {
                     text = tr("⚡ AUTO CLICKER\nON", "⚡ ऑटो क्लिकर\nचालू", "⚡ অটো ক্লিকাৰ\nচালু")
                     background = make3dPill(accentGreen, accentGold, 14f)
-                    fleetStateTv.text = tr("✅ Active • Repeat Clicker ON", "✅ सक्रिय • रिपीट क्लिकर चालू", "✅ সক্ৰিয় • ৰিপিট ক্লিকাৰ চালু")
+                    fleetStateTv.text = tr("✅ Active • Multi-Tap ON", "✅ सक्रिय • मल्टी-टैप चालू", "✅ সক্ৰিয় • মাল্টি-টেপ চালু")
                     fleetStateTv.setTextColor(accentGreenBright)
                     showFloatingBubbleOverlay(ctx, syncDashboardFromPrefs)
                     speakSwitchState(ctx, swSoundTts.isChecked, tr("Auto clicker", "ऑटो क्लिकर", "অটো ক্লিকাৰ"), true)
@@ -4779,11 +4770,11 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 tr("▶️ Activate Engine", "▶️ इंजन चालू करें", "▶️ ইঞ্জিন চালু কৰক")
             }
             val floatLabel = if (floatingBubbleView != null) {
-                tr("🫧 Hide Clicker Icon", "🫧 क्लिकर आइकन छुपाएं", "🫧 ক্লিকাৰ আইকন লুকাওক")
+                tr("🫧 Hide Multi-Tap Bar", "🫧 मल्टी-टैप बार छुपाएं", "🫧 মাল্টি-টেপ বাৰ লুকাওক")
             } else {
-                tr("🫧 Show Clicker Icon", "🫧 क्लिकर आइकन दिखाएं", "🫧 ক্লিকাৰ আইকন দেখুৱাওক")
+                tr("🫧 Show Multi-Tap Bar", "🫧 मल्टी-टैप बार दिखाएं", "🫧 মাল্টি-টেপ বাৰ দেখুৱাওক")
             }
-            val accLabel = tr("♿ Accessibility Settings", "♿ एक्सेसिबिलिटी सेटिंग", "♿ এক্সেচিবিলিটি ছেটিংছ")
+            val accLabel = tr("♿ Downloaded Apps Accessibility", "♿ डाउनलोड ऐप एक्सेसिबिलिटी", "♿ ডাউনলোড এপ এক্সেচিবিলিটি")
             val batLabel = tr("🔋 Battery Settings", "🔋 बैटरी सेटिंग्स", "🔋 বেটাৰী ছেটিংছ")
             val setLabel = tr("⚙️ Settings", "⚙️ सेटिंग्स", "⚙️ ছেটিংছ")
             val langLabel = tr("🌐 Language", "🌐 भाषा", "🌐 ভাষা")
