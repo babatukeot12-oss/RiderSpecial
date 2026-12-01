@@ -184,6 +184,7 @@ class MainActivity : Activity() {
     private var overlayWindowManager: WindowManager? = null
     private var floatingBubbleView: View? = null
     private var floatingBarView: View? = null
+    private val floatingDotViews = mutableListOf<TextView>()
     private var isFloatingBarExpanded = false
 
     private val gpsListener = object : LocationListener {
@@ -330,7 +331,12 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun makeOverlayWindowParams(xPos: Int, yPos: Int, focusable: Boolean): WindowManager.LayoutParams {
+    private fun makeOverlayWindowParams(
+        xPos: Int,
+        yPos: Int,
+        focusable: Boolean,
+        sizePx: Int = WindowManager.LayoutParams.WRAP_CONTENT
+    ): WindowManager.LayoutParams {
         val typeFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         } else {
@@ -343,8 +349,8 @@ class MainActivity : Activity() {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
         }
         return WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            sizePx,
+            sizePx,
             typeFlag,
             baseFlags,
             PixelFormat.TRANSLUCENT
@@ -355,8 +361,76 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun rebuildFloatingDots(appCtx: Context, wm: WindowManager, count: Int) {
+        floatingDotViews.forEach { v -> try { wm.removeView(v) } catch (_: Exception) {} }
+        floatingDotViews.clear()
+
+        val prefs = appCtx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+        val screenW = appCtx.resources.displayMetrics.widthPixels.coerceAtLeast(400)
+        val screenH = appCtx.resources.displayMetrics.heightPixels.coerceAtLeast(600)
+
+        for (i in 0 until count.coerceIn(1, 30)) {
+            val defX = ((screenW * 0.25f) + ((i % 4) * 140f)).toInt()
+            val defY = ((screenH * 0.28f) + ((i / 4) * 150f)).toInt()
+            val dx = prefs.getInt("dot_x_$i", defX)
+            val dy = prefs.getInt("dot_y_$i", defY)
+
+            val dotParams = makeOverlayWindowParams(dx, dy, focusable = false, sizePx = 88)
+            val dotView = TextView(appCtx).apply {
+                text = "${i + 1}"
+                textSize = 15f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.parseColor("#2563EB"))
+                    setStroke(4, accentGold)
+                }
+            }
+
+            var downX = 0f
+            var downY = 0f
+            var winX = 0
+            var winY = 0
+            dotView.setOnTouchListener { _, ev ->
+                when (ev.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downX = ev.rawX
+                        downY = ev.rawY
+                        winX = dotParams.x
+                        winY = dotParams.y
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        dotParams.x = (winX + (ev.rawX - downX).toInt()).coerceAtLeast(0)
+                        dotParams.y = (winY + (ev.rawY - downY).toInt()).coerceAtLeast(0)
+                        try { wm.updateViewLayout(dotView, dotParams) } catch (_: Exception) {}
+                        true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        prefs.edit()
+                            .putInt("dot_x_$i", dotParams.x)
+                            .putInt("dot_y_$i", dotParams.y)
+                            .apply()
+                        true
+                    }
+                    else -> false
+                }
+            }
+
+            try {
+                wm.addView(dotView, dotParams)
+                floatingDotViews.add(dotView)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     private fun removeFloatingOverlay(ctx: Context) {
         val wm = overlayWindowManager ?: (ctx.applicationContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)
+        floatingDotViews.forEach { v -> try { wm?.removeView(v) } catch (_: Exception) {} }
+        floatingDotViews.clear()
         floatingBarView?.let { v ->
             try { wm?.removeView(v) } catch (_: Exception) {}
         }
@@ -391,6 +465,8 @@ class MainActivity : Activity() {
         val prefs = appCtx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
         val startX = prefs.getInt("float_x", 24)
         val startY = prefs.getInt("float_y", 360)
+        val maxDots = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
+        val curDots = prefs.getInt("rider_dot_count", minOf(5, maxDots)).coerceIn(1, maxDots)
 
         val bubbleParams = makeOverlayWindowParams(startX, startY, focusable = false)
         val bubbleContainer = LinearLayout(appCtx).apply {
@@ -459,6 +535,7 @@ class MainActivity : Activity() {
         try {
             wm.addView(bubbleContainer, bubbleParams)
             floatingBubbleView = bubbleContainer
+            rebuildFloatingDots(appCtx, wm, curDots)
             prefs.edit().putBoolean("floating_overlay_active", true).apply()
             onStateSync()
         } catch (ex: Exception) {
@@ -539,6 +616,7 @@ class MainActivity : Activity() {
             val latestMax = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
             curDots = (curDots + 1).coerceIn(1, latestMax)
             prefs.edit().putInt("rider_dot_count", curDots).apply()
+            rebuildFloatingDots(appCtx, wm, curDots)
             statusTv.text = "${if (isRunning) "▶ ON" else "⏸ OFF"} • P:$curDots"
             onStateSync()
         }
@@ -547,6 +625,7 @@ class MainActivity : Activity() {
             val latestMax = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
             curDots = (curDots - 1).coerceIn(1, latestMax)
             prefs.edit().putInt("rider_dot_count", curDots).apply()
+            rebuildFloatingDots(appCtx, wm, curDots)
             statusTv.text = "${if (isRunning) "▶ ON" else "⏸ OFF"} • P:$curDots"
             onStateSync()
         }
@@ -562,7 +641,10 @@ class MainActivity : Activity() {
         }
 
         val closeBtn = makeBarBtn("✕", accentRed) {
-            prefs.edit().putBoolean("floating_overlay_active", false).apply()
+            prefs.edit()
+                .putBoolean("floating_overlay_active", false)
+                .putBoolean("auto_accept_live", false)
+                .apply()
             removeFloatingOverlay(appCtx)
             onStateSync()
         }
@@ -1884,7 +1966,7 @@ Captain Smart Pro — Companion for Every Rider
 
 1. Downloaded Apps Accessibility & Auto Clicker Overlay
 • Open Settings > Accessibility > Downloaded apps > Captain Smart Pro and turn it ON.
-• Enable Display over other apps so the movable Auto Clicker icon and control bar open cleanly.
+• Enable Display over other apps so the movable Auto Clicker icon, dots, and control bar open cleanly.
 
 2. Battery & GPS Settings
 • Keep Phone Location (GPS) ON and set Battery Saver to No Restrictions so background service never stops.
@@ -1894,7 +1976,7 @@ Captain Smart Pro — राइडर भाइयों का अपना स
 
 1. Downloaded apps में Accessibility और Auto Clicker ओवरले
 • फ़ोन की Settings > Accessibility > Downloaded apps > Captain Smart Pro को ON करें।
-• Display over other apps चालू रखें ताकि मूवेबल Auto Clicker आइकन और कंट्रोल बार खुल सके।
+• Display over other apps चालू रखें ताकि मूवेबल Auto Clicker आइकन, डॉट्स और कंट्रोल बार खुल सके।
 
 2. बैटरी और GPS सेटिंग्स
 • फ़ोन में Location (GPS) चालू रखें और बैटरी सेटिंग्स में ऐप को No Restrictions पर रखें ताकि बैकग्राउंड में सर्विस न रुके।
@@ -1904,7 +1986,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
 ১. Downloaded apps ত Accessibility আৰু Auto Clicker অভাৰলে
 • ফোনৰ Settings > Accessibility > Downloaded apps > Captain Smart Pro অন কৰক।
-• Display over other apps অন ৰাখক যাতে Auto Clicker আইকন আৰু কণ্ট্ৰ'ল বাৰ খোল খায়।
+• Display over other apps অন ৰাখক যাতে Auto Clicker আইকন, ডটছ আৰু কণ্ট্ৰ'ল বাৰ খোল খায়।
             """.trimIndent()
         )
     }
@@ -4397,7 +4479,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         fleetLeft.addView(TextView(ctx).apply {
-            text = "⚡ Auto Clicker • Rapido / Ola / Uber"
+            text = "⚡ Auto Clicker • Repeat Mode"
             textSize = 15f
             setTypeface(null, Typeface.BOLD)
             setTextColor(textWhite)
@@ -4410,7 +4492,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         })
         val fleetStateTv = TextView(ctx).apply {
             text = if (isEngineActivated && isAutoClickerEnabled) {
-                tr("✅ Active • Auto Clicker ON", "✅ सक्रिय • ऑटो क्लिकर चालू", "✅ সক্ৰিয় • অটো ক্লিকাৰ চালু")
+                tr("✅ Active • Repeat Clicker ON", "✅ सक्रिय • रिपीट क्लिकर चालू", "✅ সক্ৰিয় • ৰিপিট ক্লিকাৰ চালু")
             } else if (isEngineActivated) {
                 tr("✅ Engine Activated • Location Live", "✅ इंजन एक्टिव • लोकेशन लाइव", "✅ ইঞ্জিন এক্টিভ • লোকেচন লাইভ")
             } else {
@@ -4622,6 +4704,9 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 .putBoolean("screenshot_gallery_on", swScreenshot.isChecked)
                 .putBoolean("parcel_mode_on", isParcelModeOn)
                 .apply()
+            if (floatingBubbleView != null && overlayWindowManager != null) {
+                rebuildFloatingDots(ctx.applicationContext, overlayWindowManager!!, chosenDots)
+            }
             speakText(ctx, swSoundTts.isChecked, tr("Rider preferences saved", "सेटिंग्स सेव हो गई हैं", "ৰাইডাৰ ছেটিংছ ছেভ কৰা হৈছে"))
             Toast.makeText(ctx, tr("Preferences Saved", "सेटिंग्स सेव हुईं", "ছেটিংছ ছেভ হ'ল"), Toast.LENGTH_SHORT).show()
         }
@@ -4669,7 +4754,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 if (isAutoClickerEnabled) {
                     text = tr("⚡ AUTO CLICKER\nON", "⚡ ऑटो क्लिकर\nचालू", "⚡ অটো ক্লিকাৰ\nচালু")
                     background = make3dPill(accentGreen, accentGold, 14f)
-                    fleetStateTv.text = tr("✅ Active • Auto Clicker ON", "✅ सक्रिय • ऑटो क्लिकर चालू", "✅ সক্ৰিয় • অটো ক্লিকাৰ চালু")
+                    fleetStateTv.text = tr("✅ Active • Repeat Clicker ON", "✅ सक्रिय • रिपीट क्लिकर चालू", "✅ সক্ৰিয় • ৰিপিট ক্লিকাৰ চালু")
                     fleetStateTv.setTextColor(accentGreenBright)
                     showFloatingBubbleOverlay(ctx, syncDashboardFromPrefs)
                     speakSwitchState(ctx, swSoundTts.isChecked, tr("Auto clicker", "ऑटो क्लिकर", "অটো ক্লিকাৰ"), true)
@@ -5258,6 +5343,31 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
     inner class RideAutoAcceptService : AccessibilityService() {
         private var lastAutoClickMs = 0L
         private val retryHandler = Handler(Looper.getMainLooper())
+        private var isRepeatLoopActive = false
+
+        private val repeatTapRunnable = object : Runnable {
+            override fun run() {
+                val prefs = getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+                val active = prefs.getBoolean("engine_activated_live", false) &&
+                    prefs.getBoolean("auto_accept_live", false)
+                if (!active) {
+                    isRepeatLoopActive = false
+                    return
+                }
+                isRepeatLoopActive = true
+                val root = rootInActiveWindow
+                if (root != null) {
+                    val target = findAcceptButton(root)
+                    if (target != null) {
+                        clickTargetOrClickableParent(target) {
+                            onAcceptedActionDone(prefs)
+                        }
+                    }
+                }
+                tryConfiguredDotsAndSlide(root, prefs, repeatTapMode = true)
+                retryHandler.postDelayed(this, 450L)
+            }
+        }
 
         override fun onServiceConnected() {
             super.onServiceConnected()
@@ -5318,7 +5428,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     moveTo(x, y)
                     lineTo(x + 2f, y)
                 }
-                val stroke = GestureDescription.StrokeDescription(path, 0L, 65L)
+                val stroke = GestureDescription.StrokeDescription(path, 0L, 50L)
                 val gesture = GestureDescription.Builder().addStroke(stroke).build()
                 dispatchGesture(
                     gesture,
@@ -5345,7 +5455,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     moveTo(startX, y)
                     lineTo(endX, y)
                 }
-                val stroke = GestureDescription.StrokeDescription(path, 0L, 120L)
+                val stroke = GestureDescription.StrokeDescription(path, 0L, 110L)
                 val gesture = GestureDescription.Builder().addStroke(stroke).build()
                 dispatchGesture(gesture, null, null)
                 true
@@ -5354,7 +5464,11 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             }
         }
 
-        private fun tryConfiguredDotsAndSlide(root: AccessibilityNodeInfo, prefs: android.content.SharedPreferences): Boolean {
+        private fun tryConfiguredDotsAndSlide(
+            root: AccessibilityNodeInfo?,
+            prefs: android.content.SharedPreferences,
+            repeatTapMode: Boolean = false
+        ): Boolean {
             val dm = resources.displayMetrics
             val w = dm.widthPixels
             val h = dm.heightPixels
@@ -5369,10 +5483,13 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
             var anyDispatched = false
             for (i in 0 until activeDots) {
-                val x = w * xRatios[i % xRatios.size]
-                val y = h * yRatios[i % yRatios.size]
-                val delayMs = i * 90L
-                val isPrimary = i == 0
+                val defX = ((w * xRatios[i % xRatios.size]) - 44f).toInt().coerceAtLeast(0)
+                val defY = ((h * yRatios[i % yRatios.size]) - 44f).toInt().coerceAtLeast(0)
+                val x = (prefs.getInt("dot_x_$i", defX) + 44).toFloat()
+                val y = (prefs.getInt("dot_y_$i", defY) + 44).toFloat()
+
+                val delayMs = i * 55L
+                val isPrimary = i == 0 && !repeatTapMode
                 val actionToRun: (() -> Unit)? = if (isPrimary) {
                     { onAcceptedActionDone(prefs) }
                 } else {
@@ -5389,7 +5506,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 }
             }
 
-            if (slideOn) {
+            if (slideOn && !repeatTapMode) {
                 val slideY = h * 0.565f
                 val okSlide = dispatchRightToLeftSlide(w * 0.82f, w * 0.35f, slideY)
                 anyDispatched = anyDispatched || okSlide
@@ -5418,7 +5535,13 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             if (pkg == packageName) return
 
             val prefs = getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
-            if (!prefs.getBoolean("engine_activated_live", false) || !prefs.getBoolean("auto_accept_live", false)) return
+            val active = prefs.getBoolean("engine_activated_live", false) &&
+                prefs.getBoolean("auto_accept_live", false)
+            if (!active) return
+
+            if (!isRepeatLoopActive) {
+                retryHandler.post(repeatTapRunnable)
+            }
 
             val now = System.currentTimeMillis()
             if (now - lastAutoClickMs < 600L) return
@@ -5432,7 +5555,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     onAcceptedActionDone(prefs)
                 }
             } else {
-                tryConfiguredDotsAndSlide(root, prefs)
+                tryConfiguredDotsAndSlide(root, prefs, repeatTapMode = false)
             }
 
             if (!dispatched) {
@@ -5509,9 +5632,13 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             return null
         }
 
-        override fun onInterrupt() {}
+        override fun onInterrupt() {
+            isRepeatLoopActive = false
+            retryHandler.removeCallbacks(repeatTapRunnable)
+        }
 
         override fun onUnbind(intent: Intent?): Boolean {
+            isRepeatLoopActive = false
             retryHandler.removeCallbacksAndMessages(null)
             getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
                 .edit()
