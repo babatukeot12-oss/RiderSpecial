@@ -719,6 +719,90 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun refreshInScreenDraggableDots(
+        ctx: Context,
+        parentContainer: FrameLayout,
+        dotCount: Int
+    ) {
+        val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+        val maxDots = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
+        val safeCount = dotCount.coerceIn(1, maxDots)
+
+        val toRemove = mutableListOf<View>()
+        for (i in 0 until parentContainer.childCount) {
+            val child = parentContainer.getChildAt(i)
+            val tagStr = child.tag?.toString() ?: ""
+            if (tagStr.startsWith("csp_inscreen_dot_")) {
+                toRemove.add(child)
+            }
+        }
+        toRemove.forEach { parentContainer.removeView(it) }
+
+        val w = parentContainer.width.takeIf { it > 200 } ?: ctx.resources.displayMetrics.widthPixels.coerceAtLeast(400)
+        val h = parentContainer.height.takeIf { it > 300 } ?: ctx.resources.displayMetrics.heightPixels.coerceAtLeast(600)
+
+        for (idx in 0 until safeCount) {
+            val defX = ((w * 0.20f) + ((idx % 4) * 112f)).toInt().coerceAtLeast(16)
+            val defY = ((h * 0.24f) + ((idx / 4) * 116f)).toInt().coerceAtLeast(40)
+            val savedX = prefs.getInt("in_dot_x_$idx", defX)
+            val savedY = prefs.getInt("in_dot_y_$idx", defY)
+
+            val dotLp = FrameLayout.LayoutParams(84, 84, Gravity.TOP or Gravity.START).apply {
+                leftMargin = savedX
+                topMargin = savedY
+            }
+
+            val dotBtn = TextView(ctx).apply {
+                tag = "csp_inscreen_dot_$idx"
+                text = "${idx + 1}"
+                textSize = 14f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.parseColor("#2563EB"))
+                    setStroke(4, accentGold)
+                }
+                layoutParams = dotLp
+            }
+
+            var dRawX = 0f
+            var dRawY = 0f
+            var startLeft = 0
+            var startTop = 0
+
+            dotBtn.setOnTouchListener { v, ev ->
+                val lp = v.layoutParams as FrameLayout.LayoutParams
+                when (ev.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        dRawX = ev.rawX
+                        dRawY = ev.rawY
+                        startLeft = lp.leftMargin
+                        startTop = lp.topMargin
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        lp.leftMargin = (startLeft + (ev.rawX - dRawX).toInt()).coerceIn(0, (w - 84).coerceAtLeast(0))
+                        lp.topMargin = (startTop + (ev.rawY - dRawY).toInt()).coerceAtLeast(0)
+                        v.layoutParams = lp
+                        true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        prefs.edit()
+                            .putInt("in_dot_x_$idx", lp.leftMargin)
+                            .putInt("in_dot_y_$idx", lp.topMargin)
+                            .apply()
+                        true
+                    }
+                    else -> false
+                }
+            }
+
+            parentContainer.addView(dotBtn)
+        }
+    }
+
     private fun showInScreenSideTokenPanel(
         ctx: Context,
         parentContainer: FrameLayout,
@@ -736,19 +820,25 @@ class MainActivity : Activity() {
             parentContainer.removeView(old)
         }
 
+        val w = parentContainer.width.takeIf { it > 200 } ?: ctx.resources.displayMetrics.widthPixels.coerceAtLeast(400)
+        val h = parentContainer.height.takeIf { it > 300 } ?: ctx.resources.displayMetrics.heightPixels.coerceAtLeast(600)
+
+        val panelLp = FrameLayout.LayoutParams(
+            132,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.START
+        ).apply {
+            leftMargin = prefs.getInt("side_panel_x", (w - 144).coerceAtLeast(8))
+            topMargin = prefs.getInt("side_panel_y", (h * 0.34f).toInt().coerceAtLeast(24))
+        }
+
         val panel = LinearLayout(ctx).apply {
             tag = "csp_side_token_panel"
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             background = make3dPill(bgDark, accentGold, 18f)
             setPadding(10, 12, 10, 12)
-            layoutParams = FrameLayout.LayoutParams(
-                132,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.END or Gravity.CENTER_VERTICAL
-            ).apply {
-                rightMargin = 8
-            }
+            layoutParams = panelLp
         }
 
         val tokenBadge = TextView(ctx).apply {
@@ -793,6 +883,7 @@ class MainActivity : Activity() {
             curDots = (curDots + 1).coerceIn(1, latestMax)
             prefs.edit().putInt("rider_dot_count", curDots).apply()
             tokenBadge.text = "P:$curDots/$latestMax"
+            refreshInScreenDraggableDots(ctx, parentContainer, curDots)
             onDotsChanged(curDots)
         }
 
@@ -801,6 +892,7 @@ class MainActivity : Activity() {
             curDots = (curDots - 1).coerceIn(1, latestMax)
             prefs.edit().putInt("rider_dot_count", curDots).apply()
             tokenBadge.text = "P:$curDots/$latestMax"
+            refreshInScreenDraggableDots(ctx, parentContainer, curDots)
             onDotsChanged(curDots)
         }
 
@@ -817,6 +909,45 @@ class MainActivity : Activity() {
             parentContainer.findViewWithTag<View>("csp_side_token_panel")?.let { v ->
                 parentContainer.removeView(v)
             }
+            val dotViews = mutableListOf<View>()
+            for (i in 0 until parentContainer.childCount) {
+                val c = parentContainer.getChildAt(i)
+                if ((c.tag?.toString() ?: "").startsWith("csp_inscreen_dot_")) {
+                    dotViews.add(c)
+                }
+            }
+            dotViews.forEach { parentContainer.removeView(it) }
+        }
+
+        var pDownX = 0f
+        var pDownY = 0f
+        var pStartLeft = 0
+        var pStartTop = 0
+        tokenBadge.setOnTouchListener { _, ev ->
+            val lp = panel.layoutParams as FrameLayout.LayoutParams
+            when (ev.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    pDownX = ev.rawX
+                    pDownY = ev.rawY
+                    pStartLeft = lp.leftMargin
+                    pStartTop = lp.topMargin
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    lp.leftMargin = (pStartLeft + (ev.rawX - pDownX).toInt()).coerceIn(0, (w - 132).coerceAtLeast(0))
+                    lp.topMargin = (pStartTop + (ev.rawY - pDownY).toInt()).coerceIn(0, (h - 280).coerceAtLeast(0))
+                    panel.layoutParams = lp
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    prefs.edit()
+                        .putInt("side_panel_x", lp.leftMargin)
+                        .putInt("side_panel_y", lp.topMargin)
+                        .apply()
+                    true
+                }
+                else -> false
+            }
         }
 
         panel.addView(tokenBadge)
@@ -826,6 +957,7 @@ class MainActivity : Activity() {
         panel.addView(slideTokenBtn)
         panel.addView(closeTokenBtn)
         parentContainer.addView(panel)
+        refreshInScreenDraggableDots(ctx, parentContainer, curDots)
     }
 
     private fun applyGalleryOrMediaTapProfile(
@@ -923,12 +1055,14 @@ class MainActivity : Activity() {
         val ovOk = canDrawOverlay(ctx)
         val (batPct, charging) = getBatteryStatusInfo(ctx)
         val caught = prefs.getInt("auto_accepted_count", 0)
+        val savedNote = prefs.getString("rider_profile_note", "") ?: ""
 
         val summary = """
 Rider ID: $riderId
 Accessibility: ${if (accOk) "ON" else "OFF"} | Overlay: ${if (ovOk) "ON" else "OFF"}
 Battery: $batPct%${if (charging) " (Charging)" else ""} | Tap Count: $caught
 Points: $curDots / $maxDots | Interval: ${speedMs}ms
+Note: ${if (savedNote.isBlank()) "None" else savedNote}
 Note: Screen must remain ON for screen gestures.
         """.trimIndent()
 
@@ -951,6 +1085,42 @@ Note: Screen must remain ON for screen gestures.
                 prefs.edit().putInt("rider_dot_count", 1).apply()
                 onUpdated()
                 Toast.makeText(ctx, "Dots reset to 1", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun openRiderNoteAndTapStatsDialog(ctx: Context, riderId: String, onUpdated: () -> Unit) {
+        val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+        val box = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(28, 22, 28, 18)
+        }
+        val noteEt = EditText(ctx).apply {
+            hint = "Write quick rider setup note (e.g. Game spot / Route note)..."
+            setText(prefs.getString("rider_profile_note", "") ?: "")
+            minLines = 3
+        }
+        val tapCountTv = TextView(ctx).apply {
+            text = "Recorded Auto-Tap Count: ${prefs.getInt("auto_accepted_count", 0)}"
+            textSize = 12f
+            setPadding(0, 10, 0, 6)
+        }
+        box.addView(noteEt)
+        box.addView(tapCountTv)
+
+        AlertDialog.Builder(ctx)
+            .setTitle("📝 Setup Note & Tap Counter ($riderId)")
+            .setView(box)
+            .setPositiveButton("Save Note") { _, _ ->
+                prefs.edit().putString("rider_profile_note", noteEt.text.toString().trim()).apply()
+                onUpdated()
+                Toast.makeText(ctx, "Setup note saved", Toast.LENGTH_SHORT).show()
+            }
+            .setNeutralButton("Reset Tap Count") { _, _ ->
+                prefs.edit().putInt("auto_accepted_count", 0).apply()
+                onUpdated()
+                Toast.makeText(ctx, "Tap count reset to 0", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Close", null)
             .show()
@@ -5064,6 +5234,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             }
             val galleryTapLabel = "🖼️ Gallery / Photo / Video Tap"
             val presetLabel = "⚡ Quick Presets & Status"
+            val noteStatsLabel = "📝 Setup Note & Tap Counter"
             val accLabel = tr("♿ Downloaded Apps Accessibility", "♿ डाउनलोड ऐप एक्सेसिबिलिटी", "♿ ডাউনলোড এপ এক্সেচিবিলিটি")
             val batLabel = tr("🔋 Battery Settings", "🔋 बैटरी सेटिंग्स", "🔋 বেটাৰী ছেটিংছ")
             val setLabel = tr("⚙️ Settings", "⚙️ सेटिंग्स", "⚙️ ছেটিংছ")
@@ -5077,6 +5248,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             popup.menu.add(floatLabel)
             popup.menu.add(galleryTapLabel)
             popup.menu.add(presetLabel)
+            popup.menu.add(noteStatsLabel)
             popup.menu.add(accLabel)
             popup.menu.add(batLabel)
             popup.menu.add(setLabel)
@@ -5127,6 +5299,9 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                         dotsCountEt.setText(prefs.getInt("rider_dot_count", riderDotsCount).toString())
                         refreshRulesSummary()
                         syncDashboardFromPrefs()
+                    }
+                    noteStatsLabel -> openRiderNoteAndTapStatsDialog(ctx, riderId) {
+                        updateHealthBanner()
                     }
                     accLabel -> openAccessibilityScreen(ctx)
                     batLabel -> openBatterySettingsScreen(ctx)
