@@ -43,7 +43,6 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.text.InputType
 import android.text.TextUtils
-import android.util.Base64
 import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
@@ -61,6 +60,7 @@ import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import android.util.Base64
 import com.google.firebase.database.ChildEventListener
 import com.google.firebase.database.DataSnapshot
 import com.google.firebase.database.DatabaseError
@@ -131,6 +131,7 @@ class MainActivity : Activity() {
 
     private var adminMaxDotsAllowed = 30
     private var autoSlideEnabledGlobal = true
+    private var swipeLengthMultiplier = 1.0f
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
@@ -364,14 +365,14 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun create3dMultiLogoDrawable(sizePx: Int = 84): Drawable {
+    private fun createAutoClickerBubbleDrawable(sizePx: Int = 96): Drawable {
         val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val s = sizePx.toFloat()
 
         val outerGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#FACC15")
-            alpha = 90
+            alpha = 95
         }
         canvas.drawRoundRect(RectF(2f, 2f, s - 2f, s - 2f), s * 0.28f, s * 0.28f, outerGlow)
 
@@ -395,24 +396,31 @@ class MainActivity : Activity() {
             style = Paint.Style.STROKE
             strokeWidth = s * 0.035f
         }
-        canvas.drawCircle(s * 0.50f, s * 0.46f, s * 0.24f, blueRing)
-        canvas.drawCircle(s * 0.50f, s * 0.46f, s * 0.24f, brightRing)
+        canvas.drawCircle(s * 0.50f, s * 0.40f, s * 0.21f, blueRing)
+        canvas.drawCircle(s * 0.50f, s * 0.40f, s * 0.21f, brightRing)
 
-        val numPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val bolt = Path().apply {
+            moveTo(s * 0.54f, s * 0.24f)
+            lineTo(s * 0.39f, s * 0.43f)
+            lineTo(s * 0.49f, s * 0.43f)
+            lineTo(s * 0.45f, s * 0.57f)
+            lineTo(s * 0.61f, s * 0.38f)
+            lineTo(s * 0.51f, s * 0.38f)
+            close()
+        }
+        canvas.drawPath(bolt, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = s * 0.24f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textAlign = Paint.Align.CENTER
-        }
-        canvas.drawText("123", s * 0.50f, s * 0.54f, numPaint)
+            style = Paint.Style.FILL
+        })
 
-        val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#FACC15")
-            textSize = s * 0.14f
+            textSize = s * 0.125f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText("MULTI", s * 0.50f, s * 0.86f, badgePaint)
+        canvas.drawText("AUTO", s * 0.50f, s * 0.74f, labelPaint)
+        canvas.drawText("CLICKER", s * 0.50f, s * 0.88f, labelPaint)
 
         return BitmapDrawable(resources, bmp)
     }
@@ -532,8 +540,8 @@ class MainActivity : Activity() {
             background = make3dPill(cardElevated, accentGold, 40f)
             setPadding(10, 10, 10, 10)
             addView(ImageView(appCtx).apply {
-                setImageDrawable(create3dMultiLogoDrawable(84))
-                layoutParams = LinearLayout.LayoutParams(68, 68)
+                setImageDrawable(createAutoClickerBubbleDrawable(96))
+                layoutParams = LinearLayout.LayoutParams(78, 78)
             })
         }
 
@@ -635,6 +643,7 @@ class MainActivity : Activity() {
         var curDots = prefs.getInt("rider_dot_count", minOf(5, maxDots)).coerceIn(1, maxDots)
         var isRunning = prefs.getBoolean("auto_accept_live", false)
         var slideOn = prefs.getBoolean("auto_slide_enabled_global", autoSlideEnabledGlobal)
+        swipeLengthMultiplier = prefs.getFloat("swipe_length_mult", 1.0f).coerceIn(1.0f, 2.5f)
 
         val barParams = makeOverlayWindowParams(barX.coerceAtLeast(16), barY.coerceAtLeast(60), focusable = false)
         val bar = LinearLayout(appCtx).apply {
@@ -700,21 +709,27 @@ class MainActivity : Activity() {
             onStateSync()
         }
 
+        lateinit var swipeArrowBtn: Button
+        swipeArrowBtn = makeBarBtn("↩", if (slideOn) accentPurple else cardElevated) {
+            slideOn = true
+            swipeLengthMultiplier = if (swipeLengthMultiplier >= 2.0f) 1.0f else (swipeLengthMultiplier + 0.5f)
+            autoSlideEnabledGlobal = true
+            prefs.edit()
+                .putBoolean("auto_slide_enabled_global", true)
+                .putFloat("swipe_length_mult", swipeLengthMultiplier)
+                .apply()
+            swipeArrowBtn.text = "↩ ${String.format(Locale.US, "%.1fx", swipeLengthMultiplier)}"
+            swipeArrowBtn.background = make3dPill(accentPurple, accentGold, 14f)
+            Toast.makeText(appCtx, "Swipe length: ${String.format(Locale.US, "%.1fx", swipeLengthMultiplier)}", Toast.LENGTH_SHORT).show()
+            onStateSync()
+        }
+        swipeArrowBtn.text = if (slideOn) "↩ ${String.format(Locale.US, "%.1fx", swipeLengthMultiplier)}" else "↩"
+
         val minusBtn = makeBarBtn("−", cardElevated) {
             val latestMax = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
             curDots = (curDots - 1).coerceIn(1, latestMax)
             prefs.edit().putInt("rider_dot_count", curDots).apply()
             rebuildFloatingDots(appCtx, wm, curDots)
-            onStateSync()
-        }
-
-        lateinit var slideBtn: Button
-        slideBtn = makeBarBtn(if (slideOn) "⇄ ON" else "⇄ OFF", if (slideOn) accentPurple else cardElevated) {
-            slideOn = !slideOn
-            autoSlideEnabledGlobal = slideOn
-            prefs.edit().putBoolean("auto_slide_enabled_global", slideOn).apply()
-            slideBtn.text = if (slideOn) "⇄ ON" else "⇄ OFF"
-            slideBtn.background = make3dPill(if (slideOn) accentPurple else cardElevated, borderSlate, 14f)
             onStateSync()
         }
 
@@ -730,8 +745,8 @@ class MainActivity : Activity() {
         bar.addView(statusTv)
         bar.addView(playBtn)
         bar.addView(plusBtn)
+        bar.addView(swipeArrowBtn)
         bar.addView(minusBtn)
-        bar.addView(slideBtn)
         bar.addView(closeBtn)
 
         var barDownRawX = 0f
@@ -2312,6 +2327,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
         adminMaxDotsAllowed = prefs.getInt("admin_max_dots", 30).coerceAtLeast(1)
         autoSlideEnabledGlobal = prefs.getBoolean("auto_slide_enabled_global", true)
+        swipeLengthMultiplier = prefs.getFloat("swipe_length_mult", 1.0f).coerceIn(1.0f, 2.5f)
 
         fbUrl = prefs.getString("social_fb", "") ?: ""
         waUrl = prefs.getString("social_wa", "") ?: ""
@@ -3149,7 +3165,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             inputType = InputType.TYPE_CLASS_NUMBER
         }
         val slideSw = Switch(ctx).apply {
-            text = "Enable Right-to-Left Auto Slide Path"
+            text = "Enable Swipe / Auto Slide Path"
             isChecked = autoSlideEnabledGlobal
         }
         box.addView(TextView(ctx).apply { text = "Admin Max Dots Limit (1 to 30+):" })
@@ -5799,12 +5815,15 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             }
         }
 
-        private fun dispatchRightToLeftSlide(startX: Float, endX: Float, y: Float): Boolean {
+        private fun dispatchRightToLeftSlide(startX: Float, endX: Float, y: Float, mult: Float = 1.0f): Boolean {
             return try {
-                if (startX <= endX || y <= 0f) return false
+                val safeMult = mult.coerceIn(1.0f, 2.5f)
+                val span = ((startX - endX) * safeMult).coerceAtLeast(80f)
+                val actualEndX = (startX - span).coerceAtLeast(40f)
+                if (startX <= actualEndX || y <= 0f) return false
                 val path = Path().apply {
                     moveTo(startX, y)
-                    lineTo(endX, y)
+                    lineTo(actualEndX, y)
                 }
                 val stroke = GestureDescription.StrokeDescription(path, 0L, 110L)
                 val gesture = GestureDescription.Builder().addStroke(stroke).build()
@@ -5829,6 +5848,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             val maxDots = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
             val activeDots = prefs.getInt("rider_dot_count", minOf(5, maxDots)).coerceIn(1, maxDots)
             val slideOn = !forceAlwaysTap && prefs.getBoolean("auto_slide_enabled_global", autoSlideEnabledGlobal)
+            val mult = prefs.getFloat("swipe_length_mult", swipeLengthMultiplier).coerceIn(1.0f, 2.5f)
 
             val xRatios = listOf(0.65f, 0.56f, 0.72f, 0.48f, 0.62f)
             val yRatios = listOf(0.565f, 0.39f, 0.65f, 0.48f, 0.72f)
@@ -5860,7 +5880,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
             if (slideOn && !repeatTapMode) {
                 val slideY = h * 0.565f
-                val okSlide = dispatchRightToLeftSlide(w * 0.82f, w * 0.35f, slideY)
+                val okSlide = dispatchRightToLeftSlide(w * 0.82f, w * 0.35f, slideY, mult)
                 anyDispatched = anyDispatched || okSlide
             }
 
@@ -5871,7 +5891,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             if (node == null) return false
             val txt = "${node.text ?: ""} ${node.contentDescription ?: ""}".lowercase(Locale.US)
             if (txt.contains("km") || txt.contains("₹") || txt.contains("bike") || txt.contains("order") ||
-                txt.contains("cash") || txt.contains("rapido") || txt.contains("एक्सेप्ट") || txt.contains("स्वीकार")
+                txt.contains("cash") || txt.contains("rapido") || txt.contains("airride") || txt.contains("air ride") ||
+                txt.contains("एक्सेप्ट") || txt.contains("स्वीकार")
             ) {
                 return true
             }
@@ -5974,6 +5995,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             if (label.contains("accepted") || label.contains("auto accept")) return false
             return label.contains("accept") ||
                 label.contains("confirm order") ||
+                label.contains("airride") ||
+                label.contains("air ride") ||
                 label.contains("एक्सेप्ट") ||
                 label.contains("स्वीकार")
         }
