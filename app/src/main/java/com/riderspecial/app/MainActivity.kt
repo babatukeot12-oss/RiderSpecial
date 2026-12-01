@@ -713,6 +713,196 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun showInScreenSideTokenPanel(
+        ctx: Context,
+        parentContainer: FrameLayout,
+        initialDots: Int,
+        maxDots: Int,
+        onDotsChanged: (Int) -> Unit
+    ) {
+        val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+        var curDots = initialDots.coerceIn(1, maxDots.coerceAtLeast(1))
+        var slideOn = prefs.getBoolean("auto_slide_enabled_global", autoSlideEnabledGlobal)
+        var isRunning = prefs.getBoolean("auto_accept_live", false)
+
+        parentContainer.findViewWithTag<View>("csp_side_token_panel")?.let { old ->
+            parentContainer.removeView(old)
+        }
+
+        val panel = LinearLayout(ctx).apply {
+            tag = "csp_side_token_panel"
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = make3dPill(bgDark, accentGold, 18f)
+            setPadding(10, 12, 10, 12)
+            layoutParams = FrameLayout.LayoutParams(
+                124,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.END or Gravity.CENTER_VERTICAL
+            ).apply {
+                rightMargin = 8
+            }
+        }
+
+        val tokenBadge = TextView(ctx).apply {
+            text = "TOKEN • P:$curDots"
+            textSize = 10f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(accentGold)
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, 8)
+        }
+
+        fun makeTokenBtn(label: String, bgCol: Int, onTap: () -> Unit): Button {
+            return Button(ctx).apply {
+                text = label
+                textSize = 12f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                background = make3dPill(bgCol, borderSlate, 12f)
+                setPadding(8, 6, 8, 6)
+                layoutParams = LinearLayout.LayoutParams(96, 62).apply { bottomMargin = 6 }
+                setOnClickListener { onTap() }
+            }
+        }
+
+        lateinit var playTokenBtn: Button
+        playTokenBtn = makeTokenBtn(if (isRunning) "⏸ ON" else "▶ OFF", if (isRunning) accentGreen else accentBlue) {
+            isRunning = !isRunning
+            prefs.edit()
+                .putBoolean("engine_activated_live", true)
+                .putBoolean("auto_accept_live", isRunning)
+                .apply()
+            playTokenBtn.text = if (isRunning) "⏸ ON" else "▶ OFF"
+            playTokenBtn.background = make3dPill(if (isRunning) accentGreen else accentBlue, borderSlate, 12f)
+        }
+
+        val plusTokenBtn = makeTokenBtn("+", cardElevated) {
+            val latestMax = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
+            curDots = (curDots + 1).coerceIn(1, latestMax)
+            prefs.edit().putInt("rider_dot_count", curDots).apply()
+            tokenBadge.text = "TOKEN • P:$curDots"
+            onDotsChanged(curDots)
+        }
+
+        val minusTokenBtn = makeTokenBtn("−", cardElevated) {
+            val latestMax = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
+            curDots = (curDots - 1).coerceIn(1, latestMax)
+            prefs.edit().putInt("rider_dot_count", curDots).apply()
+            tokenBadge.text = "TOKEN • P:$curDots"
+            onDotsChanged(curDots)
+        }
+
+        lateinit var slideTokenBtn: Button
+        slideTokenBtn = makeTokenBtn(if (slideOn) "⇄ ON" else "⇄ OFF", if (slideOn) accentPurple else cardElevated) {
+            slideOn = !slideOn
+            autoSlideEnabledGlobal = slideOn
+            prefs.edit().putBoolean("auto_slide_enabled_global", slideOn).apply()
+            slideTokenBtn.text = if (slideOn) "⇄ ON" else "⇄ OFF"
+            slideTokenBtn.background = make3dPill(if (slideOn) accentPurple else cardElevated, borderSlate, 12f)
+        }
+
+        val closeTokenBtn = makeTokenBtn("✕", accentRed) {
+            parentContainer.findViewWithTag<View>("csp_side_token_panel")?.let { v ->
+                parentContainer.removeView(v)
+            }
+        }
+
+        panel.addView(tokenBadge)
+        panel.addView(playTokenBtn)
+        panel.addView(plusTokenBtn)
+        panel.addView(minusTokenBtn)
+        panel.addView(slideTokenBtn)
+        panel.addView(closeTokenBtn)
+        parentContainer.addView(panel)
+    }
+
+    private fun applyGalleryOrMediaTapProfile(
+        ctx: Context,
+        mediaLabel: String,
+        enableSwipe: Boolean,
+        dotCount: Int
+    ) {
+        val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+        val maxDots = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
+        val safeDots = dotCount.coerceIn(1, maxDots)
+        autoSlideEnabledGlobal = enableSwipe
+
+        prefs.edit()
+            .putString("active_media_tap_target", mediaLabel)
+            .putInt("rider_dot_count", safeDots)
+            .putBoolean("auto_slide_enabled_global", enableSwipe)
+            .apply()
+
+        val wm = overlayWindowManager
+        if (floatingBubbleView != null && wm != null) {
+            try {
+                rebuildFloatingDots(ctx.applicationContext, wm, safeDots)
+            } catch (_: Exception) {
+            }
+        }
+
+        Toast.makeText(
+            ctx,
+            "Media/Gallery Tap Ready ($mediaLabel) • Dots: $safeDots • Swipe: ${if (enableSwipe) "ON" else "OFF"}",
+            Toast.LENGTH_LONG
+        ).show()
+    }
+
+    private fun openGalleryMediaTapDialog(ctx: Context, onApplied: () -> Unit) {
+        val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+        val maxDots = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
+        val curDots = prefs.getInt("rider_dot_count", minOf(2, maxDots)).coerceIn(1, maxDots)
+
+        val box = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(28, 22, 28, 18)
+        }
+        box.addView(TextView(ctx).apply {
+            text = "Gallery / Photo / Video Auto-Tap Setup:"
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, 0, 0, 10)
+        })
+
+        val dotsEt = EditText(ctx).apply {
+            hint = "Dots count (1 to $maxDots)"
+            setText(curDots.toString())
+            inputType = InputType.TYPE_CLASS_NUMBER
+        }
+        val swipeSw = Switch(ctx).apply {
+            text = "Enable Swipe (⇄) on Gallery / Media"
+            isChecked = prefs.getBoolean("auto_slide_enabled_global", autoSlideEnabledGlobal)
+        }
+
+        box.addView(TextView(ctx).apply { text = "Number of Tap Points (1–$maxDots):" })
+        box.addView(dotsEt)
+        box.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, 8) })
+        box.addView(swipeSw)
+        box.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, 12) })
+
+        box.addView(Button(ctx).apply {
+            text = "🖼️ Open Gallery & Apply Tap Points"
+            setOnClickListener {
+                val chosen = dotsEt.text.toString().trim().toIntOrNull()?.coerceIn(1, maxDots) ?: curDots
+                applyGalleryOrMediaTapProfile(ctx, "Gallery", swipeSw.isChecked, chosen)
+                onApplied()
+                try {
+                    val galleryIntent = Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
+                    ctx.startActivity(galleryIntent)
+                } catch (_: Exception) {
+                    Toast.makeText(ctx, "Gallery tap profile saved", Toast.LENGTH_SHORT).show()
+                }
+            }
+        })
+
+        AlertDialog.Builder(ctx)
+            .setTitle("🖼️ Gallery / Photo / Video Tap")
+            .setView(box)
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
     private fun getBatteryStatusInfo(ctx: Context): Pair<Int, Boolean> {
         return try {
             val intent = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
@@ -4468,12 +4658,17 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             }
             setOnClickListener { openBatterySettingsScreen(ctx) }
         }
-        val btnOverlayShortcut = makeStyledButton(ctx, "🎯 Multi Tap Bar", accentTeal).apply {
+        val btnOverlayShortcut = makeStyledButton(ctx, "🎯 Side Token", accentTeal).apply {
             textSize = 10f
             setPadding(10, 8, 10, 8)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = 4 }
             setOnClickListener {
-                showFloatingBubbleOverlay(ctx) {}
+                showInScreenSideTokenPanel(
+                    ctx = ctx,
+                    parentContainer = frame,
+                    initialDots = prefs.getInt("rider_dot_count", riderDotsCount),
+                    maxDots = prefs.getInt("admin_max_dots", maxAllowed)
+                ) {}
             }
         }
         healthActionRow.addView(btnAccShortcut)
@@ -4814,6 +5009,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             } else {
                 tr("🫧 Show Multi-Tap Bar", "🫧 मल्टी-टैप बार दिखाएं", "🫧 মাল্টি-টেপ বাৰ দেখুৱাওক")
             }
+            val galleryTapLabel = "🖼️ Gallery / Photo / Video Tap"
             val accLabel = tr("♿ Downloaded Apps Accessibility", "♿ डाउनलोड ऐप एक्सेसिबिलिटी", "♿ ডাউনলোড এপ এক্সেচিবিলিটি")
             val batLabel = tr("🔋 Battery Settings", "🔋 बैटरी सेटिंग्स", "🔋 বেটাৰী ছেটিংছ")
             val setLabel = tr("⚙️ Settings", "⚙️ सेटिंग्स", "⚙️ ছেটিংছ")
@@ -4825,6 +5021,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
             popup.menu.add(actLabel)
             popup.menu.add(floatLabel)
+            popup.menu.add(galleryTapLabel)
             popup.menu.add(accLabel)
             popup.menu.add(batLabel)
             popup.menu.add(setLabel)
@@ -4865,6 +5062,10 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                         } else {
                             showFloatingBubbleOverlay(ctx, syncDashboardFromPrefs)
                         }
+                        syncDashboardFromPrefs()
+                    }
+                    galleryTapLabel -> openGalleryMediaTapDialog(ctx) {
+                        dotsCountEt.setText(prefs.getInt("rider_dot_count", riderDotsCount).toString())
                         syncDashboardFromPrefs()
                     }
                     accLabel -> openAccessibilityScreen(ctx)
@@ -5007,6 +5208,15 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     tapSpeedMs = ms
                     prefs.edit().putLong("repeat_tap_interval_ms", ms).apply()
                     syncDashboardFromPrefs()
+                    showInScreenSideTokenPanel(
+                        ctx = ctx,
+                        parentContainer = frame,
+                        initialDots = prefs.getInt("rider_dot_count", riderDotsCount),
+                        maxDots = prefs.getInt("admin_max_dots", maxAllowed)
+                    ) { newD ->
+                        dotsCountEt.setText(newD.toString())
+                        syncDashboardFromPrefs()
+                    }
                     Toast.makeText(ctx, "Tap interval set to ${ms}ms", Toast.LENGTH_SHORT).show()
                 }
             })
