@@ -366,10 +366,12 @@ class MainActivity : Activity() {
         floatingDotViews.clear()
 
         val prefs = appCtx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+        val maxDots = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
+        val safeCount = count.coerceIn(1, maxDots)
         val screenW = appCtx.resources.displayMetrics.widthPixels.coerceAtLeast(400)
         val screenH = appCtx.resources.displayMetrics.heightPixels.coerceAtLeast(600)
 
-        for (i in 0 until count.coerceIn(1, 30)) {
+        for (i in 0 until safeCount) {
             val defX = ((screenW * 0.25f) + ((i % 4) * 140f)).toInt()
             val defY = ((screenH * 0.28f) + ((i / 4) * 150f)).toInt()
             val dx = prefs.getInt("dot_x_$i", defX)
@@ -595,7 +597,7 @@ class MainActivity : Activity() {
         }
 
         val statusTv = TextView(appCtx).apply {
-            text = "${if (isRunning) "▶ ON" else "⏸ OFF"} • P:$curDots"
+            text = "${if (isRunning) "▶ ON" else "⏸ OFF"} • P:$curDots/$maxDots"
             textSize = 10f
             setTypeface(null, Typeface.BOLD)
             setTextColor(accentGold)
@@ -634,16 +636,20 @@ class MainActivity : Activity() {
                 .apply()
             playBtn.text = if (isRunning) "⏸" else "▶"
             playBtn.background = make3dPill(if (isRunning) accentGreen else accentBlue, borderSlate, 14f)
-            statusTv.text = "${if (isRunning) "▶ ON" else "⏸ OFF"} • P:$curDots"
+            statusTv.text = "${if (isRunning) "▶ ON" else "⏸ OFF"} • P:$curDots/$maxDots"
             onStateSync()
         }
 
         val plusBtn = makeBarBtn("+", cardElevated) {
             val latestMax = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
+            if (curDots >= latestMax) {
+                Toast.makeText(appCtx, "Admin limit: $latestMax points", Toast.LENGTH_SHORT).show()
+                return@makeBarBtn
+            }
             curDots = (curDots + 1).coerceIn(1, latestMax)
             prefs.edit().putInt("rider_dot_count", curDots).apply()
             rebuildFloatingDots(appCtx, wm, curDots)
-            statusTv.text = "${if (isRunning) "▶ ON" else "⏸ OFF"} • P:$curDots"
+            statusTv.text = "${if (isRunning) "▶ ON" else "⏸ OFF"} • P:$curDots/$latestMax"
             onStateSync()
         }
 
@@ -652,7 +658,7 @@ class MainActivity : Activity() {
             curDots = (curDots - 1).coerceIn(1, latestMax)
             prefs.edit().putInt("rider_dot_count", curDots).apply()
             rebuildFloatingDots(appCtx, wm, curDots)
-            statusTv.text = "${if (isRunning) "▶ ON" else "⏸ OFF"} • P:$curDots"
+            statusTv.text = "${if (isRunning) "▶ ON" else "⏸ OFF"} • P:$curDots/$latestMax"
             onStateSync()
         }
 
@@ -721,7 +727,8 @@ class MainActivity : Activity() {
         onDotsChanged: (Int) -> Unit
     ) {
         val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
-        var curDots = initialDots.coerceIn(1, maxDots.coerceAtLeast(1))
+        val safeMax = maxDots.coerceAtLeast(1)
+        var curDots = initialDots.coerceIn(1, safeMax)
         var slideOn = prefs.getBoolean("auto_slide_enabled_global", autoSlideEnabledGlobal)
         var isRunning = prefs.getBoolean("auto_accept_live", false)
 
@@ -736,7 +743,7 @@ class MainActivity : Activity() {
             background = make3dPill(bgDark, accentGold, 18f)
             setPadding(10, 12, 10, 12)
             layoutParams = FrameLayout.LayoutParams(
-                124,
+                132,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.END or Gravity.CENTER_VERTICAL
             ).apply {
@@ -745,7 +752,7 @@ class MainActivity : Activity() {
         }
 
         val tokenBadge = TextView(ctx).apply {
-            text = "TOKEN • P:$curDots"
+            text = "P:$curDots/$safeMax"
             textSize = 10f
             setTypeface(null, Typeface.BOLD)
             setTextColor(accentGold)
@@ -761,7 +768,7 @@ class MainActivity : Activity() {
                 setTextColor(Color.WHITE)
                 background = make3dPill(bgCol, borderSlate, 12f)
                 setPadding(8, 6, 8, 6)
-                layoutParams = LinearLayout.LayoutParams(96, 62).apply { bottomMargin = 6 }
+                layoutParams = LinearLayout.LayoutParams(100, 62).apply { bottomMargin = 6 }
                 setOnClickListener { onTap() }
             }
         }
@@ -779,9 +786,13 @@ class MainActivity : Activity() {
 
         val plusTokenBtn = makeTokenBtn("+", cardElevated) {
             val latestMax = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
+            if (curDots >= latestMax) {
+                Toast.makeText(ctx, "Admin limit: $latestMax points", Toast.LENGTH_SHORT).show()
+                return@makeTokenBtn
+            }
             curDots = (curDots + 1).coerceIn(1, latestMax)
             prefs.edit().putInt("rider_dot_count", curDots).apply()
-            tokenBadge.text = "TOKEN • P:$curDots"
+            tokenBadge.text = "P:$curDots/$latestMax"
             onDotsChanged(curDots)
         }
 
@@ -789,7 +800,7 @@ class MainActivity : Activity() {
             val latestMax = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
             curDots = (curDots - 1).coerceIn(1, latestMax)
             prefs.edit().putInt("rider_dot_count", curDots).apply()
-            tokenBadge.text = "TOKEN • P:$curDots"
+            tokenBadge.text = "P:$curDots/$latestMax"
             onDotsChanged(curDots)
         }
 
@@ -844,7 +855,7 @@ class MainActivity : Activity() {
 
         Toast.makeText(
             ctx,
-            "Media/Gallery Tap Ready ($mediaLabel) • Dots: $safeDots • Swipe: ${if (enableSwipe) "ON" else "OFF"}",
+            "Media/Gallery Tap Ready ($mediaLabel) • Dots: $safeDots/$maxDots • Swipe: ${if (enableSwipe) "ON" else "OFF"}",
             Toast.LENGTH_LONG
         ).show()
     }
@@ -859,7 +870,7 @@ class MainActivity : Activity() {
             setPadding(28, 22, 28, 18)
         }
         box.addView(TextView(ctx).apply {
-            text = "Gallery / Photo / Video Auto-Tap Setup:"
+            text = "Gallery / Photo / Video Auto-Tap Setup (Admin Max: $maxDots):"
             textSize = 13f
             setTypeface(null, Typeface.BOLD)
             setPadding(0, 0, 0, 10)
@@ -899,6 +910,48 @@ class MainActivity : Activity() {
         AlertDialog.Builder(ctx)
             .setTitle("🖼️ Gallery / Photo / Video Tap")
             .setView(box)
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun openQuickStatusAndPresetsDialog(ctx: Context, riderId: String, onUpdated: () -> Unit) {
+        val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+        val maxDots = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
+        val curDots = prefs.getInt("rider_dot_count", 1).coerceIn(1, maxDots)
+        val speedMs = prefs.getLong("repeat_tap_interval_ms", 450L)
+        val accOk = isAccessibilityEnabledForThisApp(ctx)
+        val ovOk = canDrawOverlay(ctx)
+        val (batPct, charging) = getBatteryStatusInfo(ctx)
+        val caught = prefs.getInt("auto_accepted_count", 0)
+
+        val summary = """
+Rider ID: $riderId
+Accessibility: ${if (accOk) "ON" else "OFF"} | Overlay: ${if (ovOk) "ON" else "OFF"}
+Battery: $batPct%${if (charging) " (Charging)" else ""} | Tap Count: $caught
+Points: $curDots / $maxDots | Interval: ${speedMs}ms
+Note: Screen must remain ON for screen gestures.
+        """.trimIndent()
+
+        AlertDialog.Builder(ctx)
+            .setTitle("⚡ Quick Presets & System Status")
+            .setMessage(summary)
+            .setPositiveButton("🎮 Game 1-Tap (Fast)") { _, _ ->
+                prefs.edit()
+                    .putBoolean("game_single_tap_mode", true)
+                    .putBoolean("pickup_limit_on", false)
+                    .putBoolean("drop_limit_on", false)
+                    .putBoolean("fare_limit_on", false)
+                    .putInt("rider_dot_count", 1)
+                    .putLong("repeat_tap_interval_ms", 180L)
+                    .apply()
+                onUpdated()
+                Toast.makeText(ctx, "Applied Game 1-Tap Fast Preset", Toast.LENGTH_SHORT).show()
+            }
+            .setNeutralButton("🎯 Reset Dots to 1") { _, _ ->
+                prefs.edit().putInt("rider_dot_count", 1).apply()
+                onUpdated()
+                Toast.makeText(ctx, "Dots reset to 1", Toast.LENGTH_SHORT).show()
+            }
             .setNegativeButton("Close", null)
             .show()
     }
@@ -2182,7 +2235,7 @@ Captain Smart Pro — Companion for Every Rider
 
 1. Downloaded Apps Accessibility & Game / Multi-Tap Mode
 • Open Settings > Accessibility > Downloaded apps > Captain Smart Pro and turn it ON.
-• Use Game / Single-Tap mode with Pickup, Drop, and Fare OFF for repeated point tapping.
+• Use Game / Single-Tap mode with Pickup, Drop, and Fare OFF for repeated point tapping while display is ON.
 
 2. Battery & GPS Settings
 • Keep Phone Location (GPS) ON and set Battery Saver to No Restrictions so background service never stops.
@@ -2192,7 +2245,7 @@ Captain Smart Pro — राइडर भाइयों का अपना स
 
 1. Downloaded apps में Accessibility और Game / Multi-Tap मोड
 • फ़ोन की Settings > Accessibility > Downloaded apps > Captain Smart Pro को ON करें।
-• किसी गेम या तय पॉइंट पर बार-बार टैप करने के लिए Game / Single-Tap मोड इस्तेमाल करें जहाँ Pickup, Drop और Fare ऑफ रहते हैं।
+• किसी गेम, गैलरी या तय पॉइंट पर बार-बार टैप करने के लिए Game / Single-Tap मोड इस्तेमाल करें जहाँ Pickup, Drop और Fare ऑफ रहते हैं (डिस्प्ले चालू रखते हुए)।
 
 2. बैटरी और GPS सेटिंग्स
 • फ़ोन में Location (GPS) चालू रखें और बैटरी सेटिंग्स में ऐप को No Restrictions पर रखें ताकि बैकग्राउंड में सर्विस न रुके।
@@ -5010,6 +5063,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 tr("🫧 Show Multi-Tap Bar", "🫧 मल्टी-टैप बार दिखाएं", "🫧 মাল্টি-টেপ বাৰ দেখুৱাওক")
             }
             val galleryTapLabel = "🖼️ Gallery / Photo / Video Tap"
+            val presetLabel = "⚡ Quick Presets & Status"
             val accLabel = tr("♿ Downloaded Apps Accessibility", "♿ डाउनलोड ऐप एक्सेसिबिलिटी", "♿ ডাউনলোড এপ এক্সেচিবিলিটি")
             val batLabel = tr("🔋 Battery Settings", "🔋 बैटरी सेटिंग्स", "🔋 বেটাৰী ছেটিংছ")
             val setLabel = tr("⚙️ Settings", "⚙️ सेटिंग्स", "⚙️ ছেটিংছ")
@@ -5022,6 +5076,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             popup.menu.add(actLabel)
             popup.menu.add(floatLabel)
             popup.menu.add(galleryTapLabel)
+            popup.menu.add(presetLabel)
             popup.menu.add(accLabel)
             popup.menu.add(batLabel)
             popup.menu.add(setLabel)
@@ -5066,6 +5121,11 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     }
                     galleryTapLabel -> openGalleryMediaTapDialog(ctx) {
                         dotsCountEt.setText(prefs.getInt("rider_dot_count", riderDotsCount).toString())
+                        syncDashboardFromPrefs()
+                    }
+                    presetLabel -> openQuickStatusAndPresetsDialog(ctx, riderId) {
+                        dotsCountEt.setText(prefs.getInt("rider_dot_count", riderDotsCount).toString())
+                        refreshRulesSummary()
                         syncDashboardFromPrefs()
                     }
                     accLabel -> openAccessibilityScreen(ctx)
