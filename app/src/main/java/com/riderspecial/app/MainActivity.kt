@@ -784,7 +784,7 @@ class MainActivity : Activity() {
                     }
                     MotionEvent.ACTION_MOVE -> {
                         lp.leftMargin = (startLeft + (ev.rawX - dRawX).toInt()).coerceIn(0, (w - 84).coerceAtLeast(0))
-                        lp.topMargin = (startTop + (ev.rawY - dRawY).toInt()).coerceAtLeast(0)
+                        lp.topMargin = (startTop + (ev.rawY - dRawY).toInt()).coerceIn(0, (h - 84).coerceAtLeast(0))
                         v.layoutParams = lp
                         true
                     }
@@ -1056,18 +1056,19 @@ class MainActivity : Activity() {
         val (batPct, charging) = getBatteryStatusInfo(ctx)
         val caught = prefs.getInt("auto_accepted_count", 0)
         val savedNote = prefs.getString("rider_profile_note", "") ?: ""
+        val parcelOn = prefs.getBoolean("parcel_mode_on", false)
 
         val summary = """
 Rider ID: $riderId
+Mode: ${if (parcelOn) "Parcel Only" else "Ride / Multi"} • Points: $curDots / $maxDots • Speed: ${speedMs}ms
 Accessibility: ${if (accOk) "ON" else "OFF"} | Overlay: ${if (ovOk) "ON" else "OFF"}
 Battery: $batPct%${if (charging) " (Charging)" else ""} | Tap Count: $caught
-Points: $curDots / $maxDots | Interval: ${speedMs}ms
-Note: ${if (savedNote.isBlank()) "None" else savedNote}
-Note: Screen must remain ON for screen gestures.
+Route / Note: ${if (savedNote.isBlank()) "None" else savedNote}
+Note: Display must remain ON for screen gestures.
         """.trimIndent()
 
         AlertDialog.Builder(ctx)
-            .setTitle("⚡ Quick Presets & System Status")
+            .setTitle("⚡ Monitor & Quick Presets")
             .setMessage(summary)
             .setPositiveButton("🎮 Game 1-Tap (Fast)") { _, _ ->
                 prefs.edit()
@@ -1097,7 +1098,7 @@ Note: Screen must remain ON for screen gestures.
             setPadding(28, 22, 28, 18)
         }
         val noteEt = EditText(ctx).apply {
-            hint = "Write quick rider setup note (e.g. Game spot / Route note)..."
+            hint = "Go-To / Route / Area note (e.g. Home side / Avoid traffic)..."
             setText(prefs.getString("rider_profile_note", "") ?: "")
             minLines = 3
         }
@@ -1110,12 +1111,12 @@ Note: Screen must remain ON for screen gestures.
         box.addView(tapCountTv)
 
         AlertDialog.Builder(ctx)
-            .setTitle("📝 Setup Note & Tap Counter ($riderId)")
+            .setTitle("📝 Route Note & Tap Counter ($riderId)")
             .setView(box)
             .setPositiveButton("Save Note") { _, _ ->
                 prefs.edit().putString("rider_profile_note", noteEt.text.toString().trim()).apply()
                 onUpdated()
-                Toast.makeText(ctx, "Setup note saved", Toast.LENGTH_SHORT).show()
+                Toast.makeText(ctx, "Route / setup note saved", Toast.LENGTH_SHORT).show()
             }
             .setNeutralButton("Reset Tap Count") { _, _ ->
                 prefs.edit().putInt("auto_accepted_count", 0).apply()
@@ -2403,9 +2404,9 @@ Note: Screen must remain ON for screen gestures.
             en = """
 Captain Smart Pro — Companion for Every Rider
 
-1. Downloaded Apps Accessibility & Game / Multi-Tap Mode
+1. Rules, Monitor & Game / Multi-Tap Mode
 • Open Settings > Accessibility > Downloaded apps > Captain Smart Pro and turn it ON.
-• Use Game / Single-Tap mode with Pickup, Drop, and Fare OFF for repeated point tapping while display is ON.
+• Set Pickup (Km), Drop (Km), Fare (₹), and Parcel mode cleanly, or use Game / Single-Tap mode with Pickup, Drop, and Fare OFF while display is ON.
 
 2. Battery & GPS Settings
 • Keep Phone Location (GPS) ON and set Battery Saver to No Restrictions so background service never stops.
@@ -2413,9 +2414,9 @@ Captain Smart Pro — Companion for Every Rider
             hi = """
 Captain Smart Pro — राइडर भाइयों का अपना साथी
 
-1. Downloaded apps में Accessibility और Game / Multi-Tap मोड
+1. नियम, मॉनिटर और Game / Multi-Tap मोड
 • फ़ोन की Settings > Accessibility > Downloaded apps > Captain Smart Pro को ON करें।
-• किसी गेम, गैलरी या तय पॉइंट पर बार-बार टैप करने के लिए Game / Single-Tap मोड इस्तेमाल करें जहाँ Pickup, Drop और Fare ऑफ रहते हैं (डिस्प्ले चालू रखते हुए)।
+• Pickup (Km), Drop (Km), Fare (₹) और Parcel मोड साफ़ रखें, या किसी गेम/गैलरी पर तय पॉइंट टैप के लिए Game / Single-Tap मोड इस्तेमाल करें (डिस्प्ले चालू रखते हुए)।
 
 2. बैटरी और GPS सेटिंग्स
 • फ़ोन में Location (GPS) चालू रखें और बैटरी सेटिंग्स में ऐप को No Restrictions पर रखें ताकि बैकग्राउंड में सर्विस न रुके।
@@ -2423,7 +2424,7 @@ Captain Smart Pro — राइडर भाइयों का अपना स
             asText = """
 Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন সংগী
 
-১. Downloaded apps ত Accessibility আৰু Game / Multi-Tap মোড
+১. নিয়ম, মনিটৰ আৰু Game / Multi-Tap মোড
 • ফোনৰ Settings > Accessibility > Downloaded apps > Captain Smart Pro অন কৰক।
 • Pickup, Drop আৰু Fare বন্ধ ৰাখি Game / Single-Tap মোড ব্যৱহাৰ কৰক।
             """.trimIndent()
@@ -4455,7 +4456,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             isChecked = swPickupLimit.isChecked
         }
         val dEt = EditText(ctx).apply {
-            hint = tr("Drop Distance (Km)", "ड्रॉप दूरी (किमी)", "ড্ৰপ দূৰত্ব (কিঃমিঃ)")
+            hint = tr("Drop / Trip Distance (Km)", "ड्रॉप / ट्रिप दूरी (किमी)", "ড্ৰপ দূৰত্ব (কিঃমিঃ)")
             setText(dropEt.text.toString())
         }
         val dSw = Switch(ctx).apply {
@@ -4491,10 +4492,10 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             isChecked = swScreenshot.isChecked
         }
 
-        box.addView(TextView(ctx).apply { text = tr("Pickup (Km):", "पिकअप (किमी):", "পিকআপ (কিঃমিঃ):") })
+        box.addView(TextView(ctx).apply { text = tr("Pickup Distance (Km):", "पिकअप दूरी (किमी):", "পিকআপ (কিঃমিঃ):") })
         box.addView(pEt)
         box.addView(pSw)
-        box.addView(TextView(ctx).apply { text = tr("Drop (Km):", "ड्रॉप (किमी):", "ড্ৰপ (কিঃমিঃ):") })
+        box.addView(TextView(ctx).apply { text = tr("Drop / Trip Distance (Km):", "ड्रॉप / ट्रिप दूरी (किमी):", "ড্ৰপ (কিঃমিঃ):") })
         box.addView(dEt)
         box.addView(dSw)
         box.addView(TextView(ctx).apply { text = tr("Fare / Amount (₹):", "किराया / अमाउंट (₹):", "ভাড়া / অমাউণ্ট (₹):") })
@@ -5070,13 +5071,15 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             val pOn = swPickupLimit.isChecked
             val dOn = swDropLimit.isChecked
             val fOn = swFareLimit.isChecked
+            val noteTxt = prefs.getString("rider_profile_note", "")?.trim().orEmpty()
+            val notePart = if (noteTxt.isNotEmpty()) " • Note: $noteTxt" else ""
             rulesSummaryTv.text = if (shouldAcceptOrderDirectly(pOn, dOn, fOn)) {
-                "Open Ride / Game Mode • सभी दूरी/किराया सीमाएँ (Pickup, Drop, Fare) OFF"
+                "Monitor: Open Ride / Game Mode • सभी दूरी/किराया सीमाएँ (Pickup, Drop, Fare) OFF$notePart"
             } else {
                 val pPart = if (pOn) "Pickup <= ${pKm}Km (ON)" else "Pickup $pKm (OFF)"
                 val dPart = if (dOn) "Drop <= ${dKm}Km (ON)" else "Drop $dKm (OFF)"
                 val fPart = if (fOn) "Fare >= ₹$fRs (ON)" else "Fare ₹$fRs (OFF)"
-                "$pPart • $dPart • $fPart"
+                "$pPart • $dPart • $fPart$notePart"
             }
         }
         refreshRulesSummary()
@@ -5233,8 +5236,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 tr("🫧 Show Multi-Tap Bar", "🫧 मल्टी-टैप बार दिखाएं", "🫧 মাল্টি-টেপ বাৰ দেখুৱাওক")
             }
             val galleryTapLabel = "🖼️ Gallery / Photo / Video Tap"
-            val presetLabel = "⚡ Quick Presets & Status"
-            val noteStatsLabel = "📝 Setup Note & Tap Counter"
+            val presetLabel = "⚡ Monitor & Quick Presets"
+            val noteStatsLabel = "📝 Route Note & Tap Counter"
             val accLabel = tr("♿ Downloaded Apps Accessibility", "♿ डाउनलोड ऐप एक्सेसिबिलिटी", "♿ ডাউনলোড এপ এক্সেচিবিলিটি")
             val batLabel = tr("🔋 Battery Settings", "🔋 बैटरी सेटिंग्स", "🔋 বেটাৰী ছেটিংছ")
             val setLabel = tr("⚙️ Settings", "⚙️ सेटिंग्स", "⚙️ ছেটিংছ")
@@ -5301,6 +5304,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                         syncDashboardFromPrefs()
                     }
                     noteStatsLabel -> openRiderNoteAndTapStatsDialog(ctx, riderId) {
+                        refreshRulesSummary()
                         updateHealthBanner()
                     }
                     accLabel -> openAccessibilityScreen(ctx)
@@ -5581,7 +5585,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         }
 
         rulesCard.addView(buildInlineEditableRuleRow(tr("📍 Pickup (Km)", "📍 पिकअप (किमी)", "📍 পিকআপ (কিঃমিঃ)"), pickupEt, badgePickup, swPickupLimit))
-        rulesCard.addView(buildInlineEditableRuleRow(tr("🏁 Drop (Km)", "🏁 ड्रॉप (किमी)", "🏁 ড্ৰপ (কিঃমিঃ)"), dropEt, badgeDrop, swDropLimit))
+        rulesCard.addView(buildInlineEditableRuleRow(tr("🏁 Drop / Trip (Km)", "🏁 ड्रॉप / ट्रिप (किमी)", "🏁 ড্ৰপ (কিঃমিঃ)"), dropEt, badgeDrop, swDropLimit))
         rulesCard.addView(buildInlineEditableRuleRow(tr("💰 Fare / Max (₹)", "💰 किराया / मैक्स (₹)", "💰 ভাড়া / মেক্স (₹)"), amountEt, badgeFare, swFareLimit))
 
         val dotsRow = LinearLayout(ctx).apply {
