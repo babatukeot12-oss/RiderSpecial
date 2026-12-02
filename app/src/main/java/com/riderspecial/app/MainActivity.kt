@@ -441,8 +441,8 @@ class MainActivity : Activity() {
         for (i in 0 until safeCount) {
             val defX = ((screenW * 0.22f) + ((i % 3) * 210f)).toInt().coerceIn(0, (screenW - dotSizePx).coerceAtLeast(0))
             val defY = ((screenH * 0.28f) + ((i / 3) * 210f)).toInt().coerceIn(0, (screenH - dotSizePx).coerceAtLeast(0))
-            val dx = prefs.getInt("dot_x_$i", defX)
-            val dy = prefs.getInt("dot_y_$i", defY)
+            val dx = prefs.getInt("dot_x_$i", defX).coerceIn(0, (screenW - dotSizePx).coerceAtLeast(0))
+            val dy = prefs.getInt("dot_y_$i", defY).coerceIn(0, (screenH - dotSizePx).coerceAtLeast(0))
 
             val dotParams = makeOverlayWindowParams(dx, dy, focusable = false, sizePx = dotSizePx)
             val dotView = TextView(appCtx).apply {
@@ -5664,8 +5664,18 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         private var isDispatchBusy = false
         private var lastTriggerStamp = 0L
 
+        private fun isDisplayInteractiveNow(): Boolean {
+            return try {
+                val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                pm?.isInteractive ?: true
+            } catch (_: Exception) {
+                true
+            }
+        }
+
         private fun isLoopAllowedNow(prefs: android.content.SharedPreferences): Boolean {
-            return prefs.getBoolean("engine_activated_live", false) &&
+            return isDisplayInteractiveNow() &&
+                prefs.getBoolean("engine_activated_live", false) &&
                 prefs.getBoolean("auto_accept_live", false)
         }
 
@@ -5682,6 +5692,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
                 if (!isDispatchBusy) {
                     val root = if (gameAlwaysMode) null else rootInActiveWindow
+                    isDispatchBusy = true
                     workerExecutor.execute {
                         try {
                             val currentPrefs = getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
@@ -5690,11 +5701,11 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                             if (shouldTap) {
                                 tapAllActiveDotsNow(currentPrefs, gameAlwaysMode)
                             }
+                        } catch (_: Exception) {
                         } finally {
                             isDispatchBusy = false
                         }
                     }
-                    isDispatchBusy = true
                 }
 
                 if (isLoopAllowedNow(prefs)) {
@@ -5725,12 +5736,12 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         }
 
         private fun collectScreenText(node: AccessibilityNodeInfo?, out: StringBuilder, depth: Int) {
-            if (node == null || depth > 10 || out.length > 2500) return
+            if (node == null || depth > 8 || out.length > 1800) return
             val t = node.text?.toString()
             val d = node.contentDescription?.toString()
             if (!t.isNullOrBlank()) out.append(t).append(" ")
             if (!d.isNullOrBlank()) out.append(d).append(" ")
-            val count = node.childCount.coerceAtMost(30)
+            val count = node.childCount.coerceAtMost(24)
             for (i in 0 until count) {
                 collectScreenText(node.getChild(i), out, depth + 1)
             }
@@ -5818,30 +5829,26 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             }
         }
 
-        private fun dispatchMultiDotGesture(
-            points: List<Pair<Float, Float>>,
+        private fun dispatchSingleDotTap(
+            x: Float,
+            y: Float,
             prefs: android.content.SharedPreferences,
-            recordAction: Boolean,
-            forceAlwaysTap: Boolean
+            onCompletedAction: (() -> Unit)? = null
         ): Boolean {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N || points.isEmpty()) return false
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
             if (!isLoopAllowedNow(prefs)) return false
             return try {
-                val builder = GestureDescription.Builder()
-                val maxStrokes = points.size.coerceAtMost(10)
-                for (idx in 0 until maxStrokes) {
-                    val (x, y) = points[idx]
-                    val path = Path().apply {
-                        moveTo(x, y)
-                        lineTo(x + 1f, y + 1f)
-                    }
-                    builder.addStroke(GestureDescription.StrokeDescription(path, 0L, 35L))
+                if (x <= 0f || y <= 0f) return false
+                val path = Path().apply {
+                    moveTo(x, y)
+                    lineTo(x + 1f, y + 1f)
                 }
-                val gesture = builder.build()
-                val callback = if (recordAction && !forceAlwaysTap) {
+                val stroke = GestureDescription.StrokeDescription(path, 0L, 35L)
+                val gesture = GestureDescription.Builder().addStroke(stroke).build()
+                val callback = if (onCompletedAction != null) {
                     object : GestureResultCallback() {
                         override fun onCompleted(gestureDescription: GestureDescription?) {
-                            onAcceptedActionDone(prefs)
+                            onCompletedAction.invoke()
                         }
 
                         override fun onCancelled(gestureDescription: GestureDescription?) {
@@ -5931,16 +5938,23 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 false
             }
 
-            val points = ArrayList<Pair<Float, Float>>(activeDots)
+            var anyDispatched = false
             for (i in 0 until activeDots) {
+                if (!isLoopAllowedNow(prefs)) break
                 val defX = ((w * xRatios[i % xRatios.size]) - dotHalfPx).toInt().coerceIn(0, (w - dotSizePx).coerceAtLeast(0))
                 val defY = ((h * yRatios[i % yRatios.size]) - dotHalfPx).toInt().coerceIn(0, (h - dotSizePx).coerceAtLeast(0))
                 val x = (prefs.getInt("dot_x_$i", defX) + dotHalfPx).toFloat().coerceIn(8f, (w - 8).toFloat())
                 val y = (prefs.getInt("dot_y_$i", defY) + dotHalfPx).toFloat().coerceIn(8f, (h - 8).toFloat())
-                points.add(Pair(x, y))
-            }
 
-            var anyDispatched = dispatchMultiDotGesture(points, prefs, recordAction, forceAlwaysTap)
+                val actionToRun: (() -> Unit)? = if (i == 0 && recordAction && !forceAlwaysTap) {
+                    { onAcceptedActionDone(prefs) }
+                } else {
+                    null
+                }
+                if (dispatchSingleDotTap(x, y, prefs, actionToRun)) {
+                    anyDispatched = true
+                }
+            }
 
             if (slideOn && recordAction && isLoopAllowedNow(prefs)) {
                 val slideY = h * 0.565f
@@ -5956,7 +5970,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         }
 
         private fun containsOrderCardHint(node: AccessibilityNodeInfo?, depth: Int): Boolean {
-            if (node == null || depth > 10) return false
+            if (node == null || depth > 8) return false
             val txt = "${node.text ?: ""} ${node.contentDescription ?: ""}".lowercase(Locale.US)
             if (txt.contains("km") || txt.contains("₹") || txt.contains("bike") || txt.contains("order") ||
                 txt.contains("cash") || txt.contains("rapido") || txt.contains("airride") || txt.contains("air ride") ||
@@ -5964,7 +5978,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             ) {
                 return true
             }
-            val count = node.childCount.coerceAtMost(30)
+            val count = node.childCount.coerceAtMost(24)
             for (i in 0 until count) {
                 if (containsOrderCardHint(node.getChild(i), depth + 1)) return true
             }
