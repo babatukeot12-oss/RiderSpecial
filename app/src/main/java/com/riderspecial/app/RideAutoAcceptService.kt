@@ -59,10 +59,10 @@ class RideAutoAcceptService : AccessibilityService() {
             if (!gameAlwaysMode && targetPackages.contains(pkg)) {
                 val accepted = tryAcceptRideOnScreen(root, prefs)
                 if (!accepted) {
-                    tapAllConfiguredDotsInPlace(prefs)
+                    tapConfiguredDotsWithPulse(prefs)
                 }
             } else {
-                tapAllConfiguredDotsInPlace(prefs)
+                tapConfiguredDotsWithPulse(prefs)
             }
 
             dotLoopHandler.postDelayed(this, speedMs)
@@ -89,8 +89,7 @@ class RideAutoAcceptService : AccessibilityService() {
         dotLoopHandler.removeCallbacks(dotTapLoopRunnable)
     }
 
-    // Sabhi configured dots (1 se activeDots tak) ko bina sarke ek hi cycle mein tap karta hai
-    private fun tapAllConfiguredDotsInPlace(prefs: android.content.SharedPreferences) {
+    private fun tapConfiguredDotsWithPulse(prefs: android.content.SharedPreferences) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
         val dm = resources.displayMetrics
         val w = dm.widthPixels
@@ -103,8 +102,8 @@ class RideAutoAcceptService : AccessibilityService() {
         val xRatios = listOf(0.50f, 0.65f, 0.56f, 0.72f, 0.48f)
         val yRatios = listOf(0.45f, 0.565f, 0.39f, 0.65f, 0.48f)
 
-        val builder = GestureDescription.Builder()
-        var addedStrokes = 0
+        val pulseTime = System.currentTimeMillis()
+        prefs.edit().putLong("last_dot_pulse_ms", pulseTime).apply()
 
         for (i in 0 until activeDots) {
             val defX = ((w * xRatios[i % xRatios.size]) - 44f).toInt().coerceAtLeast(0)
@@ -116,31 +115,10 @@ class RideAutoAcceptService : AccessibilityService() {
                 moveTo(cx, cy)
                 lineTo(cx, cy)
             }
-            val stroke = GestureDescription.StrokeDescription(path, 0L, 50L)
+            val stroke = GestureDescription.StrokeDescription(path, 0L, 65L)
+            val gesture = GestureDescription.Builder().addStroke(stroke).build()
             try {
-                builder.addStroke(stroke)
-                addedStrokes++
-            } catch (_: Exception) {
-                if (addedStrokes > 0) {
-                    try {
-                        dispatchGesture(builder.build(), null, null)
-                    } catch (_: Exception) {
-                    }
-                }
-                val singleGesture = GestureDescription.Builder()
-                    .addStroke(GestureDescription.StrokeDescription(path, 0L, 50L))
-                    .build()
-                try {
-                    dispatchGesture(singleGesture, null, null)
-                } catch (_: Exception) {
-                }
-                addedStrokes = 0
-            }
-        }
-
-        if (addedStrokes > 0) {
-            try {
-                dispatchGesture(builder.build(), null, null)
+                dispatchGesture(gesture, null, null)
             } catch (_: Exception) {
             }
         }
@@ -322,7 +300,7 @@ class RideAutoAcceptService : AccessibilityService() {
             moveTo(cx, cy)
             lineTo(cx, cy)
         }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, 50L)
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 65L)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
         return dispatchGesture(gesture, null, null)
     }
