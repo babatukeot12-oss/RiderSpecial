@@ -7,16 +7,18 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import java.util.Locale
 
-class AutoAcceptService : AccessibilityService() {
+class RideAutoAcceptService : AccessibilityService() {
 
     companion object {
         @Volatile
-        var instance: AutoAcceptService? = null
+        var instance: RideAutoAcceptService? = null
 
         fun isServiceRunning(): Boolean = instance != null
     }
@@ -24,6 +26,81 @@ class AutoAcceptService : AccessibilityService() {
     private var serviceTts: TextToSpeech? = null
     private var serviceTtsReady = false
     private var lastClickTimestamp = 0L
+
+    private val dotLoopHandler = Handler(Looper.getMainLooper())
+    private var isDotLoopRunning = false
+
+    private val dotTapLoopRunnable = object : Runnable {
+        override fun run() {
+            val prefs = getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+            val engineOn = prefs.getBoolean("engine_activated_live", false)
+            val autoAcceptOn = prefs.getBoolean("auto_accept_live", false)
+            if (!engineOn || !autoAcceptOn) {
+                isDotLoopRunning = false
+                dotLoopHandler.removeCallbacks(this)
+                return
+            }
+            isDotLoopRunning = true
+
+            val speedMs = prefs.getLong("repeat_tap_interval_ms", 450L).coerceIn(120L, 2500L)
+            tapConfiguredDotsContinuously(prefs)
+
+            dotLoopHandler.postDelayed(this, speedMs)
+        }
+    }
+
+    private fun startDotLoopIfNeeded() {
+        val prefs = getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+        val engineOn = prefs.getBoolean("engine_activated_live", false)
+        val autoAcceptOn = prefs.getBoolean("auto_accept_live", false)
+        if (!engineOn || !autoAcceptOn) {
+            isDotLoopRunning = false
+            dotLoopHandler.removeCallbacks(dotTapLoopRunnable)
+            return
+        }
+        if (!isDotLoopRunning) {
+            isDotLoopRunning = true
+            dotLoopHandler.removeCallbacks(dotTapLoopRunnable)
+            dotLoopHandler.post(dotTapLoopRunnable)
+        }
+    }
+
+    private fun stopDotLoop() {
+        isDotLoopRunning = false
+        dotLoopHandler.removeCallbacks(dotTapLoopRunnable)
+    }
+
+    private fun tapConfiguredDotsContinuously(prefs: android.content.SharedPreferences) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+        val dm = resources.displayMetrics
+        val w = dm.widthPixels
+        val h = dm.heightPixels
+        if (w <= 0 || h <= 0) return
+
+        val maxDots = prefs.getInt("admin_max_dots", 30).coerceAtLeast(1)
+        val activeDots = prefs.getInt("rider_dot_count", minOf(5, maxDots)).coerceIn(1, maxDots)
+
+        val xRatios = listOf(0.65f, 0.56f, 0.72f, 0.48f, 0.62f)
+        val yRatios = listOf(0.565f, 0.39f, 0.65f, 0.48f, 0.72f)
+
+        for (i in 0 until activeDots) {
+            val defX = ((w * xRatios[i % xRatios.size]) - 44f).toInt().coerceAtLeast(0)
+            val defY = ((h * yRatios[i % yRatios.size]) - 44f).toInt().coerceAtLeast(0)
+            val cx = (prefs.getInt("dot_x_$i", defX) + 44).toFloat().coerceIn(8f, (w - 8).toFloat())
+            val cy = (prefs.getInt("dot_y_$i", defY) + 44).toFloat().coerceIn(8f, (h - 8).toFloat())
+
+            val path = Path().apply {
+                moveTo(cx, cy)
+                lineTo((cx + 3f).coerceAtMost((w - 4).toFloat()), (cy + 3f).coerceAtMost((h - 4).toFloat()))
+            }
+            val stroke = GestureDescription.StrokeDescription(path, 0L, 60L)
+            val gesture = GestureDescription.Builder().addStroke(stroke).build()
+            try {
+                dispatchGesture(gesture, null, null)
+            } catch (_: Exception) {
+            }
+        }
+    }
 
     private val targetPackages = setOf(
         "com.rapido.rider",
@@ -53,6 +130,7 @@ class AutoAcceptService : AccessibilityService() {
                 serviceTtsReady = true
             }
         }
+        startDotLoopIfNeeded()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -63,7 +141,18 @@ class AutoAcceptService : AccessibilityService() {
         val prefs = getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
         val engineOn = prefs.getBoolean("engine_activated_live", false)
         val autoAcceptOn = prefs.getBoolean("auto_accept_live", false)
-        if (!engineOn || !autoAcceptOn) return
+        if (!engineOn || !autoAcceptOn) {
+            stopDotLoop()
+            return
+        }
+
+        startDotLoopIfNeeded()
+
+        val gameAlwaysMode = prefs.getBoolean("game_single_tap_mode", false)
+        if (gameAlwaysMode) {
+            tapConfiguredDotsContinuously(prefs)
+            return
+        }
 
         val onlyOlaRapido = prefs.getBoolean("only_ola_rapido_on", true)
         if (onlyOlaRapido && !targetPackages.contains(pkg)) return
@@ -73,7 +162,6 @@ class AutoAcceptService : AccessibilityService() {
 
         val root = rootInActiveWindow ?: return
 
-        // Evaluate Pickup / Drop / Fare filters if enabled
         val pickupOn = prefs.getBoolean("pickup_limit_on", true)
         val dropOn = prefs.getBoolean("drop_limit_on", false)
         val fareOn = prefs.getBoolean("fare_limit_on", true)
@@ -107,30 +195,34 @@ class AutoAcceptService : AccessibilityService() {
             }
         }
 
-        val acceptNode = findAcceptNode(root) ?: return
-        var clicked = acceptNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-        if (!clicked) {
-            var parent = acceptNode.parent
-            while (parent != null && !clicked) {
-                if (parent.isClickable) {
-                    clicked = parent.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        val acceptNode = findAcceptNode(root)
+        if (acceptNode != null) {
+            var clicked = acceptNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            if (!clicked) {
+                var parent = acceptNode.parent
+                while (parent != null && !clicked) {
+                    if (parent.isClickable) {
+                        clicked = parent.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    }
+                    parent = parent.parent
                 }
-                parent = parent.parent
             }
-        }
-        if (!clicked) {
-            clicked = tapNodeCenterGesture(acceptNode)
-        }
-
-        if (clicked) {
-            lastClickTimestamp = now
-            val prevCount = prefs.getInt("auto_accepted_count", 0)
-            prefs.edit().putInt("auto_accepted_count", prevCount + 1).apply()
-
-            val soundOn = prefs.getBoolean("sound_tts_on", true)
-            if (soundOn) {
-                announceOrderAccepted(prefs.getString("app_lang", "HI") ?: "HI")
+            if (!clicked) {
+                clicked = tapNodeCenterGesture(acceptNode)
             }
+
+            if (clicked) {
+                lastClickTimestamp = now
+                val prevCount = prefs.getInt("auto_accepted_count", 0)
+                prefs.edit().putInt("auto_accepted_count", prevCount + 1).apply()
+
+                val soundOn = prefs.getBoolean("sound_tts_on", true)
+                if (soundOn) {
+                    announceOrderAccepted(prefs.getString("app_lang", "HI") ?: "HI")
+                }
+            }
+        } else {
+            tapConfiguredDotsContinuously(prefs)
         }
     }
 
@@ -180,8 +272,11 @@ class AutoAcceptService : AccessibilityService() {
         if (rect.isEmpty) return false
         val cx = rect.exactCenterX()
         val cy = rect.exactCenterY()
-        val path = Path().apply { moveTo(cx, cy) }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, 25L)
+        val path = Path().apply {
+            moveTo(cx, cy)
+            lineTo(cx + 2f, cy + 2f)
+        }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 60L)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
         return dispatchGesture(gesture, null, null)
     }
@@ -206,9 +301,12 @@ class AutoAcceptService : AccessibilityService() {
             .toList()
     }
 
-    override fun onInterrupt() {}
+    override fun onInterrupt() {
+        stopDotLoop()
+    }
 
     override fun onDestroy() {
+        stopDotLoop()
         instance = null
         try {
             serviceTts?.stop()
