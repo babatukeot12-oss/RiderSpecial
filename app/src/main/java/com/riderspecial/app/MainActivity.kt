@@ -43,6 +43,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.text.InputType
 import android.text.TextUtils
+import android.util.Base64
 import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
@@ -60,7 +61,6 @@ import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
-import android.util.Base64
 import com.google.firebase.database.ChildEventListener
 import com.google.firebase.database.DataSnapshot
 import com.google.firebase.database.DatabaseError
@@ -3102,7 +3102,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         val mSub = "💳 Subscription (Days +/-)"
         val mPlans = "🏷️ Plan Prices, Discounts & UPI"
         val mTrial = "⏳ Free Trial Days"
-        val mDotsSlide = "🎯 Dot Limit & Auto Slide (1–30+)"
+        val mDotsSlide = "🎯 Dot Limit & Auto Slide (1–200+)"
         val mAboutEdit = "✏️ Edit About Text"
         val mUpdateCtrl = "🔄 App Update Control & Links (TG/WA Group)"
         val mChat = "💬 Rider Chat & Voice Listen"
@@ -3160,7 +3160,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             setPadding(32, 24, 32, 20)
         }
         val maxDotsEt = EditText(ctx).apply {
-            hint = "Max Dots Allowed (e.g. 30, 50, 10)"
+            hint = "Max Dots Allowed (e.g. 30, 100, 200)"
             setText(adminMaxDotsAllowed.toString())
             inputType = InputType.TYPE_CLASS_NUMBER
         }
@@ -3168,7 +3168,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             text = "Enable Swipe / Auto Slide Path"
             isChecked = autoSlideEnabledGlobal
         }
-        box.addView(TextView(ctx).apply { text = "Admin Max Dots Limit (1 to 30+):" })
+        box.addView(TextView(ctx).apply { text = "Admin Max Dots Limit (1 to 250):" })
         box.addView(maxDotsEt)
         box.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, 10) })
         box.addView(slideSw)
@@ -3177,7 +3177,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             .setTitle("🎯 Dot Limit & Auto Slide")
             .setView(box)
             .setPositiveButton("Save") { _, _ ->
-                val maxDotsVal = maxDotsEt.text.toString().trim().toIntOrNull()?.coerceIn(1, 100) ?: 30
+                val maxDotsVal = maxDotsEt.text.toString().trim().toIntOrNull()?.coerceIn(1, 250) ?: 30
                 val slideOn = slideSw.isChecked
                 adminMaxDotsAllowed = maxDotsVal
                 autoSlideEnabledGlobal = slideOn
@@ -4726,7 +4726,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         })
         val fleetStateTv = TextView(ctx).apply {
             text = if (isEngineActivated && isAutoClickerEnabled) {
-                tr("✅ Active • Multi-Tap ON", "✅ सक्रिय • मल्टी-टैप चालू", "✅ সক্ৰিয় • মাল্টি-টেপ চালু")
+                tr("✅ Active • Continuous Tap ON", "✅ सक्रिय • लगातार टैप चालू", "✅ সক্ৰিয় • নিৰন্তৰ টেপ চালু")
             } else if (isEngineActivated) {
                 tr("✅ Engine Activated • Location Live", "✅ इंजन एक्टिव • लोकेशन लाइव", "✅ ইঞ্জিন এক্টিভ • লোকেচন লাইভ")
             } else {
@@ -4863,9 +4863,9 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             val dOn = swDropLimit.isChecked
             val fOn = swFareLimit.isChecked
             rulesSummaryTv.text = if (gameSingleTapMode) {
-                "Game Mode ON: लगातार ऑटो-टैप सक्रिय (डिस्प्ले चालू रखते हुए)"
+                "Game Mode ON: सभी डॉट्स पर लगातार ऑटो-टैप सक्रिय (डिस्प्ले चालू रखते हुए)"
             } else if (shouldAcceptOrderDirectly(pOn, dOn, fOn)) {
-                "Pickup, Drop और Max Fare तीनों OFF: ऑर्डर/आइकन दिखने पर ऑटो-टैप चालू"
+                "Pickup, Drop और Max Fare तीनों OFF: ऑर्डर/आइकन दिखने पर सभी डॉट्स पर ऑटो-टैप चालू"
             } else {
                 val pPart = if (pOn) "Pickup <= ${pKm}Km (ON)" else "Pickup $pKm (OFF)"
                 val dPart = if (dOn) "Drop <= ${dKm}Km (ON)" else "Drop $dKm (OFF)"
@@ -4997,7 +4997,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 if (isAutoClickerEnabled) {
                     text = tr("⚡ AUTO CLICKER\nON", "⚡ ऑटो क्लिकर\nचालू", "⚡ অটো ক্লিকাৰ\nচালু")
                     background = make3dPill(accentGreen, accentGold, 14f)
-                    fleetStateTv.text = tr("✅ Active • Multi-Tap ON", "✅ सक्रिय • मल्टी-टैप चालू", "✅ সক্ৰিয় • মাল্টি-টেপ চালু")
+                    fleetStateTv.text = tr("✅ Active • Continuous Tap ON", "✅ सक्रिय • लगातार टैप चालू", "✅ সক্ৰিয় • নিৰন্তৰ টেপ চালু")
                     fleetStateTv.setTextColor(accentGreenBright)
                     showFloatingBubbleOverlay(ctx, syncDashboardFromPrefs)
                     speakSwitchState(ctx, swSoundTts.isChecked, tr("Auto clicker", "ऑटो क्लिकर", "অটো ক্লিকাৰ"), true)
@@ -5176,8 +5176,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 if (gameSingleTapMode) {
                     gameModeBtn.text = "🎮 GAME MODE: ON (Always Auto-Tap)"
                     gameModeBtn.background = make3dPill(accentGreen, accentGold, 16f)
-                    Toast.makeText(ctx, "Game Mode ON • जहाँ ले जाएँगे वहाँ लगातार ऑटो-टैप चलेगा", Toast.LENGTH_LONG).show()
-                    speakText(ctx, swSoundTts.isChecked, "गेम मोड चालू है, अब लगातार ऑटो-टैप चलेगा")
+                    Toast.makeText(ctx, "Game Mode ON • सभी डॉट्स पर लगातार ऑटो-टैप चलेगा", Toast.LENGTH_LONG).show()
+                    speakText(ctx, swSoundTts.isChecked, "गेम मोड चालू है, अब सभी डॉट्स पर लगातार ऑटो-टैप चलेगा")
                 } else {
                     gameModeBtn.text = "🎮 GAME MODE: OFF (Rule-Based Tap)"
                     gameModeBtn.background = make3dPill(cardElevated, accentGold, 16f)
@@ -5655,37 +5655,45 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
     }
 
     inner class RideAutoAcceptService : AccessibilityService() {
-        private var lastAutoClickMs = 0L
-        private val retryHandler = Handler(Looper.getMainLooper())
-        private var isRepeatLoopActive = false
+        private val tapHandler = Handler(Looper.getMainLooper())
+        private var isContinuousLoopActive = false
+        private var lastTriggerStamp = 0L
 
-        private val repeatTapRunnable = object : Runnable {
+        private val continuousTapRunnable = object : Runnable {
             override fun run() {
                 val prefs = getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
-                val active = prefs.getBoolean("engine_activated_live", false) &&
+                val isActive = prefs.getBoolean("engine_activated_live", false) &&
                     prefs.getBoolean("auto_accept_live", false)
-                if (!active) {
-                    isRepeatLoopActive = false
+                if (!isActive) {
+                    isContinuousLoopActive = false
                     return
                 }
-                isRepeatLoopActive = true
+                isContinuousLoopActive = true
+                val speedMs = prefs.getLong("repeat_tap_interval_ms", 450L).coerceIn(120L, 2500L)
                 val gameAlwaysMode = prefs.getBoolean("game_single_tap_mode", false)
-                val intervalMs = prefs.getLong("repeat_tap_interval_ms", 450L).coerceIn(120L, 2500L)
                 val root = rootInActiveWindow
 
-                if (gameAlwaysMode) {
-                    tryConfiguredDotsAndSlide(root, prefs, repeatTapMode = true, forceAlwaysTap = true)
-                } else if (root != null && shouldTriggerByRiderRules(root, prefs)) {
-                    val target = findAcceptButton(root)
-                    if (target != null) {
-                        clickTargetOrClickableParent(target) {
-                            onAcceptedActionDone(prefs)
-                        }
-                    } else {
-                        tryConfiguredDotsAndSlide(root, prefs, repeatTapMode = true, forceAlwaysTap = false)
-                    }
+                if (gameAlwaysMode || root == null || shouldTriggerByRiderRules(root, prefs)) {
+                    tapAllActiveDotsNow(prefs, gameAlwaysMode)
                 }
-                retryHandler.postDelayed(this, intervalMs)
+
+                tapHandler.postDelayed(this, speedMs)
+            }
+        }
+
+        private fun ensureContinuousLoopStarted() {
+            val prefs = getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+            val isActive = prefs.getBoolean("engine_activated_live", false) &&
+                prefs.getBoolean("auto_accept_live", false)
+            if (!isActive) {
+                isContinuousLoopActive = false
+                tapHandler.removeCallbacks(continuousTapRunnable)
+                return
+            }
+            if (!isContinuousLoopActive) {
+                isContinuousLoopActive = true
+                tapHandler.removeCallbacks(continuousTapRunnable)
+                tapHandler.post(continuousTapRunnable)
             }
         }
 
@@ -5742,6 +5750,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 .edit()
                 .putBoolean("acc_service_connected", true)
                 .apply()
+            ensureContinuousLoopStarted()
         }
 
         private fun captureOrderScreenshotToGallery(prefs: android.content.SharedPreferences) {
@@ -5782,9 +5791,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 captureOrderScreenshotToGallery(prefs)
                 val count = prefs.getInt("auto_accepted_count", 0) + 1
                 prefs.edit().putInt("auto_accepted_count", count).apply()
-                if (prefs.getBoolean("sound_tts_on", true)) {
-                    speakText(applicationContext, true, "ऑटो क्लिकर सक्रिय")
-                }
             }
         }
 
@@ -5795,7 +5801,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     moveTo(x, y)
                     lineTo(x + 2f, y)
                 }
-                val stroke = GestureDescription.StrokeDescription(path, 0L, 50L)
+                val stroke = GestureDescription.StrokeDescription(path, 0L, 40L)
                 val gesture = GestureDescription.Builder().addStroke(stroke).build()
                 dispatchGesture(
                     gesture,
@@ -5825,7 +5831,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     moveTo(startX, y)
                     lineTo(actualEndX, y)
                 }
-                val stroke = GestureDescription.StrokeDescription(path, 0L, 110L)
+                val stroke = GestureDescription.StrokeDescription(path, 0L, 100L)
                 val gesture = GestureDescription.Builder().addStroke(stroke).build()
                 dispatchGesture(gesture, null, null)
                 true
@@ -5834,11 +5840,30 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             }
         }
 
-        private fun tryConfiguredDotsAndSlide(
-            root: AccessibilityNodeInfo?,
+        private fun dispatchPinchZoomOut(cx: Float, cy: Float): Boolean {
+            return try {
+                if (cx <= 0f || cy <= 0f) return false
+                val p1 = Path().apply {
+                    moveTo((cx - 160f).coerceAtLeast(30f), (cy - 160f).coerceAtLeast(30f))
+                    lineTo(cx - 25f, cy - 25f)
+                }
+                val p2 = Path().apply {
+                    moveTo(cx + 160f, cy + 160f)
+                    lineTo(cx + 25f, cy + 25f)
+                }
+                val s1 = GestureDescription.StrokeDescription(p1, 0L, 140L)
+                val s2 = GestureDescription.StrokeDescription(p2, 0L, 140L)
+                val gesture = GestureDescription.Builder().addStroke(s1).addStroke(s2).build()
+                dispatchGesture(gesture, null, null)
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        private fun tapAllActiveDotsNow(
             prefs: android.content.SharedPreferences,
-            repeatTapMode: Boolean = false,
-            forceAlwaysTap: Boolean = false
+            forceAlwaysTap: Boolean
         ): Boolean {
             val dm = resources.displayMetrics
             val w = dm.widthPixels
@@ -5853,6 +5878,14 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             val xRatios = listOf(0.65f, 0.56f, 0.72f, 0.48f, 0.62f)
             val yRatios = listOf(0.565f, 0.39f, 0.65f, 0.48f, 0.72f)
 
+            val now = System.currentTimeMillis()
+            val recordAction = if (now - lastTriggerStamp >= 1200L) {
+                lastTriggerStamp = now
+                true
+            } else {
+                false
+            }
+
             var anyDispatched = false
             for (i in 0 until activeDots) {
                 val defX = ((w * xRatios[i % xRatios.size]) - 44f).toInt().coerceAtLeast(0)
@@ -5860,31 +5893,34 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 val x = (prefs.getInt("dot_x_$i", defX) + 44).toFloat()
                 val y = (prefs.getInt("dot_y_$i", defY) + 44).toFloat()
 
-                val delayMs = (i * 55L)
-                val isPrimary = i == 0 && !repeatTapMode && !forceAlwaysTap
-                val actionToRun: (() -> Unit)? = if (isPrimary) {
+                val stepDelay = (i * 8L).coerceAtMost(240L)
+                val actionToRun: (() -> Unit)? = if (i == 0 && recordAction && !forceAlwaysTap) {
                     { onAcceptedActionDone(prefs) }
                 } else {
                     null
                 }
-                if (delayMs == 0L) {
+                if (stepDelay == 0L) {
                     if (dispatchTapAtPoint(x, y, actionToRun)) {
                         anyDispatched = true
                     }
                 } else {
-                    retryHandler.postDelayed({
+                    tapHandler.postDelayed({
                         dispatchTapAtPoint(x, y, actionToRun)
-                    }, delayMs)
+                    }, stepDelay)
                 }
             }
 
-            if (slideOn && !repeatTapMode) {
+            if (slideOn && recordAction) {
                 val slideY = h * 0.565f
                 val okSlide = dispatchRightToLeftSlide(w * 0.82f, w * 0.35f, slideY, mult)
                 anyDispatched = anyDispatched || okSlide
             }
 
-            return anyDispatched || forceAlwaysTap || containsOrderCardHint(root)
+            if (forceAlwaysTap && recordAction) {
+                dispatchPinchZoomOut(w * 0.50f, h * 0.45f)
+            }
+
+            return anyDispatched
         }
 
         private fun containsOrderCardHint(node: AccessibilityNodeInfo?): Boolean {
@@ -5908,120 +5944,25 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             if (pkg == packageName) return
 
             val prefs = getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
-            val active = prefs.getBoolean("engine_activated_live", false) &&
+            val isActive = prefs.getBoolean("engine_activated_live", false) &&
                 prefs.getBoolean("auto_accept_live", false)
-            if (!active) return
-
-            if (!isRepeatLoopActive) {
-                retryHandler.post(repeatTapRunnable)
+            if (!isActive) {
+                isContinuousLoopActive = false
+                tapHandler.removeCallbacks(continuousTapRunnable)
+                return
             }
 
-            val now = System.currentTimeMillis()
-            if (now - lastAutoClickMs < 600L) return
-
-            val gameAlwaysMode = prefs.getBoolean("game_single_tap_mode", false)
-            val root = rootInActiveWindow
-
-            lastAutoClickMs = now
-            val dispatched = if (gameAlwaysMode) {
-                tryConfiguredDotsAndSlide(root, prefs, repeatTapMode = false, forceAlwaysTap = true)
-            } else if (root != null && shouldTriggerByRiderRules(root, prefs)) {
-                val target = findAcceptButton(root)
-                if (target != null) {
-                    clickTargetOrClickableParent(target) {
-                        onAcceptedActionDone(prefs)
-                    }
-                } else {
-                    tryConfiguredDotsAndSlide(root, prefs, repeatTapMode = false, forceAlwaysTap = false)
-                }
-            } else {
-                false
-            }
-
-            if (!dispatched) {
-                lastAutoClickMs = 0L
-            }
-        }
-
-        private fun performGestureClickAtNode(node: AccessibilityNodeInfo, onSuccess: () -> Unit): Boolean {
-            return try {
-                var targetForBounds: AccessibilityNodeInfo? = node
-                val rect = Rect()
-                node.getBoundsInScreen(rect)
-                if ((rect.width() <= 0 || rect.height() <= 0) && node.parent != null) {
-                    node.parent?.getBoundsInScreen(rect)
-                    targetForBounds = node.parent
-                }
-                if (targetForBounds == null || rect.width() <= 0 || rect.height() <= 0) return false
-
-                val cx = rect.exactCenterX()
-                val cy = rect.exactCenterY()
-                val ok = dispatchTapAtPoint(cx, cy, onSuccess)
-                if (ok) {
-                    retryHandler.postDelayed({
-                        dispatchTapAtPoint(cx + 8f, cy, null)
-                    }, 220L)
-                }
-                ok
-            } catch (_: Exception) {
-                false
-            }
-        }
-
-        private fun clickTargetOrClickableParent(node: AccessibilityNodeInfo, onSuccess: () -> Unit): Boolean {
-            var current: AccessibilityNodeInfo? = node
-            var depth = 0
-            while (current != null && depth < 5) {
-                if (current.isClickable && current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                    onClickSuccess(onSuccess)
-                    return true
-                }
-                current = current.parent
-                depth++
-            }
-            if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                onClickSuccess(onSuccess)
-                return true
-            }
-            return performGestureClickAtNode(node, onSuccess)
-        }
-
-        private fun onClickSuccess(action: () -> Unit) {
-            Handler(Looper.getMainLooper()).post { action() }
-        }
-
-        private fun isAcceptLabel(label: String): Boolean {
-            if (label.isBlank()) return false
-            if (label.contains("accepted") || label.contains("auto accept")) return false
-            return label.contains("accept") ||
-                label.contains("confirm order") ||
-                label.contains("airride") ||
-                label.contains("air ride") ||
-                label.contains("एक्सेप्ट") ||
-                label.contains("स्वीकार")
-        }
-
-        private fun findAcceptButton(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
-            if (node == null) return null
-            val label = "${node.text ?: ""} ${node.contentDescription ?: ""}".trim().lowercase(Locale.US)
-            if (node.isVisibleToUser && isAcceptLabel(label)) {
-                return node
-            }
-            for (i in 0 until node.childCount) {
-                val found = findAcceptButton(node.getChild(i))
-                if (found != null) return found
-            }
-            return null
+            ensureContinuousLoopStarted()
         }
 
         override fun onInterrupt() {
-            isRepeatLoopActive = false
-            retryHandler.removeCallbacks(repeatTapRunnable)
+            isContinuousLoopActive = false
+            tapHandler.removeCallbacks(continuousTapRunnable)
         }
 
         override fun onUnbind(intent: Intent?): Boolean {
-            isRepeatLoopActive = false
-            retryHandler.removeCallbacksAndMessages(null)
+            isContinuousLoopActive = false
+            tapHandler.removeCallbacksAndMessages(null)
             getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
                 .edit()
                 .putBoolean("acc_service_connected", false)
