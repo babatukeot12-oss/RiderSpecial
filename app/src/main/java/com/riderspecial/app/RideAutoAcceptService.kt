@@ -3,6 +3,7 @@ package com.riderspecial.app
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Context
+import android.content.Intent
 import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
@@ -53,7 +54,6 @@ class RideAutoAcceptService : AccessibilityService() {
             val speedMs = prefs.getLong("repeat_tap_interval_ms", 450L).coerceIn(120L, 2500L)
             val gameAlwaysMode = prefs.getBoolean("game_single_tap_mode", false)
 
-            // Agar Ola/Rapido screen khuli hai aur game mode OFF hai, pehle Accept button par try karo
             val root = rootInActiveWindow
             val pkg = root?.packageName?.toString().orEmpty()
             if (!gameAlwaysMode && targetPackages.contains(pkg)) {
@@ -89,7 +89,6 @@ class RideAutoAcceptService : AccessibilityService() {
         dotLoopHandler.removeCallbacks(dotTapLoopRunnable)
     }
 
-    // Har dot ko bina sarke uski exact saved jagah par lagatar tap karta hai
     private fun tapConfiguredDotsInPlace(prefs: android.content.SharedPreferences) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
         val dm = resources.displayMetrics
@@ -109,7 +108,6 @@ class RideAutoAcceptService : AccessibilityService() {
             val cx = (prefs.getInt("dot_x_$i", defX) + 44).toFloat().coerceIn(6f, (w - 6).toFloat())
             val cy = (prefs.getInt("dot_y_$i", defY) + 44).toFloat().coerceIn(6f, (h - 6).toFloat())
 
-            // Bina swipe/drag ke ek hi point par seedha tap stroke
             val path = Path().apply {
                 moveTo(cx, cy)
                 lineTo(cx, cy)
