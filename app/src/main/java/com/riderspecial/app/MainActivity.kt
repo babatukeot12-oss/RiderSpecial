@@ -5657,6 +5657,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
     inner class RideAutoAcceptService : AccessibilityService() {
         private val tapHandler = Handler(Looper.getMainLooper())
         private var isContinuousLoopActive = false
+        private var isDirectFixLoopActive = false
         private var lastTriggerStamp = 0L
 
         private val continuousTapRunnable = object : Runnable {
@@ -5666,6 +5667,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     prefs.getBoolean("auto_accept_live", false)
                 if (!isActive) {
                     isContinuousLoopActive = false
+                    tapHandler.removeCallbacks(this)
                     return
                 }
                 isContinuousLoopActive = true
@@ -5681,19 +5683,49 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             }
         }
 
+        private val directScreenTapFixRunnable = object : Runnable {
+            override fun run() {
+                val prefs = getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+                val isActive = prefs.getBoolean("engine_activated_live", false) &&
+                    prefs.getBoolean("auto_accept_live", false)
+                if (!isActive) {
+                    isDirectFixLoopActive = false
+                    tapHandler.removeCallbacks(this)
+                    return
+                }
+                isDirectFixLoopActive = true
+                val speedMs = prefs.getLong("repeat_tap_interval_ms", 450L).coerceIn(120L, 2500L)
+                val gameAlwaysMode = prefs.getBoolean("game_single_tap_mode", false)
+                val root = rootInActiveWindow
+
+                if (gameAlwaysMode || root == null || shouldTriggerByRiderRules(root, prefs)) {
+                    dispatchDirectTapNow(prefs, gameAlwaysMode)
+                }
+
+                tapHandler.postDelayed(this, speedMs)
+            }
+        }
+
         private fun ensureContinuousLoopStarted() {
             val prefs = getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
             val isActive = prefs.getBoolean("engine_activated_live", false) &&
                 prefs.getBoolean("auto_accept_live", false)
             if (!isActive) {
                 isContinuousLoopActive = false
+                isDirectFixLoopActive = false
                 tapHandler.removeCallbacks(continuousTapRunnable)
+                tapHandler.removeCallbacks(directScreenTapFixRunnable)
                 return
             }
             if (!isContinuousLoopActive) {
                 isContinuousLoopActive = true
                 tapHandler.removeCallbacks(continuousTapRunnable)
                 tapHandler.post(continuousTapRunnable)
+            }
+            if (!isDirectFixLoopActive) {
+                isDirectFixLoopActive = true
+                tapHandler.removeCallbacks(directScreenTapFixRunnable)
+                tapHandler.postDelayed(directScreenTapFixRunnable, 90L)
             }
         }
 
@@ -5799,9 +5831,9 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 if (x <= 0f || y <= 0f) return false
                 val path = Path().apply {
                     moveTo(x, y)
-                    lineTo(x + 2f, y)
+                    lineTo(x + 1f, y + 1f)
                 }
-                val stroke = GestureDescription.StrokeDescription(path, 0L, 40L)
+                val stroke = GestureDescription.StrokeDescription(path, 0L, 45L)
                 val gesture = GestureDescription.Builder().addStroke(stroke).build()
                 dispatchGesture(
                     gesture,
@@ -5811,6 +5843,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                         }
 
                         override fun onCancelled(gestureDescription: GestureDescription?) {
+                            ensureContinuousLoopStarted()
                         }
                     },
                     null
@@ -5819,6 +5852,45 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             } catch (_: Exception) {
                 false
             }
+        }
+
+        private fun dispatchDirectTapNow(prefs: android.content.SharedPreferences, forceAlwaysTap: Boolean): Boolean {
+            val dm = resources.displayMetrics
+            val w = dm.widthPixels
+            val h = dm.heightPixels
+            if (w <= 0 || h <= 0) return false
+
+            val maxDots = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
+            val activeDots = prefs.getInt("rider_dot_count", minOf(5, maxDots)).coerceIn(1, maxDots)
+            val xRatios = listOf(0.65f, 0.56f, 0.72f, 0.48f, 0.62f)
+            val yRatios = listOf(0.565f, 0.39f, 0.65f, 0.48f, 0.72f)
+
+            var anySent = false
+            for (i in 0 until activeDots) {
+                val defX = ((w * xRatios[i % xRatios.size]) - 44f).toInt().coerceAtLeast(0)
+                val defY = ((h * yRatios[i % yRatios.size]) - 44f).toInt().coerceAtLeast(0)
+                val cx = (prefs.getInt("dot_x_$i", defX) + 44).toFloat()
+                val cy = (prefs.getInt("dot_y_$i", defY) + 44).toFloat()
+                val path = Path().apply {
+                    moveTo(cx, cy)
+                    lineTo(cx + 2f, cy + 2f)
+                }
+                val stroke = GestureDescription.StrokeDescription(path, 0L, 50L)
+                val gesture = GestureDescription.Builder().addStroke(stroke).build()
+                try {
+                    dispatchGesture(gesture, null, null)
+                    anySent = true
+                } catch (_: Exception) {
+                }
+            }
+            if (forceAlwaysTap && activeDots == 1) {
+                val defX = ((w * xRatios[0]) - 44f).toInt().coerceAtLeast(0)
+                val defY = ((h * yRatios[0]) - 44f).toInt().coerceAtLeast(0)
+                val cx = (prefs.getInt("dot_x_0", defX) + 44).toFloat()
+                val cy = (prefs.getInt("dot_y_0", defY) + 44).toFloat()
+                dispatchTapAtPoint(cx, cy, null)
+            }
+            return anySent
         }
 
         private fun dispatchRightToLeftSlide(startX: Float, endX: Float, y: Float, mult: Float = 1.0f): Boolean {
@@ -5948,7 +6020,9 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 prefs.getBoolean("auto_accept_live", false)
             if (!isActive) {
                 isContinuousLoopActive = false
+                isDirectFixLoopActive = false
                 tapHandler.removeCallbacks(continuousTapRunnable)
+                tapHandler.removeCallbacks(directScreenTapFixRunnable)
                 return
             }
 
@@ -5957,11 +6031,14 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
         override fun onInterrupt() {
             isContinuousLoopActive = false
+            isDirectFixLoopActive = false
             tapHandler.removeCallbacks(continuousTapRunnable)
+            tapHandler.removeCallbacks(directScreenTapFixRunnable)
         }
 
         override fun onUnbind(intent: Intent?): Boolean {
             isContinuousLoopActive = false
+            isDirectFixLoopActive = false
             tapHandler.removeCallbacksAndMessages(null)
             getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
                 .edit()
