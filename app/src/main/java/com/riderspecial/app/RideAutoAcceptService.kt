@@ -105,17 +105,29 @@ class RideAutoAcceptService : AccessibilityService() {
         for (i in 0 until activeDots) {
             val defX = ((w * xRatios[i % xRatios.size]) - 44f).toInt().coerceAtLeast(0)
             val defY = ((h * yRatios[i % yRatios.size]) - 44f).toInt().coerceAtLeast(0)
-            val cx = (prefs.getInt("dot_x_$i", defX) + 44).toFloat().coerceIn(6f, (w - 6).toFloat())
-            val cy = (prefs.getInt("dot_y_$i", defY) + 44).toFloat().coerceIn(6f, (h - 6).toFloat())
+            val cx = (prefs.getInt("dot_x_$i", defX) + 44).toFloat().coerceIn(8f, (w - 8).toFloat())
+            val cy = (prefs.getInt("dot_y_$i", defY) + 44).toFloat().coerceIn(8f, (h - 8).toFloat())
 
             val path = Path().apply {
                 moveTo(cx, cy)
-                lineTo(cx, cy)
+                lineTo((cx + 2f).coerceAtMost((w - 4).toFloat()), (cy + 2f).coerceAtMost((h - 4).toFloat()))
             }
-            val stroke = GestureDescription.StrokeDescription(path, 0L, 45L)
+            val stroke = GestureDescription.StrokeDescription(path, 0L, 55L)
             val gesture = GestureDescription.Builder().addStroke(stroke).build()
             try {
-                dispatchGesture(gesture, null, null)
+                dispatchGesture(
+                    gesture,
+                    object : GestureResultCallback() {
+                        override fun onCompleted(gestureDescription: GestureDescription?) {
+                            prefs.edit().putLong("last_gesture_ok_ms", System.currentTimeMillis()).apply()
+                        }
+
+                        override fun onCancelled(gestureDescription: GestureDescription?) {
+                            prefs.edit().putLong("last_gesture_cancel_ms", System.currentTimeMillis()).apply()
+                        }
+                    },
+                    null
+                )
             } catch (_: Exception) {
             }
         }
@@ -295,9 +307,9 @@ class RideAutoAcceptService : AccessibilityService() {
         val cy = rect.exactCenterY()
         val path = Path().apply {
             moveTo(cx, cy)
-            lineTo(cx, cy)
+            lineTo(cx + 2f, cy + 2f)
         }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, 45L)
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 55L)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
         return dispatchGesture(gesture, null, null)
     }
