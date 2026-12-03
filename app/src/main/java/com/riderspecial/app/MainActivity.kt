@@ -6,7 +6,6 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -14,10 +13,12 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
@@ -29,7 +30,6 @@ import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
-import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -43,11 +43,8 @@ import android.speech.tts.UtteranceProgressListener
 import android.text.InputType
 import android.text.TextUtils
 import android.util.Base64
-import android.view.Display
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.View
-import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
@@ -66,8 +63,6 @@ import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.FirebaseDatabase
 import com.google.firebase.database.ValueEventListener
 import java.io.ByteArrayOutputStream
-import java.io.File
-import java.io.FileOutputStream
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -105,9 +100,7 @@ class MainActivity : Activity() {
     private enum class GlowingFeatureIcon(val accentHex: String, val glowHex: String) {
         AI_HELP("#FACC15", "#FEF08A"),
         OLA_RAPIDO("#EAB308", "#FDE047"),
-        SOUND_TTS("#F59E0B", "#FCD34D"),
-        AUTO_ACCEPT("#FBBF24", "#FEF9C3"),
-        SCREENSHOT("#D97706", "#FDE68A")
+        SOUND_TTS("#F59E0B", "#FCD34D")
     }
 
     private enum class SocialPlatformIcon(val accentHex: String, val glowHex: String) {
@@ -128,10 +121,6 @@ class MainActivity : Activity() {
     private var discount2mPct = 55
     private var discount3mPct = 75
     private val dailyTargetRs = 2000
-
-    private var adminMaxDotsAllowed = 30
-    private var autoSlideEnabledGlobal = true
-    private var swipeLengthMultiplier = 1.0f
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
@@ -184,15 +173,6 @@ class MainActivity : Activity() {
     private var activeLocationHardwareId: String = ""
 
     private var onResumeRefreshCallback: (() -> Unit)? = null
-
-    private var overlayWindowManager: WindowManager? = null
-    private var floatingBubbleView: View? = null
-    private var floatingBarView: View? = null
-    private val floatingDotViews = mutableListOf<TextView>()
-    private var isFloatingBarExpanded = false
-
-    private val dotSizePx = 184
-    private val dotHalfPx = 92
 
     private val gpsListener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
@@ -335,451 +315,6 @@ class MainActivity : Activity() {
             ctx.startActivity(intent)
         } catch (_: Exception) {
             Toast.makeText(ctx, "Enable Display over other apps for Captain Smart Pro", Toast.LENGTH_LONG).show()
-        }
-    }
-
-    private fun makeOverlayWindowParams(
-        xPos: Int,
-        yPos: Int,
-        focusable: Boolean,
-        sizePx: Int = WindowManager.LayoutParams.WRAP_CONTENT
-    ): WindowManager.LayoutParams {
-        val typeFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        } else {
-            @Suppress("DEPRECATION")
-            WindowManager.LayoutParams.TYPE_PHONE
-        }
-        val baseFlags = if (focusable) {
-            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-        } else {
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-        }
-        return WindowManager.LayoutParams(
-            sizePx,
-            sizePx,
-            typeFlag,
-            baseFlags,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = xPos
-            y = yPos
-        }
-    }
-
-    private fun createAutoClickerBubbleDrawable(sizePx: Int = 78): Drawable {
-        val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        val s = sizePx.toFloat()
-
-        val outerGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#FACC15")
-            alpha = 95
-        }
-        canvas.drawRoundRect(RectF(2f, 2f, s - 2f, s - 2f), s * 0.28f, s * 0.28f, outerGlow)
-
-        val basePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#181307")
-        }
-        val goldBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#FACC15")
-            style = Paint.Style.STROKE
-            strokeWidth = s * 0.055f
-        }
-        canvas.drawRoundRect(RectF(5f, 5f, s - 5f, s - 5f), s * 0.24f, s * 0.24f, basePaint)
-        canvas.drawRoundRect(RectF(5f, 5f, s - 5f, s - 5f), s * 0.24f, s * 0.24f, goldBorder)
-
-        val blueRing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#2563EB")
-            style = Paint.Style.FILL
-        }
-        val brightRing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#FEF08A")
-            style = Paint.Style.STROKE
-            strokeWidth = s * 0.035f
-        }
-        canvas.drawCircle(s * 0.50f, s * 0.40f, s * 0.21f, blueRing)
-        canvas.drawCircle(s * 0.50f, s * 0.40f, s * 0.21f, brightRing)
-
-        val bolt = Path().apply {
-            moveTo(s * 0.54f, s * 0.24f)
-            lineTo(s * 0.39f, s * 0.43f)
-            lineTo(s * 0.49f, s * 0.43f)
-            lineTo(s * 0.45f, s * 0.57f)
-            lineTo(s * 0.61f, s * 0.38f)
-            lineTo(s * 0.51f, s * 0.38f)
-            close()
-        }
-        canvas.drawPath(bolt, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            style = Paint.Style.FILL
-        })
-
-        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#FACC15")
-            textSize = s * 0.12f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textAlign = Paint.Align.CENTER
-        }
-        canvas.drawText("AUTO", s * 0.50f, s * 0.74f, labelPaint)
-        canvas.drawText("ACCEPT", s * 0.50f, s * 0.88f, labelPaint)
-
-        return BitmapDrawable(resources, bmp)
-    }
-
-    private fun rebuildFloatingDots(appCtx: Context, wm: WindowManager, count: Int) {
-        floatingDotViews.forEach { v -> try { wm.removeView(v) } catch (_: Exception) {} }
-        floatingDotViews.clear()
-
-        val prefs = appCtx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
-        val maxDots = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
-        val safeCount = count.coerceIn(1, maxDots)
-        val screenW = appCtx.resources.displayMetrics.widthPixels.coerceAtLeast(400)
-        val screenH = appCtx.resources.displayMetrics.heightPixels.coerceAtLeast(600)
-
-        for (i in 0 until safeCount) {
-            val defX = ((screenW * 0.22f) + ((i % 3) * 210f)).toInt().coerceIn(0, (screenW - dotSizePx).coerceAtLeast(0))
-            val defY = ((screenH * 0.28f) + ((i / 3) * 210f)).toInt().coerceIn(0, (screenH - dotSizePx).coerceAtLeast(0))
-            val dx = prefs.getInt("dot_x_$i", defX).coerceIn(0, (screenW - dotSizePx).coerceAtLeast(0))
-            val dy = prefs.getInt("dot_y_$i", defY).coerceIn(0, (screenH - dotSizePx).coerceAtLeast(0))
-
-            val dotParams = makeOverlayWindowParams(dx, dy, focusable = false, sizePx = dotSizePx)
-            val dotView = TextView(appCtx).apply {
-                text = "${i + 1}"
-                textSize = 24f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(Color.WHITE)
-                gravity = Gravity.CENTER
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Color.parseColor("#2563EB"))
-                    setStroke(6, accentGold)
-                }
-            }
-
-            var downX = 0f
-            var downY = 0f
-            var winX = 0
-            var winY = 0
-            dotView.setOnTouchListener { _, ev ->
-                when (ev.action) {
-                    MotionEvent.ACTION_DOWN -> {
-                        downX = ev.rawX
-                        downY = ev.rawY
-                        winX = dotParams.x
-                        winY = dotParams.y
-                        true
-                    }
-                    MotionEvent.ACTION_MOVE -> {
-                        dotParams.x = (winX + (ev.rawX - downX).toInt()).coerceIn(0, (screenW - dotSizePx).coerceAtLeast(0))
-                        dotParams.y = (winY + (ev.rawY - downY).toInt()).coerceIn(0, (screenH - dotSizePx).coerceAtLeast(0))
-                        try { wm.updateViewLayout(dotView, dotParams) } catch (_: Exception) {}
-                        true
-                    }
-                    MotionEvent.ACTION_UP -> {
-                        prefs.edit()
-                            .putInt("dot_x_$i", dotParams.x)
-                            .putInt("dot_y_$i", dotParams.y)
-                            .apply()
-                        true
-                    }
-                    else -> false
-                }
-            }
-
-            try {
-                wm.addView(dotView, dotParams)
-                floatingDotViews.add(dotView)
-            } catch (_: WindowManager.BadTokenException) {
-                removeFloatingOverlay(appCtx)
-                prefs.edit()
-                    .putBoolean("floating_overlay_active", false)
-                    .putBoolean("auto_accept_live", false)
-                    .apply()
-                break
-            } catch (_: Exception) {
-            }
-        }
-    }
-
-    private fun removeFloatingOverlay(ctx: Context) {
-        val wm = overlayWindowManager ?: (ctx.applicationContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)
-        floatingDotViews.forEach { v -> try { wm?.removeView(v) } catch (_: Exception) {} }
-        floatingDotViews.clear()
-        floatingBarView?.let { v ->
-            try { wm?.removeView(v) } catch (_: Exception) {}
-        }
-        floatingBarView = null
-        floatingBubbleView?.let { v ->
-            try { wm?.removeView(v) } catch (_: Exception) {}
-        }
-        floatingBubbleView = null
-        isFloatingBarExpanded = false
-    }
-
-    private fun showFloatingBubbleOverlay(ctx: Context, onStateSync: () -> Unit) {
-        val appCtx = ctx.applicationContext
-        val prefs = appCtx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
-
-        if (!canDrawOverlay(appCtx)) {
-            openOverlayPermissionScreen(ctx)
-            return
-        }
-
-        val wm = (appCtx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager) ?: return
-        overlayWindowManager = wm
-        removeFloatingOverlay(appCtx)
-
-        val startX = prefs.getInt("float_x", 24)
-        val startY = prefs.getInt("float_y", 360)
-        val maxDots = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
-        val curDots = prefs.getInt("rider_dot_count", minOf(5, maxDots)).coerceIn(1, maxDots)
-
-        val bubbleParams = makeOverlayWindowParams(startX, startY, focusable = false, sizePx = 76)
-        val bubbleContainer = LinearLayout(appCtx).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            background = make3dPill(cardElevated, accentGold, 24f)
-            setPadding(4, 4, 4, 4)
-            addView(ImageView(appCtx).apply {
-                setImageDrawable(createAutoClickerBubbleDrawable(78))
-                layoutParams = LinearLayout.LayoutParams(62, 62)
-            })
-        }
-
-        var downRawX = 0f
-        var downRawY = 0f
-        var downWinX = 0
-        var downWinY = 0
-        var moved = false
-
-        bubbleContainer.setOnTouchListener { _, event ->
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    downRawX = event.rawX
-                    downRawY = event.rawY
-                    downWinX = bubbleParams.x
-                    downWinY = bubbleParams.y
-                    moved = false
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = (event.rawX - downRawX).toInt()
-                    val dy = (event.rawY - downRawY).toInt()
-                    if (kotlin.math.abs(dx) > 8 || kotlin.math.abs(dy) > 8) {
-                        moved = true
-                    }
-                    bubbleParams.x = (downWinX + dx).coerceAtLeast(0)
-                    bubbleParams.y = (downWinY + dy).coerceAtLeast(0)
-                    try {
-                        wm.updateViewLayout(bubbleContainer, bubbleParams)
-                    } catch (_: Exception) {
-                    }
-                    true
-                }
-                MotionEvent.ACTION_UP -> {
-                    prefs.edit()
-                        .putInt("float_x", bubbleParams.x)
-                        .putInt("float_y", bubbleParams.y)
-                        .apply()
-                    if (!moved) {
-                        toggleFloatingControlBar(appCtx, wm, bubbleParams.x + 195, bubbleParams.y, onStateSync)
-                    }
-                    true
-                }
-                else -> false
-            }
-        }
-
-        try {
-            wm.addView(bubbleContainer, bubbleParams)
-            floatingBubbleView = bubbleContainer
-            rebuildFloatingDots(appCtx, wm, curDots)
-            prefs.edit().putBoolean("floating_overlay_active", true).apply()
-            onStateSync()
-        } catch (_: WindowManager.BadTokenException) {
-            removeFloatingOverlay(appCtx)
-            prefs.edit()
-                .putBoolean("floating_overlay_active", false)
-                .putBoolean("auto_accept_live", false)
-                .apply()
-            onStateSync()
-            Toast.makeText(
-                appCtx,
-                "Overlay blocked by phone/OS: BadTokenException",
-                Toast.LENGTH_LONG
-            ).show()
-        } catch (ex: Exception) {
-            removeFloatingOverlay(appCtx)
-            prefs.edit()
-                .putBoolean("floating_overlay_active", false)
-                .putBoolean("auto_accept_live", false)
-                .apply()
-            onStateSync()
-            Toast.makeText(
-                appCtx,
-                "Overlay blocked by phone/OS: ${ex.javaClass.simpleName}",
-                Toast.LENGTH_LONG
-            ).show()
-        }
-    }
-
-    private fun toggleFloatingControlBar(
-        appCtx: Context,
-        wm: WindowManager,
-        barX: Int,
-        barY: Int,
-        onStateSync: () -> Unit
-    ) {
-        if (isFloatingBarExpanded) {
-            floatingBarView?.let { v ->
-                try { wm.removeView(v) } catch (_: Exception) {}
-            }
-            floatingBarView = null
-            isFloatingBarExpanded = false
-            return
-        }
-
-        val prefs = appCtx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
-        val maxDots = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
-        var curDots = prefs.getInt("rider_dot_count", minOf(5, maxDots)).coerceIn(1, maxDots)
-        var isRunning = prefs.getBoolean("auto_accept_live", false)
-        var slideOn = prefs.getBoolean("auto_slide_enabled_global", autoSlideEnabledGlobal)
-        swipeLengthMultiplier = prefs.getFloat("swipe_length_mult", 1.0f).coerceIn(1.0f, 2.5f)
-
-        val barParams = makeOverlayWindowParams(barX.coerceAtLeast(24), barY.coerceAtLeast(60), focusable = false)
-        val bar = LinearLayout(appCtx).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            background = make3dPill(bgDark, accentGold, 22f)
-            setPadding(12, 14, 12, 14)
-        }
-
-        val statusTv = TextView(appCtx).apply {
-            text = if (isRunning) "▶ ON" else "⏸ OFF"
-            textSize = 10f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(accentGold)
-            gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 8)
-        }
-
-        fun makeBarBtn(label: String, bgCol: Int, onClick: () -> Unit): Button {
-            return Button(appCtx).apply {
-                text = label
-                textSize = 13f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(Color.WHITE)
-                background = make3dPill(bgCol, borderSlate, 14f)
-                setPadding(12, 8, 12, 8)
-                layoutParams = LinearLayout.LayoutParams(92, 74).apply { bottomMargin = 8 }
-                setOnClickListener { onClick() }
-            }
-        }
-
-        lateinit var playBtn: Button
-        playBtn = makeBarBtn(if (isRunning) "⏸" else "▶", if (isRunning) accentGreen else accentBlue) {
-            if (!isAccessibilityEnabledForThisApp(appCtx)) {
-                Toast.makeText(
-                    appCtx,
-                    "Turn ON Captain Smart Pro in Downloaded apps (Accessibility)",
-                    Toast.LENGTH_LONG
-                ).show()
-                openAccessibilityScreen(appCtx)
-                return@makeBarBtn
-            }
-            isRunning = !isRunning
-            prefs.edit()
-                .putBoolean("engine_activated_live", true)
-                .putBoolean("auto_accept_live", isRunning)
-                .apply()
-            playBtn.text = if (isRunning) "⏸" else "▶"
-            playBtn.background = make3dPill(if (isRunning) accentGreen else accentBlue, borderSlate, 14f)
-            statusTv.text = if (isRunning) "▶ ON" else "⏸ OFF"
-            onStateSync()
-        }
-
-        val plusBtn = makeBarBtn("+", cardElevated) {
-            val latestMax = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
-            if (curDots >= latestMax) {
-                Toast.makeText(appCtx, "Admin limit: $latestMax points", Toast.LENGTH_SHORT).show()
-                return@makeBarBtn
-            }
-            curDots = (curDots + 1).coerceIn(1, latestMax)
-            prefs.edit().putInt("rider_dot_count", curDots).apply()
-            rebuildFloatingDots(appCtx, wm, curDots)
-            onStateSync()
-        }
-
-        lateinit var swipeArrowBtn: Button
-        swipeArrowBtn = makeBarBtn("↩", if (slideOn) accentPurple else cardElevated) {
-            slideOn = true
-            swipeLengthMultiplier = if (swipeLengthMultiplier >= 2.0f) 1.0f else (swipeLengthMultiplier + 0.5f)
-            autoSlideEnabledGlobal = true
-            prefs.edit()
-                .putBoolean("auto_slide_enabled_global", true)
-                .putFloat("swipe_length_mult", swipeLengthMultiplier)
-                .apply()
-            swipeArrowBtn.text = "↩ ${String.format(Locale.US, "%.1fx", swipeLengthMultiplier)}"
-            swipeArrowBtn.background = make3dPill(accentPurple, accentGold, 14f)
-            Toast.makeText(appCtx, "Swipe length: ${String.format(Locale.US, "%.1fx", swipeLengthMultiplier)}", Toast.LENGTH_SHORT).show()
-            onStateSync()
-        }
-        swipeArrowBtn.text = if (slideOn) "↩ ${String.format(Locale.US, "%.1fx", swipeLengthMultiplier)}" else "↩"
-
-        val minusBtn = makeBarBtn("−", cardElevated) {
-            val latestMax = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
-            curDots = (curDots - 1).coerceIn(1, latestMax)
-            prefs.edit().putInt("rider_dot_count", curDots).apply()
-            rebuildFloatingDots(appCtx, wm, curDots)
-            onStateSync()
-        }
-
-        val closeBtn = makeBarBtn("✕", accentRed) {
-            prefs.edit()
-                .putBoolean("floating_overlay_active", false)
-                .putBoolean("auto_accept_live", false)
-                .apply()
-            removeFloatingOverlay(appCtx)
-            onStateSync()
-        }
-
-        bar.addView(statusTv)
-        bar.addView(playBtn)
-        bar.addView(plusBtn)
-        bar.addView(swipeArrowBtn)
-        bar.addView(minusBtn)
-        bar.addView(closeBtn)
-
-        var barDownRawX = 0f
-        var barDownRawY = 0f
-        var barDownX = 0
-        var barDownY = 0
-        bar.setOnTouchListener { _, ev ->
-            when (ev.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    barDownRawX = ev.rawX
-                    barDownRawY = ev.rawY
-                    barDownX = barParams.x
-                    barDownY = barParams.y
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    barParams.x = (barDownX + (ev.rawX - barDownRawX).toInt()).coerceAtLeast(0)
-                    barParams.y = (barDownY + (ev.rawY - barDownRawY).toInt()).coerceAtLeast(0)
-                    try { wm.updateViewLayout(bar, barParams) } catch (_: Exception) {}
-                    true
-                }
-                else -> false
-            }
-        }
-
-        try {
-            wm.addView(bar, barParams)
-            floatingBarView = bar
-            isFloatingBarExpanded = true
-        } catch (_: Exception) {
         }
     }
 
@@ -937,7 +472,7 @@ class MainActivity : Activity() {
                         val hasPhoto = !(msgSnap.child("photoB64").getValue(String::class.java).isNullOrBlank())
                         val preview = when {
                             message.isNotBlank() && hasPhoto -> "$message [Photo]"
-                            hasPhoto -> "Photo / Screenshot bheja hai"
+                            hasPhoto -> "Photo bheja hai"
                             else -> message
                         }
                         showRiderMessageNotification(ctx, "Rider Message: $sender ($riderId)", preview)
@@ -1196,49 +731,71 @@ class MainActivity : Activity() {
                 canvas.drawArc(RectF(s * 0.52f, s * 0.34f, s * 0.72f, s * 0.66f), -55f, 110f, false, strokeFg)
                 canvas.drawArc(RectF(s * 0.58f, s * 0.25f, s * 0.82f, s * 0.75f), -55f, 110f, false, strokeFg)
             }
-            GlowingFeatureIcon.AUTO_ACCEPT -> {
-                canvas.drawCircle(s * 0.50f, s * 0.50f, s * 0.24f, fgPaint)
-                val check = Path().apply {
-                    moveTo(s * 0.38f, s * 0.51f)
-                    lineTo(s * 0.47f, s * 0.61f)
-                    lineTo(s * 0.64f, s * 0.40f)
-                }
-                val checkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.parseColor("#120E05")
-                    style = Paint.Style.STROKE
-                    strokeWidth = s * 0.06f
-                    strokeCap = Paint.Cap.ROUND
-                    strokeJoin = Paint.Join.ROUND
-                }
-                canvas.drawPath(check, checkPaint)
-            }
-            GlowingFeatureIcon.SCREENSHOT -> {
-                canvas.drawRoundRect(RectF(s * 0.22f, s * 0.32f, s * 0.78f, s * 0.72f), 10f, 10f, fgPaint)
-                canvas.drawRoundRect(RectF(s * 0.36f, s * 0.22f, s * 0.64f, s * 0.34f), 6f, 6f, brightPaint)
-                canvas.drawCircle(s * 0.50f, s * 0.52f, s * 0.13f, darkFill)
-                canvas.drawCircle(s * 0.50f, s * 0.52f, s * 0.06f, brightPaint)
-            }
         }
         return BitmapDrawable(resources, bmp)
     }
 
-    private fun createVehicleIconDrawable(category: VehicleCategory, sizePx: Int = 116): Drawable {
+    private fun createVehicleIconDrawable(category: VehicleCategory, sizePx: Int = 180): Drawable {
         val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val tint = Color.parseColor(category.accentHex)
         val s = sizePx.toFloat()
 
-        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#181307") }
-        val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = tint
-            style = Paint.Style.STROKE
-            strokeWidth = s * 0.045f
+        val outerShadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#000000")
+            alpha = 180
         }
-        canvas.drawRoundRect(RectF(4f, 4f, s - 4f, s - 4f), s * 0.24f, s * 0.24f, bgPaint)
-        canvas.drawRoundRect(RectF(4f, 4f, s - 4f, s - 4f), s * 0.24f, s * 0.24f, ringPaint)
+        canvas.drawRoundRect(RectF(7f, 10f, s - 3f, s - 2f), s * 0.26f, s * 0.26f, outerShadow)
+
+        val auraGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = tint
+            alpha = 70
+        }
+        canvas.drawRoundRect(RectF(2f, 2f, s - 4f, s - 4f), s * 0.26f, s * 0.26f, auraGlow)
+
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, 0f, 0f, s,
+                intArrayOf(
+                    Color.parseColor("#332709"),
+                    Color.parseColor("#181307"),
+                    Color.parseColor("#090703")
+                ),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRoundRect(RectF(5f, 5f, s - 5f, s - 5f), s * 0.24f, s * 0.24f, bgPaint)
+
+        val topGloss = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, 6f, 0f, s * 0.45f,
+                Color.argb(95, 255, 250, 210),
+                Color.argb(0, 255, 250, 210),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRoundRect(RectF(9f, 7f, s - 9f, s * 0.45f), s * 0.20f, s * 0.20f, topGloss)
+
+        val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, 0f, s, s,
+                Color.parseColor("#FEF08A"),
+                darkenColor(tint, 0.25f),
+                Shader.TileMode.CLAMP
+            )
+            style = Paint.Style.STROKE
+            strokeWidth = s * 0.055f
+        }
+        canvas.drawRoundRect(RectF(5f, 5f, s - 5f, s - 5f), s * 0.24f, s * 0.24f, ringPaint)
 
         val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = tint
+            shader = LinearGradient(
+                0f, s * 0.20f, 0f, s * 0.80f,
+                lightenColor(tint, 0.35f),
+                darkenColor(tint, 0.20f),
+                Shader.TileMode.CLAMP
+            )
             style = Paint.Style.FILL
         }
         val whiteFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1252,7 +809,7 @@ class MainActivity : Activity() {
         val tireStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#FEF08A")
             style = Paint.Style.STROKE
-            strokeWidth = s * 0.055f
+            strokeWidth = s * 0.058f
         }
         val goldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#FACC15")
@@ -1418,8 +975,7 @@ class MainActivity : Activity() {
                 "पिकअप, ड्रॉप और किराया तीनों ऑफ रहने और ऑटो एक्सेप्ट ऑन रहने पर दूरी या किराए की कोई रोक नहीं लगती। जब कोई नियम ऑन रहता है, तो उसी तय सीमा के अनुसार नियम काम करता है।"
             q.contains("इंजन") || q.contains("engine") || q.contains("लोकेशन") || q.contains("gps") || q.contains("location") ->
                 "ऊपर दाएँ कोने के तीन डॉट मेनू से एक्टिवेट इंजन दबाएं, और फ़ोन में लोकेशन व जीपीएस चालू रखें। इससे आपकी लाइव लोकेशन अपडेट होती है।"
-            q.contains("स्क्रीनशॉट") || q.contains("screenshot") || q.contains("गैलरी") || q.contains("gallery") ||
-                q.contains("एक्सेसिबिलिटी") || q.contains("accessibility") ->
+            q.contains("एक्सेसिबिलिटी") || q.contains("accessibility") ->
                 "फ़ोन की एक्सेसिबिलिटी में Downloaded apps के अंदर Captain Smart Pro ऑन रखना ज़रूरी है ताकि ऑटो एक्सेप्ट काम कर सके।"
             q.contains("बैटरी") || q.contains("battery") ->
                 "बैटरी सेटिंग्स में ऐप को No restrictions पर रखें और कम बैटरी होने पर समय पर चार्ज करें।"
@@ -2062,7 +1618,7 @@ Captain Smart Pro — Companion for Every Rider
 
 1. Rules & Auto Accept
 • Open Settings > Accessibility > Downloaded apps > Captain Smart Pro and turn it ON.
-• Set Pickup (Km), Drop (Km), Fare (₹), and Parcel mode cleanly while display is ON.
+• Set Pickup (Km), Drop (Km), Max Fare (₹), and Parcel mode cleanly while display is ON.
 
 2. Battery & GPS Settings
 • Keep Phone Location (GPS) ON and set Battery Saver to No Restrictions so background service never stops.
@@ -2072,7 +1628,7 @@ Captain Smart Pro — राइडर भाइयों का अपना स
 
 1. नियम और Auto Accept
 • फ़ोन की Settings > Accessibility > Downloaded apps > Captain Smart Pro को ON करें।
-• Pickup (Km), Drop (Km), Fare (₹) और Parcel मोड साफ़ रखें (डिस्प्ले चालू रखते हुए)।
+• Pickup (Km), Drop (Km), Max Fare (₹) और Parcel मोड साफ़ रखें (डिस्प्ले चालू रखते हुए)।
 
 2. बैटरी और GPS सेटिंग्स
 • फ़ोन में Location (GPS) चालू रखें और बैटरी सेटिंग्स में ऐप को No Restrictions पर रखें ताकि बैकग्राउंड में सर्विस न रुके।
@@ -2082,7 +1638,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
 ১. নিয়ম আৰু Auto Accept
 • ফোনৰ Settings > Accessibility > Downloaded apps > Captain Smart Pro অন কৰক।
-• Pickup, Drop, Fare আৰু Parcel মোড ব্যৱহাৰ কৰক।
+• Pickup, Drop, Max Fare আৰু Parcel মোড ব্যৱহাৰ কৰক।
             """.trimIndent()
         )
     }
@@ -2231,42 +1787,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         }
     }
 
-    private fun saveBitmapToGallery(ctx: Context, bmp: Bitmap, prefix: String): Boolean {
-        return try {
-            val fileName = "${prefix}_${System.currentTimeMillis()}.png"
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val values = ContentValues().apply {
-                    put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
-                    put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-                    put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/CaptainSmartPro")
-                    put(MediaStore.Images.Media.IS_PENDING, 1)
-                }
-                val uri = ctx.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                    ?: return false
-                ctx.contentResolver.openOutputStream(uri)?.use { out ->
-                    bmp.compress(Bitmap.CompressFormat.PNG, 95, out)
-                    out.flush()
-                }
-                values.clear()
-                values.put(MediaStore.Images.Media.IS_PENDING, 0)
-                ctx.contentResolver.update(uri, values, null, null)
-                true
-            } else {
-                val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "CaptainSmartPro")
-                if (!dir.exists()) dir.mkdirs()
-                val file = File(dir, fileName)
-                FileOutputStream(file).use { out ->
-                    bmp.compress(Bitmap.CompressFormat.PNG, 95, out)
-                    out.flush()
-                }
-                ctx.sendBroadcast(Intent(Intent.ACTION_MEDIA_SCANNER_SCAN_FILE, Uri.fromFile(file)))
-                true
-            }
-        } catch (_: Exception) {
-            false
-        }
-    }
-
     private fun openLargePhotoDialog(ctx: Context, bmp: Bitmap, title: String) {
         try {
             val screenW = ctx.resources.displayMetrics.widthPixels
@@ -2290,20 +1810,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 }
             }
 
-            val dlBtn = Button(ctx).apply {
-                text = "Download Photo"
-                setOnClickListener {
-                    val ok = saveBitmapToGallery(ctx, bmp, "ChatPhoto_Clear")
-                    Toast.makeText(
-                        ctx,
-                        if (ok) "Photo downloaded to Gallery" else "Download failed",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-            }
-
             box.addView(bigView)
-            box.addView(dlBtn)
             scroll.addView(box)
 
             AlertDialog.Builder(ctx)
@@ -2327,10 +1834,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         discount1mPct = prefs.getInt("disc_1m_pct", 35).coerceIn(0, 95)
         discount2mPct = prefs.getInt("disc_2m_pct", 55).coerceIn(0, 95)
         discount3mPct = prefs.getInt("disc_3m_pct", 75).coerceIn(0, 95)
-
-        adminMaxDotsAllowed = prefs.getInt("admin_max_dots", 30).coerceAtLeast(1)
-        autoSlideEnabledGlobal = prefs.getBoolean("auto_slide_enabled_global", true)
-        swipeLengthMultiplier = prefs.getFloat("swipe_length_mult", 1.0f).coerceIn(1.0f, 2.5f)
 
         fbUrl = prefs.getString("social_fb", "") ?: ""
         waUrl = prefs.getString("social_wa", "") ?: ""
@@ -2430,17 +1933,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 discount2mPct = (snap.child("disc2m").getValue(Int::class.java) ?: discount2mPct).coerceIn(0, 95)
                 discount3mPct = (snap.child("disc3m").getValue(Int::class.java) ?: discount3mPct).coerceIn(0, 95)
 
-                val dbMaxDots = snap.child("maxDots").getValue(Int::class.java)
-                if (dbMaxDots != null && dbMaxDots >= 1) {
-                    adminMaxDotsAllowed = dbMaxDots
-                    prefs.edit().putInt("admin_max_dots", adminMaxDotsAllowed).apply()
-                }
-                val dbAutoSlide = snap.child("autoSlideEnabled").getValue(Boolean::class.java)
-                if (dbAutoSlide != null) {
-                    autoSlideEnabledGlobal = dbAutoSlide
-                    prefs.edit().putBoolean("auto_slide_enabled_global", autoSlideEnabledGlobal).apply()
-                }
-
                 fbUrl = snap.child("facebook").getValue(String::class.java) ?: fbUrl
                 waUrl = snap.child("whatsapp").getValue(String::class.java) ?: waUrl
                 val dbTg = snap.child("telegram").getValue(String::class.java)
@@ -2515,7 +2007,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         }
         val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         col.addView(makeStyledButton(ctx, "🛡️ ADMIN", accentBlue).apply {
-            textSize = 11f
+            textSize = 9f
+            setPadding(10, 6, 10, 6)
             setOnClickListener { promptAdminPassport(ctx, riderId) }
         })
         col.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, 14) })
@@ -2663,7 +2156,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             setPadding(0, 0, 0, 14)
         }
         topRow.addView(makeStyledButton(ctx, "🛡️ ADMIN", accentBlue).apply {
-            textSize = 11f
+            textSize = 9f
+            setPadding(10, 6, 10, 6)
             setOnClickListener { promptAdminPassport(ctx, existingMobile.ifBlank { hardwareId }) }
         })
         topRow.addView(TextView(ctx).apply {
@@ -2749,7 +2243,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     }
                     addView(ImageView(ctx).apply {
                         setImageDrawable(createVehicleIconDrawable(vType))
-                        layoutParams = LinearLayout.LayoutParams(56, 56)
+                        layoutParams = LinearLayout.LayoutParams(64, 64)
                     })
                     addView(TextView(ctx).apply {
                         text = vType.label
@@ -2881,11 +2375,11 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
         val adminLeftBtn = Button(ctx).apply {
             text = "🛡️ ADMIN"
-            textSize = 11f
+            textSize = 9f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            background = make3dPill(accentBlue, accentGold, 12f)
-            setPadding(12, 8, 12, 8)
+            background = make3dPill(accentBlue, accentGold, 10f)
+            setPadding(10, 5, 10, 5)
             setOnClickListener {
                 Toast.makeText(ctx, "Admin Active • Target ID: $defaultRiderId", Toast.LENGTH_SHORT).show()
             }
@@ -3605,7 +3099,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 }
                 val vehicleIconView = ImageView(ctx).apply {
                     setImageDrawable(createVehicleIconDrawable(vCat))
-                    layoutParams = LinearLayout.LayoutParams(62, 62).apply { rightMargin = 10 }
+                    layoutParams = LinearLayout.LayoutParams(68, 68).apply { rightMargin = 10 }
                 }
                 val hasCoords = entry.lat != null && entry.lng != null && (entry.lat != 0.0 || entry.lng != 0.0)
                 val locInfo = if (entry.isOnline) {
@@ -4076,8 +3570,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         swAiHelp: Switch,
         swOnlyOlaRapido: Switch,
         swSoundTts: Switch,
-        swAutoAccept: Switch,
-        swScreenshot: Switch,
         onSaved: () -> Unit
     ) {
         val scroll = ScrollView(ctx)
@@ -4121,14 +3613,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             text = tr("Play Sound / TTS", "आवाज़ / TTS चलाएं", "আৱাজ / TTS চলাওক")
             isChecked = swSoundTts.isChecked
         }
-        val s3 = Switch(ctx).apply {
-            text = tr("Auto Accept", "ऑटो एक्सेप्ट", "অটো একচেপ্ট")
-            isChecked = swAutoAccept.isChecked
-        }
-        val s4 = Switch(ctx).apply {
-            text = tr("Screenshot Save to Gallery", "स्क्रीनशॉट गैलरी में सेव करें", "স্ক্ৰীণশ্বট গেলাৰীত ছেভ কৰক")
-            isChecked = swScreenshot.isChecked
-        }
 
         box.addView(TextView(ctx).apply { text = tr("Pickup Distance (Km):", "पिकअप दूरी (किमी):", "পিকআপ (কিঃমিঃ):") })
         box.addView(pEt)
@@ -4142,8 +3626,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         box.addView(aiSw)
         box.addView(s1)
         box.addView(s2)
-        box.addView(s3)
-        box.addView(s4)
         box.addView(TextView(ctx).apply {
             text = "\nRider ID: $riderId"
             textSize = 12f
@@ -4163,8 +3645,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 swAiHelp.isChecked = aiSw.isChecked
                 swOnlyOlaRapido.isChecked = s1.isChecked
                 swSoundTts.isChecked = s2.isChecked
-                swAutoAccept.isChecked = s3.isChecked
-                swScreenshot.isChecked = s4.isChecked
                 onSaved()
             }
             .setNegativeButton(tr("Close", "बंद करें", "বন্ধ কৰক"), null)
@@ -4268,7 +3748,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             setPadding(0, 0, 0, 14)
         }
         topRow.addView(makeStyledButton(ctx, "🛡️ ADMIN", accentBlue).apply {
-            textSize = 11f
+            textSize = 9f
+            setPadding(10, 6, 10, 6)
             setOnClickListener { promptAdminPassport(ctx, riderId) }
         })
         topRow.addView(TextView(ctx).apply {
@@ -4468,8 +3949,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         val pickupLimitDef = prefs.getBoolean("pickup_limit_on", false)
         val dropDef = prefs.getString("drop_km", "4.0") ?: "4.0"
         val dropLimitDef = prefs.getBoolean("drop_limit_on", false)
-        val fareDef = prefs.getString("fare_rs", "20") ?: "20"
-        val fareLimitDef = prefs.getBoolean("fare_limit_on", false)
+        val fareDef = prefs.getString("fare_rs", "100") ?: "100"
+        val fareLimitDef = prefs.getBoolean("fare_limit_on", true)
         val aiHelpDef = prefs.getBoolean("ai_help_on", true)
         val vehicleCat = VehicleCategory.fromKey(prefs.getString("rider_vehicle_type", "bike")) ?: VehicleCategory.BIKE
 
@@ -4497,29 +3978,31 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         val topBar = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(headerDark)
-            setPadding(16, 72, 16, 16)
+            setPadding(14, 72, 14, 16)
             gravity = Gravity.CENTER_VERTICAL
         }
 
         val leftAdminBtn = Button(ctx).apply {
             text = "🛡️ ADMIN"
-            textSize = 11f
+            textSize = 9f
             setTypeface(null, Typeface.BOLD)
             setTextColor(textWhite)
-            background = make3dPill(cardElevated, accentGold, 12f)
-            setPadding(12, 8, 12, 8)
+            background = make3dPill(cardElevated, accentGold, 10f)
+            setPadding(10, 5, 10, 5)
+            minWidth = 0
+            minHeight = 0
             setOnClickListener { promptAdminPassport(ctx, riderId) }
         }
 
         val riderVehicleBadge = ImageView(ctx).apply {
-            setImageDrawable(createVehicleIconDrawable(vehicleCat))
-            layoutParams = LinearLayout.LayoutParams(52, 52).apply { leftMargin = 8 }
+            setImageDrawable(createVehicleIconDrawable(vehicleCat, 180))
+            layoutParams = LinearLayout.LayoutParams(74, 74).apply { leftMargin = 8 }
         }
 
         val brandCol = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                leftMargin = 8
+                leftMargin = 10
             }
         }
         brandCol.addView(TextView(ctx).apply {
@@ -4765,8 +4248,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         val swAiHelp = Switch(ctx).apply { isChecked = aiHelpDef }
         val swOnlyOlaRapido = Switch(ctx).apply { isChecked = prefs.getBoolean("only_ola_rapido_on", true) }
         val swSoundTts = Switch(ctx).apply { isChecked = prefs.getBoolean("sound_tts_on", true) }
-        val swAutoAccept = Switch(ctx).apply { isChecked = isAutoAcceptEnabled }
-        val swScreenshot = Switch(ctx).apply { isChecked = prefs.getBoolean("screenshot_gallery_on", true) }
 
         val badgePickup = makeStatusPillBadge(ctx, swPickupLimit.isChecked)
         val badgeDrop = makeStatusPillBadge(ctx, swDropLimit.isChecked)
@@ -4774,18 +4255,16 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         val badgeAiHelp = makeStatusPillBadge(ctx, swAiHelp.isChecked)
         val badgeOlaRapido = makeStatusPillBadge(ctx, swOnlyOlaRapido.isChecked)
         val badgeSoundTts = makeStatusPillBadge(ctx, swSoundTts.isChecked)
-        val badgeAutoAccept = makeStatusPillBadge(ctx, swAutoAccept.isChecked)
-        val badgeScreenshot = makeStatusPillBadge(ctx, swScreenshot.isChecked)
 
         val refreshRulesSummary: () -> Unit = {
             val pKm = pickupEt.text.toString().trim().ifEmpty { "1.0" }
             val dKm = dropEt.text.toString().trim().ifEmpty { "4.0" }
-            val fRs = amountEt.text.toString().trim().ifEmpty { "20" }
+            val fRs = amountEt.text.toString().trim().ifEmpty { "100" }
             val pOn = swPickupLimit.isChecked
             val dOn = swDropLimit.isChecked
             val fOn = swFareLimit.isChecked
             rulesSummaryTv.text = if (shouldAcceptOrderDirectly(pOn, dOn, fOn)) {
-                "Open Ride Mode • सभी दूरी/किराया सीमाएँ (Pickup, Drop, Fare) OFF"
+                "Open Ride Mode • सभी दूरी/किराया सीमाएँ (Pickup, Drop, Max Fare) OFF"
             } else {
                 val pPart = if (pOn) "Pickup <= ${pKm}Km (ON)" else "Pickup $pKm (OFF)"
                 val dPart = if (dOn) "Drop <= ${dKm}Km (ON)" else "Drop $dKm (OFF)"
@@ -4799,15 +4278,15 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
         fun setAutoAcceptState(newState: Boolean, announce: Boolean) {
             isAutoAcceptEnabled = newState
-            swAutoAccept.isChecked = newState
-            updateStatusPillBadge(badgeAutoAccept, newState)
-            prefs.edit().putBoolean("auto_accept_live", newState).apply()
+            prefs.edit()
+                .putBoolean("auto_accept_live", newState)
+                .putBoolean("floating_overlay_active", false)
+                .apply()
             if (newState) {
                 autoAcceptBtn.text = tr("⚡ AUTO ACCEPT\nON", "⚡ ऑटो एक्सेप्ट\nचालू", "⚡ অটো একচেপ্ট\nচালু")
                 autoAcceptBtn.background = make3dPill(accentGreen, accentGold, 14f)
                 fleetStateTv.text = tr("✅ Active • Auto Accept ON", "✅ सक्रिय • ऑटो एक्सेप्ट चालू", "✅ সক্ৰিয় • অটো একচেপ্ট চালু")
                 fleetStateTv.setTextColor(accentGreenBright)
-                showFloatingBubbleOverlay(ctx, syncDashboardFromPrefs)
                 if (announce) {
                     speakSwitchState(ctx, swSoundTts.isChecked, tr("Auto accept", "ऑटो एक्सेप्ट", "অটো একচেপ্ট"), true)
                 }
@@ -4820,8 +4299,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     tr("⏸️ Standby (Open ⋮ to Activate Engine)", "⏸️ स्टैंडबाय (⋮ से इंजन एक्टिव करें)", "⏸️ ষ্টেণ্ডবাই (⋮ ৰ পৰা ইঞ্জিন এক্টিভ কৰক)")
                 }
                 fleetStateTv.setTextColor(if (isEngineActivated) accentGold else Color.parseColor("#F87171"))
-                removeFloatingOverlay(ctx)
-                prefs.edit().putBoolean("floating_overlay_active", false).apply()
                 if (announce) {
                     speakSwitchState(ctx, swSoundTts.isChecked, tr("Auto accept", "ऑटो एक्सेप्ट", "অটো একচেপ্ট"), false)
                 }
@@ -4867,32 +4344,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 else tr("Voice alert is off", "आवाज़ सूचना बंद है", "আৱাজ সতৰ্কবাণী বন্ধ কৰা হৈছে")
             )
         }
-        swAutoAccept.setOnCheckedChangeListener { _, isChecked ->
-            if (isChecked && !isEngineActivated) {
-                swAutoAccept.isChecked = false
-                updateStatusPillBadge(badgeAutoAccept, false)
-                Toast.makeText(
-                    ctx,
-                    tr("Open ⋮ on top to Activate Engine first", "पहले ऊपर ⋮ से इंजन एक्टिव करें", "প্ৰথমে ওপৰৰ ⋮ ৰ পৰা ইঞ্জিন এক্টিভ কৰক"),
-                    Toast.LENGTH_SHORT
-                ).show()
-                return@setOnCheckedChangeListener
-            }
-            if (isChecked && !isAccessibilityEnabledForThisApp(ctx)) {
-                swAutoAccept.isChecked = false
-                updateStatusPillBadge(badgeAutoAccept, false)
-                openAccessibilityScreen(ctx)
-                return@setOnCheckedChangeListener
-            }
-            if (isChecked != isAutoAcceptEnabled) {
-                setAutoAcceptState(isChecked, announce = true)
-            }
-        }
-        swScreenshot.setOnCheckedChangeListener { _, isChecked ->
-            updateStatusPillBadge(badgeScreenshot, isChecked)
-            prefs.edit().putBoolean("screenshot_gallery_on", isChecked).apply()
-            speakSwitchState(ctx, swSoundTts.isChecked, tr("Screenshot save", "स्क्रीनशॉट सेव", "স্ক্ৰীণশ্বট ছেভ"), isChecked)
-        }
 
         val savePrefsAction: () -> Unit = {
             refreshRulesSummary()
@@ -4906,8 +4357,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 .putBoolean("ai_help_on", swAiHelp.isChecked)
                 .putBoolean("only_ola_rapido_on", swOnlyOlaRapido.isChecked)
                 .putBoolean("sound_tts_on", swSoundTts.isChecked)
-                .putBoolean("auto_accept_live", swAutoAccept.isChecked)
-                .putBoolean("screenshot_gallery_on", swScreenshot.isChecked)
                 .putBoolean("parcel_mode_on", isParcelModeOn)
                 .apply()
             speakText(ctx, swSoundTts.isChecked, tr("Rider preferences saved", "सेटिंग्स सेव हो गई हैं", "ৰাইডাৰ ছেটিংছ ছেভ কৰা হৈছে"))
@@ -5000,7 +4449,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     batLabel -> openBatterySettingsScreen(ctx)
                     setLabel -> openRiderSettingsDialog(
                         ctx, riderId, pickupEt, swPickupLimit, dropEt, swDropLimit,
-                        amountEt, swFareLimit, swAiHelp, swOnlyOlaRapido, swSoundTts, swAutoAccept, swScreenshot, savePrefsAction
+                        amountEt, swFareLimit, swAiHelp, swOnlyOlaRapido, swSoundTts, savePrefsAction
                     )
                     langLabel -> openLanguageSelectionDialog(ctx) {
                         gpsUiHandler.removeCallbacks(gpsUiRunnable)
@@ -5201,8 +4650,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         rulesCard.addView(buildGlowingFeatureRow(tr("🤖 AI Help", "🤖 AI हेल्प", "🤖 AI সহায়"), GlowingFeatureIcon.AI_HELP, badgeAiHelp, swAiHelp))
         rulesCard.addView(buildGlowingFeatureRow(tr("⚡ Only Ola / Rapido", "⚡ केवल Ola / Rapido", "⚡ কেৱল Ola / Rapido"), GlowingFeatureIcon.OLA_RAPIDO, badgeOlaRapido, swOnlyOlaRapido))
         rulesCard.addView(buildGlowingFeatureRow(tr("🔊 Play Sound / TTS", "🔊 आवाज़ / TTS चलाएं", "🔊 আৱাজ / TTS চলাওক"), GlowingFeatureIcon.SOUND_TTS, badgeSoundTts, swSoundTts))
-        rulesCard.addView(buildGlowingFeatureRow(tr("🎯 Auto Accept", "🎯 ऑटो एक्सेप्ट", "🎯 অটো একচেপ্ট"), GlowingFeatureIcon.AUTO_ACCEPT, badgeAutoAccept, swAutoAccept))
-        rulesCard.addView(buildGlowingFeatureRow(tr("📸 Screenshot Save to Gallery", "📸 स्क्रीनशॉट गैलरी में सेव करें", "📸 স্ক্ৰীণশ্বট গেলাৰীত ছেভ কৰক"), GlowingFeatureIcon.SCREENSHOT, badgeScreenshot, swScreenshot))
 
         rulesCard.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, 4) })
         rulesCard.addView(makeStyledButton(
@@ -5508,18 +4955,17 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     return
                 }
                 isContinuousLoopActive = true
-                val speedMs = prefs.getLong("repeat_tap_interval_ms", 260L).coerceIn(140L, 2500L)
+                val speedMs = 240L
                 val root = rootInActiveWindow
 
-                if (!isDispatchBusy) {
+                if (!isDispatchBusy && root != null) {
                     isDispatchBusy = true
                     workerExecutor.execute {
                         try {
                             val currentPrefs = getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
                             if (!isLoopAllowedNow(currentPrefs)) return@execute
-                            val shouldTap = root == null || shouldTriggerByRiderRules(root, currentPrefs)
-                            if (shouldTap) {
-                                tapAllActiveDotsNow(currentPrefs)
+                            if (shouldTriggerByRiderRules(root, currentPrefs)) {
+                                acceptOrderFromNodeOrDefault(root, currentPrefs)
                             }
                         } catch (_: Exception) {
                         } finally {
@@ -5567,6 +5013,24 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             }
         }
 
+        private fun findAcceptActionNode(node: AccessibilityNodeInfo?, depth: Int): AccessibilityNodeInfo? {
+            if (node == null || depth > 10) return null
+            val txt = "${node.text ?: ""} ${node.contentDescription ?: ""}".trim().lowercase(Locale.US)
+            if (txt.contains("accept") || txt.contains("एक्सेप्ट") || txt.contains("स्वीकार")) {
+                var target: AccessibilityNodeInfo? = node
+                while (target != null && !target.isClickable) {
+                    target = target.parent
+                }
+                return target ?: node
+            }
+            val count = node.childCount.coerceAtMost(24)
+            for (i in 0 until count) {
+                val found = findAcceptActionNode(node.getChild(i), depth + 1)
+                if (found != null) return found
+            }
+            return null
+        }
+
         private fun shouldTriggerByRiderRules(root: AccessibilityNodeInfo, prefs: android.content.SharedPreferences): Boolean {
             val pickupOn = prefs.getBoolean("pickup_limit_on", false)
             val dropOn = prefs.getBoolean("drop_limit_on", false)
@@ -5580,10 +5044,12 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             collectScreenText(root, sb, 0)
             val lower = sb.toString().lowercase(Locale.US)
 
-            val kmMatches = Regex("(\\d+(?:\\.\\d+)?)\\s*km").findAll(lower).mapNotNull { it.groupValues.getOrNull(1)?.toDoubleOrNull() }.toList()
+            val kmMatches = Regex("(\\d+(?:\\.\\d+)?)\\s*km").findAll(lower)
+                .mapNotNull { it.groupValues.getOrNull(1)?.toDoubleOrNull() }
+                .toList()
             val maxPickupKm = prefs.getString("pickup_km", "1.0")?.trim()?.toDoubleOrNull() ?: 1.0
             val maxDropKm = prefs.getString("drop_km", "4.0")?.trim()?.toDoubleOrNull() ?: 4.0
-            val maxFareRs = prefs.getString("fare_rs", "20")?.trim()?.toDoubleOrNull() ?: 20.0
+            val maxFareRs = prefs.getString("fare_rs", "100")?.trim()?.toDoubleOrNull() ?: 100.0
 
             if (pickupOn && kmMatches.isNotEmpty() && kmMatches.first() > maxPickupKm) {
                 return false
@@ -5611,45 +5077,15 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             ensureContinuousLoopStarted()
         }
 
-        private fun captureOrderScreenshotToGallery(prefs: android.content.SharedPreferences) {
-            if (!prefs.getBoolean("screenshot_gallery_on", true)) return
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
-            try {
-                takeScreenshot(
-                    Display.DEFAULT_DISPLAY,
-                    workerExecutor,
-                    object : TakeScreenshotCallback {
-                        override fun onSuccess(screenshot: ScreenshotResult) {
-                            try {
-                                val hwBuf = screenshot.hardwareBuffer
-                                val colorSpace = screenshot.colorSpace
-                                val bmp = Bitmap.wrapHardwareBuffer(hwBuf, colorSpace)?.copy(Bitmap.Config.ARGB_8888, false)
-                                hwBuf.close()
-                                if (bmp != null) {
-                                    saveBitmapToGallery(applicationContext, bmp, "OrderAccept")
-                                }
-                            } catch (_: Exception) {
-                            }
-                        }
-
-                        override fun onFailure(errorCode: Int) {
-                        }
-                    }
-                )
-            } catch (_: Exception) {
-            }
-        }
-
         private fun onAcceptedActionDone(prefs: android.content.SharedPreferences) {
             tapHandler.post {
                 if (!isLoopAllowedNow(prefs)) return@post
-                captureOrderScreenshotToGallery(prefs)
                 val count = prefs.getInt("auto_accepted_count", 0) + 1
                 prefs.edit().putInt("auto_accepted_count", count).apply()
             }
         }
 
-        private fun dispatchSingleDotTap(
+        private fun dispatchSingleTapAt(
             x: Float,
             y: Float,
             prefs: android.content.SharedPreferences,
@@ -5687,44 +5123,14 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             }
         }
 
-        private fun dispatchRightToLeftSlide(startX: Float, endX: Float, y: Float, mult: Float = 1.0f): Boolean {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
-            return try {
-                val safeMult = mult.coerceIn(1.0f, 2.5f)
-                val span = ((startX - endX) * safeMult).coerceAtLeast(80f)
-                val actualEndX = (startX - span).coerceAtLeast(40f)
-                if (startX <= actualEndX || y <= 0f) return false
-                val path = Path().apply {
-                    moveTo(startX, y)
-                    lineTo(actualEndX, y)
-                }
-                val stroke = GestureDescription.StrokeDescription(path, 0L, 90L)
-                val gesture = GestureDescription.Builder().addStroke(stroke).build()
-                dispatchGesture(gesture, null, null)
-                true
-            } catch (_: Exception) {
-                false
-            }
-        }
-
-        private fun tapAllActiveDotsNow(prefs: android.content.SharedPreferences): Boolean {
+        private fun acceptOrderFromNodeOrDefault(
+            root: AccessibilityNodeInfo,
+            prefs: android.content.SharedPreferences
+        ): Boolean {
             if (!isLoopAllowedNow(prefs)) {
                 stopContinuousLoop()
                 return false
             }
-            val dm = resources.displayMetrics
-            val w = dm.widthPixels
-            val h = dm.heightPixels
-            if (w <= 0 || h <= 0) return false
-
-            val maxDots = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
-            val activeDots = prefs.getInt("rider_dot_count", minOf(5, maxDots)).coerceIn(1, maxDots)
-            val slideOn = prefs.getBoolean("auto_slide_enabled_global", autoSlideEnabledGlobal)
-            val mult = prefs.getFloat("swipe_length_mult", swipeLengthMultiplier).coerceIn(1.0f, 2.5f)
-
-            val xRatios = listOf(0.50f, 0.65f, 0.56f, 0.72f, 0.48f, 0.62f)
-            val yRatios = listOf(0.45f, 0.565f, 0.39f, 0.65f, 0.48f, 0.72f)
-
             val now = System.currentTimeMillis()
             val recordAction = if (now - lastTriggerStamp >= 1200L) {
                 lastTriggerStamp = now
@@ -5732,32 +5138,30 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             } else {
                 false
             }
+            val actionToRun: (() -> Unit)? = if (recordAction) {
+                { onAcceptedActionDone(prefs) }
+            } else {
+                null
+            }
 
-            var anyDispatched = false
-            for (i in 0 until activeDots) {
-                if (!isLoopAllowedNow(prefs)) break
-                val defX = ((w * xRatios[i % xRatios.size]) - dotHalfPx).toInt().coerceIn(0, (w - dotSizePx).coerceAtLeast(0))
-                val defY = ((h * yRatios[i % yRatios.size]) - dotHalfPx).toInt().coerceIn(0, (h - dotSizePx).coerceAtLeast(0))
-                val x = (prefs.getInt("dot_x_$i", defX) + dotHalfPx).toFloat().coerceIn(8f, (w - 8).toFloat())
-                val y = (prefs.getInt("dot_y_$i", defY) + dotHalfPx).toFloat().coerceIn(8f, (h - 8).toFloat())
-
-                val actionToRun: (() -> Unit)? = if (i == 0 && recordAction) {
-                    { onAcceptedActionDone(prefs) }
-                } else {
-                    null
+            val acceptNode = findAcceptActionNode(root, 0)
+            if (acceptNode != null) {
+                if (acceptNode.isClickable && acceptNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    actionToRun?.invoke()
+                    return true
                 }
-                if (dispatchSingleDotTap(x, y, prefs, actionToRun)) {
-                    anyDispatched = true
+                val bounds = Rect()
+                acceptNode.getBoundsInScreen(bounds)
+                if (bounds.width() > 0 && bounds.height() > 0) {
+                    return dispatchSingleTapAt(bounds.exactCenterX(), bounds.exactCenterY(), prefs, actionToRun)
                 }
             }
 
-            if (slideOn && recordAction && isLoopAllowedNow(prefs)) {
-                val slideY = h * 0.565f
-                val okSlide = dispatchRightToLeftSlide(w * 0.82f, w * 0.35f, slideY, mult)
-                anyDispatched = anyDispatched || okSlide
-            }
-
-            return anyDispatched
+            val dm = resources.displayMetrics
+            val w = dm.widthPixels
+            val h = dm.heightPixels
+            if (w <= 0 || h <= 0) return false
+            return dispatchSingleTapAt(w * 0.56f, h * 0.565f, prefs, actionToRun)
         }
 
         private fun containsOrderCardHint(node: AccessibilityNodeInfo?, depth: Int): Boolean {
@@ -5765,7 +5169,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             val txt = "${node.text ?: ""} ${node.contentDescription ?: ""}".lowercase(Locale.US)
             if (txt.contains("km") || txt.contains("₹") || txt.contains("bike") || txt.contains("order") ||
                 txt.contains("cash") || txt.contains("rapido") || txt.contains("airride") || txt.contains("air ride") ||
-                txt.contains("एक्सेप्ट") || txt.contains("स्वीकार")
+                txt.contains("accept") || txt.contains("एक्सेप्ट") || txt.contains("स्वीकार")
             ) {
                 return true
             }
