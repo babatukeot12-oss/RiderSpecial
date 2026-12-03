@@ -972,7 +972,7 @@ class MainActivity : Activity() {
         return when {
             q.contains("पिकअप") || q.contains("pickup") || q.contains("ड्रॉप") || q.contains("drop") ||
                 q.contains("किराया") || q.contains("फेयर") || q.contains("fare") || q.contains("अमाउंट") || q.contains("ऑफ") ->
-                "पिकअप, ड्रॉप और किराया तीनों ऑफ रहने और ऑटो एक्सेप्ट ऑन रहने पर दूरी या किराए की कोई रोक नहीं लगती। जब कोई नियम ऑन रहता है, तो उसी तय सीमा के अनुसार नियम काम करता है।"
+                "पिकअप, ड्रॉप और किराया तीनों ऑफ रहने और ऑटो एक्सेप्ट ऑन रहने पर दूरी या किराए की कोई रोक नहीं लगती, लेकिन एक्सेप्ट तभी होगा जब स्क्रीन पर एक्सेप्ट बटन आए। जब कोई नियम ऑन रहता है, तो उसी तय सीमा के अनुसार नियम काम करता है।"
             q.contains("इंजन") || q.contains("engine") || q.contains("लोकेशन") || q.contains("gps") || q.contains("location") ->
                 "ऊपर दाएँ कोने के तीन डॉट मेनू से एक्टिवेट इंजन दबाएं, और फ़ोन में लोकेशन व जीपीएस चालू रखें। इससे आपकी लाइव लोकेशन अपडेट होती है।"
             q.contains("एक्सेसिबिलिटी") || q.contains("accessibility") ->
@@ -1618,7 +1618,7 @@ Captain Smart Pro — Companion for Every Rider
 
 1. Rules & Auto Accept
 • Open Settings > Accessibility > Downloaded apps > Captain Smart Pro and turn it ON.
-• Set Pickup (Km), Drop (Km), Max Fare (₹), and Parcel mode cleanly while display is ON.
+• Set Pickup (Km), Drop (Km), Fare (₹), and Parcel mode cleanly while display is ON.
 
 2. Battery & GPS Settings
 • Keep Phone Location (GPS) ON and set Battery Saver to No Restrictions so background service never stops.
@@ -1628,7 +1628,7 @@ Captain Smart Pro — राइडर भाइयों का अपना स
 
 1. नियम और Auto Accept
 • फ़ोन की Settings > Accessibility > Downloaded apps > Captain Smart Pro को ON करें।
-• Pickup (Km), Drop (Km), Max Fare (₹) और Parcel मोड साफ़ रखें (डिस्प्ले चालू रखते हुए)।
+• Pickup (Km), Drop (Km), Fare (₹) और Parcel मोड साफ़ रखें (डिस्प्ले चालू रखते हुए)।
 
 2. बैटरी और GPS सेटिंग्स
 • फ़ोन में Location (GPS) चालू रखें और बैटरी सेटिंग्स में ऐप को No Restrictions पर रखें ताकि बैकग्राउंड में सर्विस न रुके।
@@ -1638,7 +1638,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
 ১. নিয়ম আৰু Auto Accept
 • ফোনৰ Settings > Accessibility > Downloaded apps > Captain Smart Pro অন কৰক।
-• Pickup, Drop, Max Fare আৰু Parcel মোড ব্যৱহাৰ কৰক।
+• Pickup, Drop, Fare আৰু Parcel মোড ব্যৱহাৰ কৰক।
             """.trimIndent()
         )
     }
@@ -4264,7 +4264,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             val dOn = swDropLimit.isChecked
             val fOn = swFareLimit.isChecked
             rulesSummaryTv.text = if (shouldAcceptOrderDirectly(pOn, dOn, fOn)) {
-                "Open Ride Mode • सभी दूरी/किराया सीमाएँ (Pickup, Drop, Max Fare) OFF"
+                "Open Ride Mode • Accept बटन दिखने पर एक्सेप्ट (Pickup/Drop/Fare OFF)"
             } else {
                 val pPart = if (pOn) "Pickup <= ${pKm}Km (ON)" else "Pickup $pKm (OFF)"
                 val dPart = if (dOn) "Drop <= ${dKm}Km (ON)" else "Drop $dKm (OFF)"
@@ -4554,8 +4554,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     .putBoolean("drop_limit_on", false)
                     .putBoolean("fare_limit_on", false)
                     .apply()
-                Toast.makeText(ctx, "Pickup, Drop और Max Fare OFF — ऑर्डर दिखने पर ऑटो-एक्सेप्ट चालू", Toast.LENGTH_LONG).show()
-                speakText(ctx, swSoundTts.isChecked, "पिकअप, ड्रॉप और किराया सीमा ऑफ है, ऑर्डर दिखने पर ऑटो-एक्सेप्ट चलेगा")
+                Toast.makeText(ctx, "Pickup, Drop और Max Fare OFF — Accept बटन दिखने पर ही एक्सेप्ट होगा", Toast.LENGTH_LONG).show()
+                speakText(ctx, swSoundTts.isChecked, "पिकअप, ड्रॉप और किराया सीमा ऑफ है, एक्सेप्ट बटन आने पर ही एक्सेप्ट होगा")
             }
         }
         quickRuleRow.addView(openRideModeBtn)
@@ -4955,7 +4955,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     return
                 }
                 isContinuousLoopActive = true
-                val speedMs = 240L
+                val speedMs = 260L
                 val root = rootInActiveWindow
 
                 if (!isDispatchBusy && root != null) {
@@ -4964,8 +4964,9 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                         try {
                             val currentPrefs = getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
                             if (!isLoopAllowedNow(currentPrefs)) return@execute
-                            if (shouldTriggerByRiderRules(root, currentPrefs)) {
-                                acceptOrderFromNodeOrDefault(root, currentPrefs)
+                            val acceptNode = findAcceptActionNode(root, 0)
+                            if (acceptNode != null && shouldTriggerByRiderRules(root, acceptNode, currentPrefs)) {
+                                acceptOrderFromNode(acceptNode, currentPrefs)
                             }
                         } catch (_: Exception) {
                         } finally {
@@ -5031,13 +5032,22 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             return null
         }
 
-        private fun shouldTriggerByRiderRules(root: AccessibilityNodeInfo, prefs: android.content.SharedPreferences): Boolean {
+        private fun shouldTriggerByRiderRules(
+            root: AccessibilityNodeInfo,
+            acceptNode: AccessibilityNodeInfo,
+            prefs: android.content.SharedPreferences
+        ): Boolean {
+            if (!acceptNode.isVisibleToUser) return false
+            val bounds = Rect()
+            acceptNode.getBoundsInScreen(bounds)
+            if (bounds.width() <= 0 || bounds.height() <= 0) return false
+
             val pickupOn = prefs.getBoolean("pickup_limit_on", false)
             val dropOn = prefs.getBoolean("drop_limit_on", false)
-            val fareOn = prefs.getBoolean("fare_limit_on", false)
+            val fareOn = prefs.getBoolean("fare_limit_on", true)
 
             if (!pickupOn && !dropOn && !fareOn) {
-                return containsOrderCardHint(root, 0)
+                return true
             }
 
             val sb = StringBuilder()
@@ -5065,7 +5075,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     return false
                 }
             }
-            return containsOrderCardHint(root, 0)
+            return true
         }
 
         override fun onServiceConnected() {
@@ -5123,8 +5133,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             }
         }
 
-        private fun acceptOrderFromNodeOrDefault(
-            root: AccessibilityNodeInfo,
+        private fun acceptOrderFromNode(
+            acceptNode: AccessibilityNodeInfo,
             prefs: android.content.SharedPreferences
         ): Boolean {
             if (!isLoopAllowedNow(prefs)) {
@@ -5144,38 +5154,14 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 null
             }
 
-            val acceptNode = findAcceptActionNode(root, 0)
-            if (acceptNode != null) {
-                if (acceptNode.isClickable && acceptNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                    actionToRun?.invoke()
-                    return true
-                }
-                val bounds = Rect()
-                acceptNode.getBoundsInScreen(bounds)
-                if (bounds.width() > 0 && bounds.height() > 0) {
-                    return dispatchSingleTapAt(bounds.exactCenterX(), bounds.exactCenterY(), prefs, actionToRun)
-                }
-            }
-
-            val dm = resources.displayMetrics
-            val w = dm.widthPixels
-            val h = dm.heightPixels
-            if (w <= 0 || h <= 0) return false
-            return dispatchSingleTapAt(w * 0.56f, h * 0.565f, prefs, actionToRun)
-        }
-
-        private fun containsOrderCardHint(node: AccessibilityNodeInfo?, depth: Int): Boolean {
-            if (node == null || depth > 8) return false
-            val txt = "${node.text ?: ""} ${node.contentDescription ?: ""}".lowercase(Locale.US)
-            if (txt.contains("km") || txt.contains("₹") || txt.contains("bike") || txt.contains("order") ||
-                txt.contains("cash") || txt.contains("rapido") || txt.contains("airride") || txt.contains("air ride") ||
-                txt.contains("accept") || txt.contains("एक्सेप्ट") || txt.contains("स्वीकार")
-            ) {
+            if (acceptNode.isClickable && acceptNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                actionToRun?.invoke()
                 return true
             }
-            val count = node.childCount.coerceAtMost(24)
-            for (i in 0 until count) {
-                if (containsOrderCardHint(node.getChild(i), depth + 1)) return true
+            val bounds = Rect()
+            acceptNode.getBoundsInScreen(bounds)
+            if (bounds.width() > 0 && bounds.height() > 0) {
+                return dispatchSingleTapAt(bounds.exactCenterX(), bounds.exactCenterY(), prefs, actionToRun)
             }
             return false
         }
