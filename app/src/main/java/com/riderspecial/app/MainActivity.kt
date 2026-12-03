@@ -4955,7 +4955,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     return
                 }
                 isContinuousLoopActive = true
-                val speedMs = 260L
+                val speedMs = 350L
                 val root = rootInActiveWindow
 
                 if (!isDispatchBusy && root != null) {
@@ -4964,9 +4964,11 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                         try {
                             val currentPrefs = getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
                             if (!isLoopAllowedNow(currentPrefs)) return@execute
+                            val now = System.currentTimeMillis()
+                            if (now - lastTriggerStamp < 1800L) return@execute
                             val acceptNode = findAcceptActionNode(root, 0)
                             if (acceptNode != null && shouldTriggerByRiderRules(root, acceptNode, currentPrefs)) {
-                                acceptOrderFromNode(acceptNode, currentPrefs)
+                                acceptOrderFromNode(acceptNode, currentPrefs, now)
                             }
                         } catch (_: Exception) {
                         } finally {
@@ -5023,7 +5025,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             ) {
                 val bounds = Rect()
                 node.getBoundsInScreen(bounds)
-                if (bounds.width() > 0 && bounds.height() > 0) {
+                if (bounds.width() > 20 && bounds.height() > 20) {
                     if (node.isClickable) return node
                     val parent = node.parent
                     if (parent != null && parent.isClickable) return parent
@@ -5046,7 +5048,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             if (!acceptNode.isVisibleToUser) return false
             val bounds = Rect()
             acceptNode.getBoundsInScreen(bounds)
-            if (bounds.width() <= 0 || bounds.height() <= 0) return false
+            if (bounds.width() <= 20 || bounds.height() <= 20) return false
 
             val pickupOn = prefs.getBoolean("pickup_limit_on", false)
             val dropOn = prefs.getBoolean("drop_limit_on", false)
@@ -5141,24 +5143,15 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
         private fun acceptOrderFromNode(
             acceptNode: AccessibilityNodeInfo,
-            prefs: android.content.SharedPreferences
+            prefs: android.content.SharedPreferences,
+            nowMillis: Long
         ): Boolean {
             if (!isLoopAllowedNow(prefs)) {
                 stopContinuousLoop()
                 return false
             }
-            val now = System.currentTimeMillis()
-            val recordAction = if (now - lastTriggerStamp >= 1200L) {
-                lastTriggerStamp = now
-                true
-            } else {
-                false
-            }
-            val actionToRun: (() -> Unit)? = if (recordAction) {
-                { onAcceptedActionDone(prefs) }
-            } else {
-                null
-            }
+            lastTriggerStamp = nowMillis
+            val actionToRun: (() -> Unit)? = { onAcceptedActionDone(prefs) }
 
             if (acceptNode.isClickable && acceptNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
                 actionToRun?.invoke()
@@ -5166,7 +5159,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             }
             val bounds = Rect()
             acceptNode.getBoundsInScreen(bounds)
-            if (bounds.width() > 0 && bounds.height() > 0) {
+            if (bounds.width() > 20 && bounds.height() > 20) {
                 return dispatchSingleTapAt(bounds.exactCenterX(), bounds.exactCenterY(), prefs, actionToRun)
             }
             return false
