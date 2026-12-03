@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.annotation.DrawableRes
+import java.util.Locale
 
 enum class VehicleType(
     val key: String,
@@ -21,9 +22,13 @@ enum class VehicleType(
 
     companion object {
         fun fromKey(rawKey: String?): VehicleType? {
-            val normalized = rawKey?.trim()?.lowercase()?.replace(" ", "_")?.replace("-", "_")
+            val normalized = rawKey?.trim()
+                ?.lowercase(Locale.US)
+                ?.replace(" ", "_")
+                ?.replace("-", "_")
+            val rawLower = rawKey?.trim()?.lowercase(Locale.US)
             return entries.firstOrNull {
-                it.key == normalized || it.label.lowercase() == rawKey?.trim()?.lowercase()
+                it.key == normalized || it.label.lowercase(Locale.US) == rawLower
             }
         }
 
