@@ -1,7 +1,5 @@
 package com.riderspecial.app
 
-import android.accessibilityservice.AccessibilityService
-import android.accessibilityservice.GestureDescription
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.NotificationChannel
@@ -16,7 +14,6 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
@@ -45,8 +42,6 @@ import android.text.TextUtils
 import android.util.Base64
 import android.view.Gravity
 import android.view.View
-import android.view.accessibility.AccessibilityEvent
-import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -64,7 +59,6 @@ import com.google.firebase.database.FirebaseDatabase
 import com.google.firebase.database.ValueEventListener
 import java.io.ByteArrayOutputStream
 import java.util.Locale
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 class MainActivity : Activity() {
@@ -372,8 +366,8 @@ class MainActivity : Activity() {
 
     private fun isAccessibilityEnabledForThisApp(ctx: Context): Boolean {
         return try {
-            val expectedInner = "${ctx.packageName}/${MainActivity::class.java.name}\$RideAutoAcceptService"
-            val expectedShort = "${ctx.packageName}/.MainActivity\$RideAutoAcceptService"
+            val expectedInner = "${ctx.packageName}/${ctx.packageName}.RideAutoAcceptService"
+            val expectedShort = "${ctx.packageName}/.RideAutoAcceptService"
             val enabledServices = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
             val splitter = TextUtils.SimpleStringSplitter(':')
             splitter.setString(enabledServices)
@@ -4923,277 +4917,5 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             }
         }
         return Bitmap.createScaledBitmap(bmp, 320, 320, false)
-    }
-
-    inner class RideAutoAcceptService : AccessibilityService() {
-        private val tapHandler = Handler(Looper.getMainLooper())
-        private val workerExecutor = Executors.newSingleThreadExecutor()
-        private var isContinuousLoopActive = false
-        private var isDispatchBusy = false
-        private var lastTriggerStamp = 0L
-
-        private fun isDisplayInteractiveNow(): Boolean {
-            return try {
-                val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
-                pm?.isInteractive ?: true
-            } catch (_: Exception) {
-                true
-            }
-        }
-
-        private fun isLoopAllowedNow(prefs: android.content.SharedPreferences): Boolean {
-            return isDisplayInteractiveNow() &&
-                prefs.getBoolean("engine_activated_live", false) &&
-                prefs.getBoolean("auto_accept_live", false)
-        }
-
-        private val continuousTapRunnable = object : Runnable {
-            override fun run() {
-                val prefs = getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
-                if (!isLoopAllowedNow(prefs)) {
-                    stopContinuousLoop()
-                    return
-                }
-                isContinuousLoopActive = true
-                val speedMs = 350L
-                val root = rootInActiveWindow
-
-                if (!isDispatchBusy && root != null) {
-                    isDispatchBusy = true
-                    workerExecutor.execute {
-                        try {
-                            val currentPrefs = getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
-                            if (!isLoopAllowedNow(currentPrefs)) return@execute
-                            val now = System.currentTimeMillis()
-                            if (now - lastTriggerStamp < 1800L) return@execute
-                            val acceptNode = findAcceptActionNode(root, 0)
-                            if (acceptNode != null && shouldTriggerByRiderRules(root, acceptNode, currentPrefs)) {
-                                acceptOrderFromNode(acceptNode, currentPrefs, now)
-                            }
-                        } catch (_: Exception) {
-                        } finally {
-                            isDispatchBusy = false
-                        }
-                    }
-                }
-
-                if (isLoopAllowedNow(prefs)) {
-                    tapHandler.postDelayed(this, speedMs)
-                } else {
-                    stopContinuousLoop()
-                }
-            }
-        }
-
-        private fun ensureContinuousLoopStarted() {
-            val prefs = getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
-            if (!isLoopAllowedNow(prefs)) {
-                stopContinuousLoop()
-                return
-            }
-            if (!isContinuousLoopActive) {
-                isContinuousLoopActive = true
-                tapHandler.removeCallbacks(continuousTapRunnable)
-                tapHandler.post(continuousTapRunnable)
-            }
-        }
-
-        private fun stopContinuousLoop() {
-            isContinuousLoopActive = false
-            isDispatchBusy = false
-            tapHandler.removeCallbacks(continuousTapRunnable)
-        }
-
-        private fun collectScreenText(node: AccessibilityNodeInfo?, out: StringBuilder, depth: Int) {
-            if (node == null || depth > 8 || out.length > 1800) return
-            val t = node.text?.toString()
-            val d = node.contentDescription?.toString()
-            if (!t.isNullOrBlank()) out.append(t).append(" ")
-            if (!d.isNullOrBlank()) out.append(d).append(" ")
-            val count = node.childCount.coerceAtMost(24)
-            for (i in 0 until count) {
-                collectScreenText(node.getChild(i), out, depth + 1)
-            }
-        }
-
-        private fun findAcceptActionNode(node: AccessibilityNodeInfo?, depth: Int): AccessibilityNodeInfo? {
-            if (node == null || depth > 10) return null
-            val txt = "${node.text ?: ""} ${node.contentDescription ?: ""}".trim().lowercase(Locale.US)
-            if (txt.isNotEmpty() &&
-                (txt.contains("accept") || txt.contains("एक्सेप्ट") || txt.contains("स्वीकार")) &&
-                node.isVisibleToUser
-            ) {
-                val bounds = Rect()
-                node.getBoundsInScreen(bounds)
-                if (bounds.width() > 20 && bounds.height() > 20) {
-                    if (node.isClickable) return node
-                    val parent = node.parent
-                    if (parent != null && parent.isClickable) return parent
-                    return node
-                }
-            }
-            val count = node.childCount.coerceAtMost(24)
-            for (i in 0 until count) {
-                val found = findAcceptActionNode(node.getChild(i), depth + 1)
-                if (found != null) return found
-            }
-            return null
-        }
-
-        private fun shouldTriggerByRiderRules(
-            root: AccessibilityNodeInfo,
-            acceptNode: AccessibilityNodeInfo,
-            prefs: android.content.SharedPreferences
-        ): Boolean {
-            if (!acceptNode.isVisibleToUser) return false
-            val bounds = Rect()
-            acceptNode.getBoundsInScreen(bounds)
-            if (bounds.width() <= 20 || bounds.height() <= 20) return false
-
-            val pickupOn = prefs.getBoolean("pickup_limit_on", false)
-            val dropOn = prefs.getBoolean("drop_limit_on", false)
-            val fareOn = prefs.getBoolean("fare_limit_on", true)
-
-            if (!pickupOn && !dropOn && !fareOn) {
-                return true
-            }
-
-            val sb = StringBuilder()
-            collectScreenText(root, sb, 0)
-            val lower = sb.toString().lowercase(Locale.US)
-
-            val kmMatches = Regex("(\\d+(?:\\.\\d+)?)\\s*km").findAll(lower)
-                .mapNotNull { it.groupValues.getOrNull(1)?.toDoubleOrNull() }
-                .toList()
-            val maxPickupKm = prefs.getString("pickup_km", "1.0")?.trim()?.toDoubleOrNull() ?: 1.0
-            val maxDropKm = prefs.getString("drop_km", "4.0")?.trim()?.toDoubleOrNull() ?: 4.0
-            val maxFareRs = prefs.getString("fare_rs", "100")?.trim()?.toDoubleOrNull() ?: 100.0
-
-            if (pickupOn && kmMatches.isNotEmpty() && kmMatches.first() > maxPickupKm) {
-                return false
-            }
-            if (dropOn && kmMatches.size >= 2 && kmMatches[1] > maxDropKm) {
-                return false
-            }
-            if (fareOn) {
-                val fareMatches = Regex("(?:₹|rs\\.?\\s*)(\\d+(?:\\.\\d+)?)").findAll(lower)
-                    .mapNotNull { it.groupValues.getOrNull(1)?.toDoubleOrNull() }
-                    .toList()
-                if (fareMatches.isNotEmpty() && fareMatches.maxOrNull()!! > maxFareRs) {
-                    return false
-                }
-            }
-            return true
-        }
-
-        override fun onServiceConnected() {
-            super.onServiceConnected()
-            getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
-                .edit()
-                .putBoolean("acc_service_connected", true)
-                .apply()
-            ensureContinuousLoopStarted()
-        }
-
-        private fun onAcceptedActionDone(prefs: android.content.SharedPreferences) {
-            tapHandler.post {
-                if (!isLoopAllowedNow(prefs)) return@post
-                val count = prefs.getInt("auto_accepted_count", 0) + 1
-                prefs.edit().putInt("auto_accepted_count", count).apply()
-            }
-        }
-
-        private fun dispatchSingleTapAt(
-            x: Float,
-            y: Float,
-            prefs: android.content.SharedPreferences,
-            onCompletedAction: (() -> Unit)? = null
-        ): Boolean {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
-            if (!isLoopAllowedNow(prefs)) return false
-            return try {
-                if (x <= 0f || y <= 0f) return false
-                val path = Path().apply {
-                    moveTo(x, y)
-                    lineTo(x + 1f, y + 1f)
-                }
-                val stroke = GestureDescription.StrokeDescription(path, 0L, 35L)
-                val gesture = GestureDescription.Builder().addStroke(stroke).build()
-                val callback = if (onCompletedAction != null) {
-                    object : GestureResultCallback() {
-                        override fun onCompleted(gestureDescription: GestureDescription?) {
-                            onCompletedAction.invoke()
-                        }
-
-                        override fun onCancelled(gestureDescription: GestureDescription?) {
-                            if (isLoopAllowedNow(prefs)) {
-                                ensureContinuousLoopStarted()
-                            }
-                        }
-                    }
-                } else {
-                    null
-                }
-                dispatchGesture(gesture, callback, null)
-                true
-            } catch (_: Exception) {
-                false
-            }
-        }
-
-        private fun acceptOrderFromNode(
-            acceptNode: AccessibilityNodeInfo,
-            prefs: android.content.SharedPreferences,
-            nowMillis: Long
-        ): Boolean {
-            if (!isLoopAllowedNow(prefs)) {
-                stopContinuousLoop()
-                return false
-            }
-            lastTriggerStamp = nowMillis
-            val actionToRun: (() -> Unit)? = { onAcceptedActionDone(prefs) }
-
-            if (acceptNode.isClickable && acceptNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                actionToRun?.invoke()
-                return true
-            }
-            val bounds = Rect()
-            acceptNode.getBoundsInScreen(bounds)
-            if (bounds.width() > 20 && bounds.height() > 20) {
-                return dispatchSingleTapAt(bounds.exactCenterX(), bounds.exactCenterY(), prefs, actionToRun)
-            }
-            return false
-        }
-
-        override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-            if (event == null) return
-            val pkg = event.packageName?.toString() ?: return
-            if (pkg == packageName) return
-
-            val prefs = getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
-            if (!isLoopAllowedNow(prefs)) {
-                stopContinuousLoop()
-                return
-            }
-
-            ensureContinuousLoopStarted()
-        }
-
-        override fun onInterrupt() {
-            stopContinuousLoop()
-        }
-
-        override fun onUnbind(intent: Intent?): Boolean {
-            stopContinuousLoop()
-            try {
-                workerExecutor.shutdownNow()
-            } catch (_: Exception) {
-            }
-            getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
-                .edit()
-                .putBoolean("acc_service_connected", false)
-                .apply()
-            return super.onUnbind(intent)
-        }
     }
 }
