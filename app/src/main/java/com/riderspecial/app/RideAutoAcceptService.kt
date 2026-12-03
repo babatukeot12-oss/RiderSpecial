@@ -184,22 +184,32 @@ class RideAutoAcceptService : AccessibilityService() {
             }
 
             if (fareOn) {
-                val maxFareRaw = prefs.getString("fare_rs", "")?.toDoubleOrNull()
-                    ?: prefs.getString("max_fare_rs", "")?.toDoubleOrNull()
+                val maxFareLimit = prefs.getString("fare_rs", "")?.trim()?.toDoubleOrNull()
+                    ?: prefs.getString("max_fare_rs", "")?.trim()?.toDoubleOrNull()
                 val detectedFare = extractFirstRupeeAmount(fullScreenText)
-                if (detectedFare != null && maxFareRaw != null && maxFareRaw > 0.0 && detectedFare > maxFareRaw) {
-                    return false
+                if (maxFareLimit != null && maxFareLimit > 0.0) {
+                    if (detectedFare == null || detectedFare > maxFareLimit) {
+                        return false
+                    }
                 }
             }
 
             val distances = extractAllKmValues(fullScreenText)
-            if (pickupOn && distances.isNotEmpty()) {
-                val maxPickup = prefs.getString("pickup_km", "1.0")?.toDoubleOrNull() ?: 1.0
-                if (distances[0] > maxPickup) return false
+            if (pickupOn) {
+                val maxPickup = prefs.getString("pickup_km", "")?.trim()?.toDoubleOrNull()
+                if (maxPickup != null && maxPickup > 0.0) {
+                    if (distances.isEmpty() || distances[0] > maxPickup) {
+                        return false
+                    }
+                }
             }
-            if (dropOn && distances.size >= 2) {
-                val maxDrop = prefs.getString("drop_km", "4.0")?.toDoubleOrNull() ?: 4.0
-                if (distances[1] > maxDrop) return false
+            if (dropOn) {
+                val maxDrop = prefs.getString("drop_km", "")?.trim()?.toDoubleOrNull()
+                if (maxDrop != null && maxDrop > 0.0) {
+                    if (distances.size < 2 || distances[1] > maxDrop) {
+                        return false
+                    }
+                }
             }
         }
 
