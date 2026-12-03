@@ -1618,7 +1618,7 @@ Captain Smart Pro — Companion for Every Rider
 
 1. Rules & Auto Accept
 • Open Settings > Accessibility > Downloaded apps > Captain Smart Pro and turn it ON.
-• Set Pickup (Km), Drop (Km), Fare (₹), and Parcel mode cleanly while display is ON.
+• Set Pickup (Km), Drop (Km), Max Fare (₹), and Parcel mode cleanly while display is ON.
 
 2. Battery & GPS Settings
 • Keep Phone Location (GPS) ON and set Battery Saver to No Restrictions so background service never stops.
@@ -1628,7 +1628,7 @@ Captain Smart Pro — राइडर भाइयों का अपना स
 
 1. नियम और Auto Accept
 • फ़ोन की Settings > Accessibility > Downloaded apps > Captain Smart Pro को ON करें।
-• Pickup (Km), Drop (Km), Fare (₹) और Parcel मोड साफ़ रखें (डिस्प्ले चालू रखते हुए)।
+• Pickup (Km), Drop (Km), Max Fare (₹) और Parcel मोड साफ़ रखें (डिस्प्ले चालू रखते हुए)।
 
 2. बैटरी और GPS सेटिंग्स
 • फ़ोन में Location (GPS) चालू रखें और बैटरी सेटिंग्स में ऐप को No Restrictions पर रखें ताकि बैकग्राउंड में सर्विस न रुके।
@@ -1638,7 +1638,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
 ১. নিয়ম আৰু Auto Accept
 • ফোনৰ Settings > Accessibility > Downloaded apps > Captain Smart Pro অন কৰক।
-• Pickup, Drop, Fare আৰু Parcel মোড ব্যৱহাৰ কৰক।
+• Pickup, Drop, Max Fare আৰু Parcel মোড ব্যৱহাৰ কৰক।
             """.trimIndent()
         )
     }
@@ -5017,12 +5017,18 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         private fun findAcceptActionNode(node: AccessibilityNodeInfo?, depth: Int): AccessibilityNodeInfo? {
             if (node == null || depth > 10) return null
             val txt = "${node.text ?: ""} ${node.contentDescription ?: ""}".trim().lowercase(Locale.US)
-            if (txt.contains("accept") || txt.contains("एक्सेप्ट") || txt.contains("स्वीकार")) {
-                var target: AccessibilityNodeInfo? = node
-                while (target != null && !target.isClickable) {
-                    target = target.parent
+            if (txt.isNotEmpty() &&
+                (txt.contains("accept") || txt.contains("एक्सेप्ट") || txt.contains("स्वीकार")) &&
+                node.isVisibleToUser
+            ) {
+                val bounds = Rect()
+                node.getBoundsInScreen(bounds)
+                if (bounds.width() > 0 && bounds.height() > 0) {
+                    if (node.isClickable) return node
+                    val parent = node.parent
+                    if (parent != null && parent.isClickable) return parent
+                    return node
                 }
-                return target ?: node
             }
             val count = node.childCount.coerceAtMost(24)
             for (i in 0 until count) {
