@@ -423,7 +423,7 @@ class MainActivity : Activity() {
             textAlign = Paint.Align.CENTER
         }
         canvas.drawText("AUTO", s * 0.50f, s * 0.74f, labelPaint)
-        canvas.drawText("TAP", s * 0.50f, s * 0.88f, labelPaint)
+        canvas.drawText("ACCEPT", s * 0.50f, s * 0.88f, labelPaint)
 
         return BitmapDrawable(resources, bmp)
     }
@@ -1415,12 +1415,12 @@ class MainActivity : Activity() {
         return when {
             q.contains("पिकअप") || q.contains("pickup") || q.contains("ड्रॉप") || q.contains("drop") ||
                 q.contains("किराया") || q.contains("फेयर") || q.contains("fare") || q.contains("अमाउंट") || q.contains("ऑफ") ->
-                "पिकअप, ड्रॉप और किराया तीनों ऑफ रहने और ऑटो क्लिकर ऑन रहने पर दूरी या किराए की कोई रोक नहीं लगती। जब कोई नियम ऑन रहता है, तो उसी तय सीमा के अनुसार नियम काम करता है।"
+                "पिकअप, ड्रॉप और किराया तीनों ऑफ रहने और ऑटो एक्सेप्ट ऑन रहने पर दूरी या किराए की कोई रोक नहीं लगती। जब कोई नियम ऑन रहता है, तो उसी तय सीमा के अनुसार नियम काम करता है।"
             q.contains("इंजन") || q.contains("engine") || q.contains("लोकेशन") || q.contains("gps") || q.contains("location") ->
                 "ऊपर दाएँ कोने के तीन डॉट मेनू से एक्टिवेट इंजन दबाएं, और फ़ोन में लोकेशन व जीपीएस चालू रखें। इससे आपकी लाइव लोकेशन अपडेट होती है।"
             q.contains("स्क्रीनशॉट") || q.contains("screenshot") || q.contains("गैलरी") || q.contains("gallery") ||
                 q.contains("एक्सेसिबिलिटी") || q.contains("accessibility") ->
-                "फ़ोन की एक्सेसिबिलिटी में Downloaded apps के अंदर Captain Smart Pro ऑन रखना ज़रूरी है ताकि ऑटो क्लिकर काम कर सके।"
+                "फ़ोन की एक्सेसिबिलिटी में Downloaded apps के अंदर Captain Smart Pro ऑन रखना ज़रूरी है ताकि ऑटो एक्सेप्ट काम कर सके।"
             q.contains("बैटरी") || q.contains("battery") ->
                 "बैटरी सेटिंग्स में ऐप को No restrictions पर रखें और कम बैटरी होने पर समय पर चार्ज करें।"
             q.contains("पार्सल") || q.contains("parcel") ->
@@ -2060,9 +2060,9 @@ class MainActivity : Activity() {
             en = """
 Captain Smart Pro — Companion for Every Rider
 
-1. Rules, Monitor & Game / Multi-Tap Mode
+1. Rules & Auto Accept
 • Open Settings > Accessibility > Downloaded apps > Captain Smart Pro and turn it ON.
-• Set Pickup (Km), Drop (Km), Fare (₹), and Parcel mode cleanly, or use Game / Single-Tap mode with Pickup, Drop, and Fare OFF while display is ON.
+• Set Pickup (Km), Drop (Km), Fare (₹), and Parcel mode cleanly while display is ON.
 
 2. Battery & GPS Settings
 • Keep Phone Location (GPS) ON and set Battery Saver to No Restrictions so background service never stops.
@@ -2070,9 +2070,9 @@ Captain Smart Pro — Companion for Every Rider
             hi = """
 Captain Smart Pro — राइडर भाइयों का अपना साथी
 
-1. नियम, मॉनिटर और Game / Multi-Tap मोड
+1. नियम और Auto Accept
 • फ़ोन की Settings > Accessibility > Downloaded apps > Captain Smart Pro को ON करें।
-• Pickup (Km), Drop (Km), Fare (₹) और Parcel मोड साफ़ रखें, या किसी गेम/स्क्रीन पर तय पॉइंट टैप के लिए Game मोड इस्तेमाल करें (डिस्प्ले चालू रखते हुए)।
+• Pickup (Km), Drop (Km), Fare (₹) और Parcel मोड साफ़ रखें (डिस्प्ले चालू रखते हुए)।
 
 2. बैटरी और GPS सेटिंग्स
 • फ़ोन में Location (GPS) चालू रखें और बैटरी सेटिंग्स में ऐप को No Restrictions पर रखें ताकि बैकग्राउंड में सर्विस न रुके।
@@ -2080,9 +2080,9 @@ Captain Smart Pro — राइडर भाइयों का अपना स
             asText = """
 Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন সংগী
 
-১. নিয়ম, মনিটৰ আৰু Game / Multi-Tap মোড
+১. নিয়ম আৰু Auto Accept
 • ফোনৰ Settings > Accessibility > Downloaded apps > Captain Smart Pro অন কৰক।
-• Pickup, Drop আৰু Fare বন্ধ ৰাখি Game মোড ব্যৱহাৰ কৰক।
+• Pickup, Drop, Fare আৰু Parcel মোড ব্যৱহাৰ কৰক।
             """.trimIndent()
         )
     }
@@ -3105,7 +3105,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         val mSub = "💳 Subscription (Days +/-)"
         val mPlans = "🏷️ Plan Prices, Discounts & UPI"
         val mTrial = "⏳ Free Trial Days"
-        val mDotsSlide = "🎯 Dot Limit & Auto Slide (1–200+)"
         val mAboutEdit = "✏️ Edit About Text"
         val mUpdateCtrl = "🔄 App Update Control & Links (TG/WA Group)"
         val mChat = "💬 Rider Chat & Voice Listen"
@@ -3120,7 +3119,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             popup.menu.add(mSub)
             popup.menu.add(mPlans)
             popup.menu.add(mTrial)
-            popup.menu.add(mDotsSlide)
             popup.menu.add(mAboutEdit)
             popup.menu.add(mUpdateCtrl)
             popup.menu.add(mChat)
@@ -3134,7 +3132,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     mSub -> openSubscriptionManagerDialog(ctx, defaultRiderId)
                     mPlans -> openPlanPricesDialog(ctx)
                     mTrial -> openTrialManagerDialog(ctx, defaultRiderId)
-                    mDotsSlide -> openAdminDotAndSlideDialog(ctx)
                     mAboutEdit -> openAdminAboutEditorDialog(ctx)
                     mUpdateCtrl -> openAdminAppUpdateControlDialog(ctx)
                     mChat -> openAdminRiderChatDialog(ctx, defaultRiderId)
@@ -3154,60 +3151,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         scroll.addView(col)
         root.addView(scroll)
         setContentView(root)
-    }
-
-    private fun openAdminDotAndSlideDialog(ctx: Context) {
-        val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
-        val box = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(32, 24, 32, 20)
-        }
-        val maxDotsEt = EditText(ctx).apply {
-            hint = "Max Dots Allowed (e.g. 30, 100, 200)"
-            setText(adminMaxDotsAllowed.toString())
-            inputType = InputType.TYPE_CLASS_NUMBER
-        }
-        val slideSw = Switch(ctx).apply {
-            text = "Enable Swipe / Auto Slide Path"
-            isChecked = autoSlideEnabledGlobal
-        }
-        box.addView(TextView(ctx).apply { text = "Admin Max Dots Limit (1 to 250):" })
-        box.addView(maxDotsEt)
-        box.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, 10) })
-        box.addView(slideSw)
-
-        AlertDialog.Builder(ctx)
-            .setTitle("🎯 Dot Limit & Auto Slide")
-            .setView(box)
-            .setPositiveButton("Save") { _, _ ->
-                val maxDotsVal = maxDotsEt.text.toString().trim().toIntOrNull()?.coerceIn(1, 250) ?: 30
-                val slideOn = slideSw.isChecked
-                adminMaxDotsAllowed = maxDotsVal
-                autoSlideEnabledGlobal = slideOn
-                prefs.edit()
-                    .putInt("admin_max_dots", adminMaxDotsAllowed)
-                    .putBoolean("auto_slide_enabled_global", autoSlideEnabledGlobal)
-                    .apply()
-                try {
-                    FirebaseDatabase.getInstance().reference
-                        .child("captain_smart_pro")
-                        .child("config")
-                        .updateChildren(
-                            mapOf(
-                                "maxDots" to adminMaxDotsAllowed,
-                                "autoSlideEnabled" to autoSlideEnabledGlobal
-                            )
-                        )
-                } catch (_: Exception) {
-                }
-                Toast.makeText(
-                    ctx,
-                    "Saved: Max Dots = $adminMaxDotsAllowed • Auto Slide = ${if (slideOn) "ON" else "OFF"}",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
-            .setNegativeButton("Close", null)
-            .show()
     }
 
     private fun openAdminAppUpdateControlDialog(ctx: Context) {
@@ -4133,7 +4076,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         swAiHelp: Switch,
         swOnlyOlaRapido: Switch,
         swSoundTts: Switch,
-        swAutoClicker: Switch,
+        swAutoAccept: Switch,
         swScreenshot: Switch,
         onSaved: () -> Unit
     ) {
@@ -4179,8 +4122,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             isChecked = swSoundTts.isChecked
         }
         val s3 = Switch(ctx).apply {
-            text = tr("Auto Clicker", "ऑटो क्लिकर", "অটো ক্লিকাৰ")
-            isChecked = swAutoClicker.isChecked
+            text = tr("Auto Accept", "ऑटो एक्सेप्ट", "অটো একচেপ্ট")
+            isChecked = swAutoAccept.isChecked
         }
         val s4 = Switch(ctx).apply {
             text = tr("Screenshot Save to Gallery", "स्क्रीनशॉट गैलरी में सेव करें", "স্ক্ৰীণশ্বট গেলাৰীত ছেভ কৰক")
@@ -4220,7 +4163,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 swAiHelp.isChecked = aiSw.isChecked
                 swOnlyOlaRapido.isChecked = s1.isChecked
                 swSoundTts.isChecked = s2.isChecked
-                swAutoClicker.isChecked = s3.isChecked
+                swAutoAccept.isChecked = s3.isChecked
                 swScreenshot.isChecked = s4.isChecked
                 onSaved()
             }
@@ -4522,16 +4465,13 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         val riderId = cleanRiderId(rawRiderId)
         val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
         val pickupDef = prefs.getString("pickup_km", "1.0") ?: "1.0"
-        val pickupLimitDef = prefs.getBoolean("pickup_limit_on", true)
+        val pickupLimitDef = prefs.getBoolean("pickup_limit_on", false)
         val dropDef = prefs.getString("drop_km", "4.0") ?: "4.0"
         val dropLimitDef = prefs.getBoolean("drop_limit_on", false)
         val fareDef = prefs.getString("fare_rs", "20") ?: "20"
-        val fareLimitDef = prefs.getBoolean("fare_limit_on", true)
+        val fareLimitDef = prefs.getBoolean("fare_limit_on", false)
         val aiHelpDef = prefs.getBoolean("ai_help_on", true)
         val vehicleCat = VehicleCategory.fromKey(prefs.getString("rider_vehicle_type", "bike")) ?: VehicleCategory.BIKE
-
-        val maxAllowed = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
-        val riderDotsCount = prefs.getInt("rider_dot_count", minOf(5, maxAllowed)).coerceIn(1, maxAllowed)
 
         val totalRides = prefs.getInt("total_rides", 0)
         val totalEarnings = prefs.getInt("total_earnings", 0)
@@ -4546,10 +4486,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         }
 
         var isEngineActivated = prefs.getBoolean("engine_activated_live", false)
-        var isAutoClickerEnabled = prefs.getBoolean("auto_accept_live", false)
+        var isAutoAcceptEnabled = prefs.getBoolean("auto_accept_live", false)
         var isParcelModeOn = prefs.getBoolean("parcel_mode_on", false)
-        var gameSingleTapMode = prefs.getBoolean("game_single_tap_mode", false)
-        var tapSpeedMs = prefs.getLong("repeat_tap_interval_ms", 450L)
 
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -4716,7 +4654,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         fleetLeft.addView(TextView(ctx).apply {
-            text = "⚡ Auto Clicker • Game & Multi-Tap"
+            text = "⚡ Rapido / Ola / Uber"
             textSize = 15f
             setTypeface(null, Typeface.BOLD)
             setTextColor(textWhite)
@@ -4728,8 +4666,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             setPadding(0, 4, 0, 4)
         })
         val fleetStateTv = TextView(ctx).apply {
-            text = if (isEngineActivated && isAutoClickerEnabled) {
-                tr("✅ Active • Continuous Tap ON", "✅ सक्रिय • लगातार टैप चालू", "✅ সক্ৰিয় • নিৰন্তৰ টেপ চালু")
+            text = if (isEngineActivated && isAutoAcceptEnabled) {
+                tr("✅ Active • Auto Accept ON", "✅ सक्रिय • ऑटो एक्सेप्ट चालू", "✅ সক্ৰিয় • অটো একচেপ্ট চালু")
             } else if (isEngineActivated) {
                 tr("✅ Engine Activated • Location Live", "✅ इंजन एक्टिव • लोकेशन लाइव", "✅ ইঞ্জিন এক্টিভ • লোকেচন লাইভ")
             } else {
@@ -4744,30 +4682,12 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             setTextColor(accentGreenBright)
             setPadding(0, 4, 0, 0)
         }
-        val dotSlideInfoTv = TextView(ctx).apply {
-            val activeDotNow = prefs.getInt("rider_dot_count", riderDotsCount)
-            val curMaxNow = prefs.getInt("admin_max_dots", maxAllowed)
-            val floatNow = prefs.getBoolean("floating_overlay_active", floatingBubbleView != null)
-            val modeTxt = if (gameSingleTapMode) "Game-AlwaysTap" else "Rule-Tap"
-            text = "🎯 $modeTxt • Dots: $activeDotNow/$curMaxNow • Speed:${tapSpeedMs}ms • Multi:${if (floatNow) "ON" else "OFF"}"
-            textSize = 11f
-            setTextColor(textMuted)
-            setPadding(0, 2, 0, 0)
-        }
         fleetLeft.addView(fleetStateTv)
         fleetLeft.addView(gpsSyncTv)
-        fleetLeft.addView(dotSlideInfoTv)
 
         val syncDashboardFromPrefs: () -> Unit = {
             isEngineActivated = prefs.getBoolean("engine_activated_live", isEngineActivated)
-            isAutoClickerEnabled = prefs.getBoolean("auto_accept_live", isAutoClickerEnabled)
-            gameSingleTapMode = prefs.getBoolean("game_single_tap_mode", gameSingleTapMode)
-            tapSpeedMs = prefs.getLong("repeat_tap_interval_ms", tapSpeedMs)
-            val activeDotNow = prefs.getInt("rider_dot_count", riderDotsCount)
-            val curMaxNow = prefs.getInt("admin_max_dots", maxAllowed)
-            val floatNow = prefs.getBoolean("floating_overlay_active", floatingBubbleView != null)
-            val modeTxt = if (gameSingleTapMode) "Game-AlwaysTap" else "Rule-Tap"
-            dotSlideInfoTv.text = "🎯 $modeTxt • Dots: $activeDotNow/$curMaxNow • Speed:${tapSpeedMs}ms • Multi:${if (floatNow) "ON" else "OFF"}"
+            isAutoAcceptEnabled = prefs.getBoolean("auto_accept_live", isAutoAcceptEnabled)
         }
 
         fun updateHealthBanner() {
@@ -4832,7 +4752,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         val pickupEt = makeInlineValueBox(pickupDef, "Km", true)
         val dropEt = makeInlineValueBox(dropDef, "Km", true)
         val amountEt = makeInlineValueBox(fareDef, "₹", false)
-        val dotsCountEt = makeInlineValueBox(riderDotsCount.toString(), "1-$maxAllowed", false)
 
         val rulesSummaryTv = TextView(ctx).apply {
             textSize = 12f
@@ -4846,7 +4765,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         val swAiHelp = Switch(ctx).apply { isChecked = aiHelpDef }
         val swOnlyOlaRapido = Switch(ctx).apply { isChecked = prefs.getBoolean("only_ola_rapido_on", true) }
         val swSoundTts = Switch(ctx).apply { isChecked = prefs.getBoolean("sound_tts_on", true) }
-        val swAutoClicker = Switch(ctx).apply { isChecked = true }
+        val swAutoAccept = Switch(ctx).apply { isChecked = isAutoAcceptEnabled }
         val swScreenshot = Switch(ctx).apply { isChecked = prefs.getBoolean("screenshot_gallery_on", true) }
 
         val badgePickup = makeStatusPillBadge(ctx, swPickupLimit.isChecked)
@@ -4855,7 +4774,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         val badgeAiHelp = makeStatusPillBadge(ctx, swAiHelp.isChecked)
         val badgeOlaRapido = makeStatusPillBadge(ctx, swOnlyOlaRapido.isChecked)
         val badgeSoundTts = makeStatusPillBadge(ctx, swSoundTts.isChecked)
-        val badgeAutoClicker = makeStatusPillBadge(ctx, swAutoClicker.isChecked)
+        val badgeAutoAccept = makeStatusPillBadge(ctx, swAutoAccept.isChecked)
         val badgeScreenshot = makeStatusPillBadge(ctx, swScreenshot.isChecked)
 
         val refreshRulesSummary: () -> Unit = {
@@ -4865,10 +4784,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             val pOn = swPickupLimit.isChecked
             val dOn = swDropLimit.isChecked
             val fOn = swFareLimit.isChecked
-            rulesSummaryTv.text = if (gameSingleTapMode) {
-                "Game Mode ON: सभी डॉट्स पर लगातार ऑटो-टैप सक्रिय (डिस्प्ले चालू रखते हुए)"
-            } else if (shouldAcceptOrderDirectly(pOn, dOn, fOn)) {
-                "Pickup, Drop और Max Fare तीनों OFF: ऑर्डर/आइकन दिखने पर सभी डॉट्स पर ऑटो-टैप चालू"
+            rulesSummaryTv.text = if (shouldAcceptOrderDirectly(pOn, dOn, fOn)) {
+                "Open Ride Mode • सभी दूरी/किराया सीमाएँ (Pickup, Drop, Fare) OFF"
             } else {
                 val pPart = if (pOn) "Pickup <= ${pKm}Km (ON)" else "Pickup $pKm (OFF)"
                 val dPart = if (dOn) "Drop <= ${dKm}Km (ON)" else "Drop $dKm (OFF)"
@@ -4877,6 +4794,40 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             }
         }
         refreshRulesSummary()
+
+        lateinit var autoAcceptBtn: Button
+
+        fun setAutoAcceptState(newState: Boolean, announce: Boolean) {
+            isAutoAcceptEnabled = newState
+            swAutoAccept.isChecked = newState
+            updateStatusPillBadge(badgeAutoAccept, newState)
+            prefs.edit().putBoolean("auto_accept_live", newState).apply()
+            if (newState) {
+                autoAcceptBtn.text = tr("⚡ AUTO ACCEPT\nON", "⚡ ऑटो एक्सेप्ट\nचालू", "⚡ অটো একচেপ্ট\nচালু")
+                autoAcceptBtn.background = make3dPill(accentGreen, accentGold, 14f)
+                fleetStateTv.text = tr("✅ Active • Auto Accept ON", "✅ सक्रिय • ऑटो एक्सेप्ट चालू", "✅ সক্ৰিয় • অটো একচেপ্ট চালু")
+                fleetStateTv.setTextColor(accentGreenBright)
+                showFloatingBubbleOverlay(ctx, syncDashboardFromPrefs)
+                if (announce) {
+                    speakSwitchState(ctx, swSoundTts.isChecked, tr("Auto accept", "ऑटो एक्सेप्ट", "অটো একচেপ্ট"), true)
+                }
+            } else {
+                autoAcceptBtn.text = tr("⚡ AUTO ACCEPT\nOFF", "⚡ ऑटो एक्सेप्ट\nबंद", "⚡ অটো একচেপ্ট\nবন্ধ")
+                autoAcceptBtn.background = make3dPill(cardElevated, accentGold, 14f)
+                fleetStateTv.text = if (isEngineActivated) {
+                    tr("⏸️ Activated • Auto Accept OFF", "⏸️ एक्टिव • ऑटो एक्सेप्ट बंद", "⏸️ এক্টিভ • অটো একচেপ্ট বন্ধ")
+                } else {
+                    tr("⏸️ Standby (Open ⋮ to Activate Engine)", "⏸️ स्टैंडबाय (⋮ से इंजन एक्टिव करें)", "⏸️ ষ্টেণ্ডবাই (⋮ ৰ পৰা ইঞ্জিন এক্টিভ কৰক)")
+                }
+                fleetStateTv.setTextColor(if (isEngineActivated) accentGold else Color.parseColor("#F87171"))
+                removeFloatingOverlay(ctx)
+                prefs.edit().putBoolean("floating_overlay_active", false).apply()
+                if (announce) {
+                    speakSwitchState(ctx, swSoundTts.isChecked, tr("Auto accept", "ऑटो एक्सेप्ट", "অটো একচেপ্ট"), false)
+                }
+            }
+            syncDashboardFromPrefs()
+        }
 
         swPickupLimit.setOnCheckedChangeListener { _, isChecked ->
             updateStatusPillBadge(badgePickup, isChecked)
@@ -4916,9 +4867,26 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 else tr("Voice alert is off", "आवाज़ सूचना बंद है", "আৱাজ সতৰ্কবাণী বন্ধ কৰা হৈছে")
             )
         }
-        swAutoClicker.setOnCheckedChangeListener { _, isChecked ->
-            updateStatusPillBadge(badgeAutoClicker, isChecked)
-            speakSwitchState(ctx, swSoundTts.isChecked, tr("Auto clicker", "ऑटो क्लिकर", "অটো ক্লিকাৰ"), isChecked)
+        swAutoAccept.setOnCheckedChangeListener { _, isChecked ->
+            if (isChecked && !isEngineActivated) {
+                swAutoAccept.isChecked = false
+                updateStatusPillBadge(badgeAutoAccept, false)
+                Toast.makeText(
+                    ctx,
+                    tr("Open ⋮ on top to Activate Engine first", "पहले ऊपर ⋮ से इंजन एक्टिव करें", "প্ৰথমে ওপৰৰ ⋮ ৰ পৰা ইঞ্জিন এক্টিভ কৰক"),
+                    Toast.LENGTH_SHORT
+                ).show()
+                return@setOnCheckedChangeListener
+            }
+            if (isChecked && !isAccessibilityEnabledForThisApp(ctx)) {
+                swAutoAccept.isChecked = false
+                updateStatusPillBadge(badgeAutoAccept, false)
+                openAccessibilityScreen(ctx)
+                return@setOnCheckedChangeListener
+            }
+            if (isChecked != isAutoAcceptEnabled) {
+                setAutoAcceptState(isChecked, announce = true)
+            }
         }
         swScreenshot.setOnCheckedChangeListener { _, isChecked ->
             updateStatusPillBadge(badgeScreenshot, isChecked)
@@ -4928,12 +4896,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
         val savePrefsAction: () -> Unit = {
             refreshRulesSummary()
-            val curMax = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
-            val chosenDots = (dotsCountEt.text.toString().trim().toIntOrNull() ?: riderDotsCount).coerceIn(1, curMax)
-            dotsCountEt.setText(chosenDots.toString())
-            val floatNow = prefs.getBoolean("floating_overlay_active", floatingBubbleView != null)
-            val modeTxt = if (gameSingleTapMode) "Game-AlwaysTap" else "Rule-Tap"
-            dotSlideInfoTv.text = "🎯 $modeTxt • Dots: $chosenDots/$curMax • Speed:${tapSpeedMs}ms • Multi:${if (floatNow) "ON" else "OFF"}"
             prefs.edit()
                 .putString("pickup_km", pickupEt.text.toString().trim())
                 .putBoolean("pickup_limit_on", swPickupLimit.isChecked)
@@ -4941,18 +4903,13 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 .putBoolean("drop_limit_on", swDropLimit.isChecked)
                 .putString("fare_rs", amountEt.text.toString().trim())
                 .putBoolean("fare_limit_on", swFareLimit.isChecked)
-                .putInt("rider_dot_count", chosenDots)
-                .putBoolean("game_single_tap_mode", gameSingleTapMode)
-                .putLong("repeat_tap_interval_ms", tapSpeedMs)
                 .putBoolean("ai_help_on", swAiHelp.isChecked)
                 .putBoolean("only_ola_rapido_on", swOnlyOlaRapido.isChecked)
                 .putBoolean("sound_tts_on", swSoundTts.isChecked)
+                .putBoolean("auto_accept_live", swAutoAccept.isChecked)
                 .putBoolean("screenshot_gallery_on", swScreenshot.isChecked)
                 .putBoolean("parcel_mode_on", isParcelModeOn)
                 .apply()
-            if (floatingBubbleView != null && overlayWindowManager != null) {
-                rebuildFloatingDots(ctx.applicationContext, overlayWindowManager!!, chosenDots)
-            }
             speakText(ctx, swSoundTts.isChecked, tr("Rider preferences saved", "सेटिंग्स सेव हो गई हैं", "ৰাইডাৰ ছেটিংছ ছেভ কৰা হৈছে"))
             Toast.makeText(ctx, tr("Preferences Saved", "सेटिंग्स सेव हुईं", "ছেটিংছ ছেভ হ'ল"), Toast.LENGTH_SHORT).show()
         }
@@ -4972,11 +4929,11 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             Toast.makeText(ctx, tr("Engine Activated", "इंजन चालू", "ইঞ্জিন চালু হ'ল"), Toast.LENGTH_SHORT).show()
         }
 
-        val autoClickerBtn = makeStyledButton(
+        autoAcceptBtn = makeStyledButton(
             ctx,
-            if (isAutoClickerEnabled) tr("⚡ AUTO CLICKER\nON", "⚡ ऑटो क्लिकर\nचालू", "⚡ অটো ক্লিকাৰ\nচালু")
-            else tr("⚡ AUTO CLICKER\nOFF", "⚡ ऑटो क्लिकर\nबंद", "⚡ অটো ক্লিকাৰ\nবন্ধ"),
-            if (isAutoClickerEnabled) accentGreen else cardElevated
+            if (isAutoAcceptEnabled) tr("⚡ AUTO ACCEPT\nON", "⚡ ऑटो एक्सेप्ट\nचालू", "⚡ অটো একচেপ্ট\nচালু")
+            else tr("⚡ AUTO ACCEPT\nOFF", "⚡ ऑटो एक्सेप्ट\nबंद", "⚡ অটো একচেপ্ট\nবন্ধ"),
+            if (isAutoAcceptEnabled) accentGreen else cardElevated
         ).apply {
             setOnClickListener {
                 if (!isEngineActivated) {
@@ -4988,32 +4945,11 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     return@setOnClickListener
                 }
                 if (!isAccessibilityEnabledForThisApp(ctx)) {
-                    isAutoClickerEnabled = false
-                    prefs.edit().putBoolean("auto_accept_live", false).apply()
-                    text = tr("⚡ AUTO CLICKER\nOFF", "⚡ ऑटो क्लिकर\nबंद", "⚡ অটো ক্লিকাৰ\nবন্ধ")
-                    background = make3dPill(cardElevated, accentGold, 14f)
+                    setAutoAcceptState(false, announce = false)
                     openAccessibilityScreen(ctx)
                     return@setOnClickListener
                 }
-                isAutoClickerEnabled = !isAutoClickerEnabled
-                prefs.edit().putBoolean("auto_accept_live", isAutoClickerEnabled).apply()
-                if (isAutoClickerEnabled) {
-                    text = tr("⚡ AUTO CLICKER\nON", "⚡ ऑटो क्लिकर\nचालू", "⚡ অটো ক্লিকাৰ\nচালু")
-                    background = make3dPill(accentGreen, accentGold, 14f)
-                    fleetStateTv.text = tr("✅ Active • Continuous Tap ON", "✅ सक्रिय • लगातार टैप चालू", "✅ সক্ৰিয় • নিৰন্তৰ টেপ চালু")
-                    fleetStateTv.setTextColor(accentGreenBright)
-                    showFloatingBubbleOverlay(ctx, syncDashboardFromPrefs)
-                    speakSwitchState(ctx, swSoundTts.isChecked, tr("Auto clicker", "ऑटो क्लिकर", "অটো ক্লিকাৰ"), true)
-                } else {
-                    text = tr("⚡ AUTO CLICKER\nOFF", "⚡ ऑटो क्लिकर\nबंद", "⚡ অটো ক্লিকাৰ\nবন্ধ")
-                    background = make3dPill(cardElevated, accentGold, 14f)
-                    fleetStateTv.text = tr("⏸️ Activated • Auto Clicker OFF", "⏸️ एक्टिव • ऑटो क्लिकर बंद", "⏸️ এক্টিভ • অটো ক্লিকাৰ বন্ধ")
-                    fleetStateTv.setTextColor(accentGold)
-                    removeFloatingOverlay(ctx)
-                    prefs.edit().putBoolean("floating_overlay_active", false).apply()
-                    speakSwitchState(ctx, swSoundTts.isChecked, tr("Auto clicker", "ऑटो क्लिकर", "অটো ক্লিকাৰ"), false)
-                }
-                syncDashboardFromPrefs()
+                setAutoAcceptState(!isAutoAcceptEnabled, announce = true)
             }
         }
 
@@ -5023,11 +4959,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 tr("⏹️ Deactivate Engine", "⏹️ इंजन बंद करें", "⏹️ ইঞ্জিন বন্ধ কৰক")
             } else {
                 tr("▶️ Activate Engine", "▶️ इंजन चालू करें", "▶️ ইঞ্জিন চালু কৰক")
-            }
-            val floatLabel = if (floatingBubbleView != null) {
-                tr("🫧 Hide Multi-Tap Bar", "🫧 मल्टी-टैप बार छुपाएं", "🫧 মাল্টি-টেপ বাৰ লুকাওক")
-            } else {
-                tr("🫧 Show Multi-Tap Bar", "🫧 मल्टी-टैप बार दिखाएं", "🫧 মাল্টি-টেপ বাৰ দেখুৱাওক")
             }
             val accLabel = tr("♿ Downloaded Apps Accessibility", "♿ डाउनलोड ऐप एक्सेसिबिलिटी", "♿ ডাউনলোড এপ এক্সেচিবিলিটি")
             val batLabel = tr("🔋 Battery Settings", "🔋 बैटरी सेटिंग्स", "🔋 বেটাৰী ছেটিংছ")
@@ -5039,7 +4970,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             val newUpdateLabel = "🔄 App New Update"
 
             popup.menu.add(actLabel)
-            popup.menu.add(floatLabel)
             popup.menu.add(accLabel)
             popup.menu.add(batLabel)
             popup.menu.add(setLabel)
@@ -5058,35 +4988,19 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                             requireLocationAndGpsForEngine(ctx) { activateEngineNow() }
                         } else {
                             isEngineActivated = false
-                            isAutoClickerEnabled = false
-                            prefs.edit()
-                                .putBoolean("engine_activated_live", false)
-                                .putBoolean("auto_accept_live", false)
-                                .putBoolean("floating_overlay_active", false)
-                                .apply()
+                            prefs.edit().putBoolean("engine_activated_live", false).apply()
+                            setAutoAcceptState(false, announce = false)
                             stopLocationLoop()
-                            removeFloatingOverlay(ctx)
-                            autoClickerBtn.text = tr("⚡ AUTO CLICKER\nOFF", "⚡ ऑटो क्लिकर\nबंद", "⚡ অটো ক্লিকাৰ\nবন্ধ")
-                            autoClickerBtn.background = make3dPill(cardElevated, accentGold, 14f)
                             fleetStateTv.text = tr("⏸️ Standby (Deactivated)", "⏸️ स्टैंडबाय", "⏸️ ষ্টেণ্ডবাই")
                             fleetStateTv.setTextColor(Color.parseColor("#F87171"))
                             speakText(ctx, swSoundTts.isChecked, tr("Engine deactivated", "इंजन बंद हो गया है", "ইঞ্জিন বন্ধ হৈছে"))
                         }
                     }
-                    floatLabel -> {
-                        if (floatingBubbleView != null) {
-                            removeFloatingOverlay(ctx)
-                            prefs.edit().putBoolean("floating_overlay_active", false).apply()
-                        } else {
-                            showFloatingBubbleOverlay(ctx, syncDashboardFromPrefs)
-                        }
-                        syncDashboardFromPrefs()
-                    }
                     accLabel -> openAccessibilityScreen(ctx)
                     batLabel -> openBatterySettingsScreen(ctx)
                     setLabel -> openRiderSettingsDialog(
                         ctx, riderId, pickupEt, swPickupLimit, dropEt, swDropLimit,
-                        amountEt, swFareLimit, swAiHelp, swOnlyOlaRapido, swSoundTts, swAutoClicker, swScreenshot, savePrefsAction
+                        amountEt, swFareLimit, swAiHelp, swOnlyOlaRapido, swSoundTts, swAutoAccept, swScreenshot, savePrefsAction
                     )
                     langLabel -> openLanguageSelectionDialog(ctx) {
                         gpsUiHandler.removeCallbacks(gpsUiRunnable)
@@ -5103,7 +5017,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         }
 
         fleetRow.addView(fleetLeft)
-        fleetRow.addView(autoClickerBtn)
+        fleetRow.addView(autoAcceptBtn)
         fleetCard.addView(fleetRow)
         homeLayout.addView(fleetCard)
 
@@ -5152,82 +5066,11 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = 10 }
+            ).apply { bottomMargin = 12 }
         }
         row1.addView(shareLocationBtn)
         row1.addView(parcelToggleBtn)
         homeLayout.addView(row1)
-
-        lateinit var gameModeBtn: Button
-        gameModeBtn = makeStyledButton(
-            ctx,
-            if (gameSingleTapMode) {
-                "🎮 GAME MODE: ON (Always Auto-Tap)"
-            } else {
-                "🎮 GAME MODE: OFF (Rule-Based Tap)"
-            },
-            if (gameSingleTapMode) accentGreen else cardElevated
-        ).apply {
-            textSize = 11f
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = 8 }
-            setOnClickListener {
-                gameSingleTapMode = !gameSingleTapMode
-                prefs.edit().putBoolean("game_single_tap_mode", gameSingleTapMode).apply()
-                if (gameSingleTapMode) {
-                    gameModeBtn.text = "🎮 GAME MODE: ON (Always Auto-Tap)"
-                    gameModeBtn.background = make3dPill(accentGreen, accentGold, 16f)
-                    Toast.makeText(ctx, "Game Mode ON • सभी डॉट्स पर लगातार ऑटो-टैप चलेगा", Toast.LENGTH_LONG).show()
-                    speakText(ctx, swSoundTts.isChecked, "गेम मोड चालू है, अब सभी डॉट्स पर लगातार ऑटो-टैप चलेगा")
-                } else {
-                    gameModeBtn.text = "🎮 GAME MODE: OFF (Rule-Based Tap)"
-                    gameModeBtn.background = make3dPill(cardElevated, accentGold, 16f)
-                    Toast.makeText(ctx, "Game Mode OFF • अब Pickup, Drop और Max Fare नियमों के अनुसार काम होगा", Toast.LENGTH_SHORT).show()
-                }
-                refreshRulesSummary()
-                syncDashboardFromPrefs()
-            }
-        }
-        homeLayout.addView(gameModeBtn)
-
-        val speedRow = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = 12 }
-        }
-        val speeds = listOf("🐢 Slow (900ms)" to 900L, "⚡ Normal (450ms)" to 450L, "🚀 Fast (180ms)" to 180L)
-        val speedButtons = mutableListOf<Pair<Long, Button>>()
-
-        fun refreshSpeedButtonsHighlight() {
-            speedButtons.forEach { (msVal, b) ->
-                val chosen = tapSpeedMs == msVal
-                b.background = make3dPill(if (chosen) accentGreen else cardElevated, accentGold, 14f)
-            }
-        }
-
-        speeds.forEachIndexed { idx, (lbl, ms) ->
-            val spBtn = makeStyledButton(ctx, lbl, if (tapSpeedMs == ms) accentGreen else cardElevated).apply {
-                textSize = 10f
-                setPadding(8, 10, 8, 10)
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    if (idx > 0) leftMargin = 4
-                }
-                setOnClickListener {
-                    tapSpeedMs = ms
-                    prefs.edit().putLong("repeat_tap_interval_ms", ms).apply()
-                    refreshSpeedButtonsHighlight()
-                    syncDashboardFromPrefs()
-                    Toast.makeText(ctx, "Speed set to ${ms}ms", Toast.LENGTH_SHORT).show()
-                }
-            }
-            speedButtons.add(ms to spBtn)
-            speedRow.addView(spBtn)
-        }
-        homeLayout.addView(speedRow)
 
         val rulesCard = makeCard(ctx, cardDark, borderSlate)
         rulesCard.addView(TextView(ctx).apply {
@@ -5262,8 +5105,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     .putBoolean("drop_limit_on", false)
                     .putBoolean("fare_limit_on", false)
                     .apply()
-                Toast.makeText(ctx, "Pickup, Drop और Max Fare OFF — ऑर्डर/आइकन दिखने पर ऑटो-टैप चालू", Toast.LENGTH_LONG).show()
-                speakText(ctx, swSoundTts.isChecked, "पिकअप, ड्रॉप और किराया सीमा ऑफ है, ऑर्डर दिखने पर ऑटो-टैप चलेगा")
+                Toast.makeText(ctx, "Pickup, Drop और Max Fare OFF — ऑर्डर दिखने पर ऑटो-एक्सेप्ट चालू", Toast.LENGTH_LONG).show()
+                speakText(ctx, swSoundTts.isChecked, "पिकअप, ड्रॉप और किराया सीमा ऑफ है, ऑर्डर दिखने पर ऑटो-एक्सेप्ट चलेगा")
             }
         }
         quickRuleRow.addView(openRideModeBtn)
@@ -5355,32 +5198,10 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         rulesCard.addView(buildInlineEditableRuleRow(tr("🏁 Drop / Trip (Km)", "🏁 ड्रॉप / ट्रिप (किमी)", "🏁 ড্ৰপ (কিঃমিঃ)"), dropEt, badgeDrop, swDropLimit))
         rulesCard.addView(buildInlineEditableRuleRow(tr("💰 Max Fare (₹)", "💰 मैक्स किराया (₹)", "💰 মেক্স ভাড়া (₹)"), amountEt, badgeFare, swFareLimit))
 
-        val dotsRow = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = make3dPill(cardElevated, accentGold, 12f)
-            setPadding(12, 8, 10, 8)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = 8 }
-            addView(TextView(ctx).apply {
-                text = "🎯 Active Dots (1–$maxAllowed)"
-                textSize = 12f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(textWhite)
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    rightMargin = 6
-                }
-            })
-            addView(dotsCountEt)
-        }
-        rulesCard.addView(dotsRow)
-
         rulesCard.addView(buildGlowingFeatureRow(tr("🤖 AI Help", "🤖 AI हेल्प", "🤖 AI সহায়"), GlowingFeatureIcon.AI_HELP, badgeAiHelp, swAiHelp))
         rulesCard.addView(buildGlowingFeatureRow(tr("⚡ Only Ola / Rapido", "⚡ केवल Ola / Rapido", "⚡ কেৱল Ola / Rapido"), GlowingFeatureIcon.OLA_RAPIDO, badgeOlaRapido, swOnlyOlaRapido))
         rulesCard.addView(buildGlowingFeatureRow(tr("🔊 Play Sound / TTS", "🔊 आवाज़ / TTS चलाएं", "🔊 আৱাজ / TTS চলাওক"), GlowingFeatureIcon.SOUND_TTS, badgeSoundTts, swSoundTts))
-        rulesCard.addView(buildGlowingFeatureRow(tr("🎯 Auto Clicker", "🎯 ऑटो क्लिकर", "🎯 অটো ক্লিকাৰ"), GlowingFeatureIcon.AUTO_ACCEPT, badgeAutoClicker, swAutoClicker))
+        rulesCard.addView(buildGlowingFeatureRow(tr("🎯 Auto Accept", "🎯 ऑटो एक्सेप्ट", "🎯 অটো একচেপ্ট"), GlowingFeatureIcon.AUTO_ACCEPT, badgeAutoAccept, swAutoAccept))
         rulesCard.addView(buildGlowingFeatureRow(tr("📸 Screenshot Save to Gallery", "📸 स्क्रीनशॉट गैलरी में सेव करें", "📸 স্ক্ৰীণশ্বট গেলাৰীত ছেভ কৰক"), GlowingFeatureIcon.SCREENSHOT, badgeScreenshot, swScreenshot))
 
         rulesCard.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, 4) })
@@ -5687,19 +5508,18 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     return
                 }
                 isContinuousLoopActive = true
-                val speedMs = prefs.getLong("repeat_tap_interval_ms", 450L).coerceIn(140L, 2500L)
-                val gameAlwaysMode = prefs.getBoolean("game_single_tap_mode", false)
+                val speedMs = prefs.getLong("repeat_tap_interval_ms", 260L).coerceIn(140L, 2500L)
+                val root = rootInActiveWindow
 
                 if (!isDispatchBusy) {
-                    val root = if (gameAlwaysMode) null else rootInActiveWindow
                     isDispatchBusy = true
                     workerExecutor.execute {
                         try {
                             val currentPrefs = getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
                             if (!isLoopAllowedNow(currentPrefs)) return@execute
-                            val shouldTap = gameAlwaysMode || root == null || shouldTriggerByRiderRules(root, currentPrefs)
+                            val shouldTap = root == null || shouldTriggerByRiderRules(root, currentPrefs)
                             if (shouldTap) {
-                                tapAllActiveDotsNow(currentPrefs, gameAlwaysMode)
+                                tapAllActiveDotsNow(currentPrefs)
                             }
                         } catch (_: Exception) {
                         } finally {
@@ -5748,9 +5568,9 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         }
 
         private fun shouldTriggerByRiderRules(root: AccessibilityNodeInfo, prefs: android.content.SharedPreferences): Boolean {
-            val pickupOn = prefs.getBoolean("pickup_limit_on", true)
+            val pickupOn = prefs.getBoolean("pickup_limit_on", false)
             val dropOn = prefs.getBoolean("drop_limit_on", false)
-            val fareOn = prefs.getBoolean("fare_limit_on", true)
+            val fareOn = prefs.getBoolean("fare_limit_on", false)
 
             if (!pickupOn && !dropOn && !fareOn) {
                 return containsOrderCardHint(root, 0)
@@ -5887,32 +5707,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             }
         }
 
-        private fun dispatchPinchZoomOut(cx: Float, cy: Float): Boolean {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
-            return try {
-                if (cx <= 0f || cy <= 0f) return false
-                val p1 = Path().apply {
-                    moveTo((cx - 160f).coerceAtLeast(30f), (cy - 160f).coerceAtLeast(30f))
-                    lineTo(cx - 25f, cy - 25f)
-                }
-                val p2 = Path().apply {
-                    moveTo(cx + 160f, cy + 160f)
-                    lineTo(cx + 25f, cy + 25f)
-                }
-                val s1 = GestureDescription.StrokeDescription(p1, 0L, 120L)
-                val s2 = GestureDescription.StrokeDescription(p2, 0L, 120L)
-                val gesture = GestureDescription.Builder().addStroke(s1).addStroke(s2).build()
-                dispatchGesture(gesture, null, null)
-                true
-            } catch (_: Exception) {
-                false
-            }
-        }
-
-        private fun tapAllActiveDotsNow(
-            prefs: android.content.SharedPreferences,
-            forceAlwaysTap: Boolean
-        ): Boolean {
+        private fun tapAllActiveDotsNow(prefs: android.content.SharedPreferences): Boolean {
             if (!isLoopAllowedNow(prefs)) {
                 stopContinuousLoop()
                 return false
@@ -5924,7 +5719,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
             val maxDots = prefs.getInt("admin_max_dots", adminMaxDotsAllowed).coerceAtLeast(1)
             val activeDots = prefs.getInt("rider_dot_count", minOf(5, maxDots)).coerceIn(1, maxDots)
-            val slideOn = !forceAlwaysTap && prefs.getBoolean("auto_slide_enabled_global", autoSlideEnabledGlobal)
+            val slideOn = prefs.getBoolean("auto_slide_enabled_global", autoSlideEnabledGlobal)
             val mult = prefs.getFloat("swipe_length_mult", swipeLengthMultiplier).coerceIn(1.0f, 2.5f)
 
             val xRatios = listOf(0.50f, 0.65f, 0.56f, 0.72f, 0.48f, 0.62f)
@@ -5946,7 +5741,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 val x = (prefs.getInt("dot_x_$i", defX) + dotHalfPx).toFloat().coerceIn(8f, (w - 8).toFloat())
                 val y = (prefs.getInt("dot_y_$i", defY) + dotHalfPx).toFloat().coerceIn(8f, (h - 8).toFloat())
 
-                val actionToRun: (() -> Unit)? = if (i == 0 && recordAction && !forceAlwaysTap) {
+                val actionToRun: (() -> Unit)? = if (i == 0 && recordAction) {
                     { onAcceptedActionDone(prefs) }
                 } else {
                     null
@@ -5960,10 +5755,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 val slideY = h * 0.565f
                 val okSlide = dispatchRightToLeftSlide(w * 0.82f, w * 0.35f, slideY, mult)
                 anyDispatched = anyDispatched || okSlide
-            }
-
-            if (forceAlwaysTap && recordAction && isLoopAllowedNow(prefs)) {
-                dispatchPinchZoomOut(w * 0.50f, h * 0.45f)
             }
 
             return anyDispatched
