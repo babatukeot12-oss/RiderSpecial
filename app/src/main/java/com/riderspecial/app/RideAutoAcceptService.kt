@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.speech.tts.TextToSpeech
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -28,12 +29,11 @@ class RideAutoAcceptService : AccessibilityService() {
     private var serviceTts: TextToSpeech? = null
     private var serviceTtsReady = false
     private var lastClickTimestamp = 0L
-    private var lastPulseWriteMs = 0L
     private var lastEventScanMs = 0L
 
-    private val dotLoopHandler = Handler(Looper.getMainLooper())
+    private val scanHandler = Handler(Looper.getMainLooper())
     private val gestureExecutor = Executors.newSingleThreadExecutor()
-    private var isDotLoopRunning = false
+    private var isScanLoopRunning = false
 
     private val targetPackages = setOf(
         "com.rapido.rider",
@@ -43,110 +43,63 @@ class RideAutoAcceptService : AccessibilityService() {
         "in.swiggy.deliveryapp"
     )
 
-    private val dotTapLoopRunnable = object : Runnable {
+    private fun isDisplayInteractiveNow(): Boolean {
+        return try {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            pm?.isInteractive ?: true
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    private fun isAcceptAllowedNow(prefs: android.content.SharedPreferences): Boolean {
+        return isDisplayInteractiveNow() &&
+            prefs.getBoolean("engine_activated_live", false) &&
+            prefs.getBoolean("auto_accept_live", false)
+    }
+
+    private val scanLoopRunnable = object : Runnable {
         override fun run() {
             val prefs = getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
-            val engineOn = prefs.getBoolean("engine_activated_live", false)
-            val autoAcceptOn = prefs.getBoolean("auto_accept_live", false)
-            if (!engineOn || !autoAcceptOn) {
-                isDotLoopRunning = false
-                dotLoopHandler.removeCallbacks(this)
+            if (!isAcceptAllowedNow(prefs)) {
+                stopScanLoop()
                 return
             }
-            isDotLoopRunning = true
+            isScanLoopRunning = true
 
-            val speedMs = prefs.getLong("repeat_tap_interval_ms", 450L).coerceIn(140L, 2500L)
-            val gameAlwaysMode = prefs.getBoolean("game_single_tap_mode", false)
-
+            val speedMs = prefs.getLong("repeat_tap_interval_ms", 450L).coerceIn(200L, 2500L)
             val root = rootInActiveWindow
             val pkg = root?.packageName?.toString().orEmpty()
-            if (!gameAlwaysMode && targetPackages.contains(pkg)) {
-                val accepted = tryAcceptRideOnScreen(root, prefs)
-                if (!accepted) {
-                    scheduleDotTapBatch(prefs)
-                }
-            } else {
-                scheduleDotTapBatch(prefs)
+            val onlyOlaRapido = prefs.getBoolean("only_ola_rapido_on", false)
+
+            if (root != null && pkg != packageName && (!onlyOlaRapido || targetPackages.contains(pkg))) {
+                tryAcceptRideOnScreen(root, prefs)
             }
 
-            dotLoopHandler.postDelayed(this, speedMs)
+            if (isAcceptAllowedNow(prefs)) {
+                scanHandler.postDelayed(this, speedMs)
+            } else {
+                stopScanLoop()
+            }
         }
     }
 
-    private fun startDotLoopIfNeeded() {
+    private fun startScanLoopIfNeeded() {
         val prefs = getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
-        val engineOn = prefs.getBoolean("engine_activated_live", false)
-        val autoAcceptOn = prefs.getBoolean("auto_accept_live", false)
-        if (!engineOn || !autoAcceptOn) {
-            stopDotLoop()
+        if (!isAcceptAllowedNow(prefs)) {
+            stopScanLoop()
             return
         }
-        if (!isDotLoopRunning) {
-            isDotLoopRunning = true
-            dotLoopHandler.removeCallbacks(dotTapLoopRunnable)
-            dotLoopHandler.post(dotTapLoopRunnable)
+        if (!isScanLoopRunning) {
+            isScanLoopRunning = true
+            scanHandler.removeCallbacks(scanLoopRunnable)
+            scanHandler.post(scanLoopRunnable)
         }
     }
 
-    private fun stopDotLoop() {
-        isDotLoopRunning = false
-        dotLoopHandler.removeCallbacks(dotTapLoopRunnable)
-    }
-
-    private fun scheduleDotTapBatch(prefs: android.content.SharedPreferences) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
-        val dm = resources.displayMetrics
-        val w = dm.widthPixels
-        val h = dm.heightPixels
-        if (w <= 0 || h <= 0) return
-
-        val maxDots = prefs.getInt("admin_max_dots", 100).coerceAtLeast(1)
-        val activeDots = prefs.getInt("rider_dot_count", minOf(5, maxDots)).coerceIn(1, maxDots)
-
-        val now = System.currentTimeMillis()
-        if (now - lastPulseWriteMs >= 160L) {
-            lastPulseWriteMs = now
-            prefs.edit().putLong("last_dot_pulse_ms", now).apply()
-        }
-
-        val xRatios = listOf(0.50f, 0.65f, 0.56f, 0.72f, 0.48f)
-        val yRatios = listOf(0.45f, 0.565f, 0.39f, 0.65f, 0.48f)
-
-        val points = ArrayList<Pair<Float, Float>>(activeDots)
-        for (i in 0 until activeDots) {
-            val defX = ((w * xRatios[i % xRatios.size]) - 44f).toInt().coerceAtLeast(0)
-            val defY = ((h * yRatios[i % yRatios.size]) - 44f).toInt().coerceAtLeast(0)
-            val cx = (prefs.getInt("dot_x_$i", defX) + 44).toFloat().coerceIn(8f, (w - 8).toFloat())
-            val cy = (prefs.getInt("dot_y_$i", defY) + 44).toFloat().coerceIn(8f, (h - 8).toFloat())
-            points.add(Pair(cx, cy))
-        }
-
-        gestureExecutor.execute {
-            val currentPrefs = getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
-            if (!currentPrefs.getBoolean("engine_activated_live", false) ||
-                !currentPrefs.getBoolean("auto_accept_live", false)
-            ) {
-                return@execute
-            }
-
-            for ((cx, cy) in points) {
-                if (!currentPrefs.getBoolean("engine_activated_live", false) ||
-                    !currentPrefs.getBoolean("auto_accept_live", false)
-                ) {
-                    break
-                }
-                val path = Path().apply {
-                    moveTo(cx, cy)
-                    lineTo(cx, cy)
-                }
-                val stroke = GestureDescription.StrokeDescription(path, 0L, 45L)
-                val gesture = GestureDescription.Builder().addStroke(stroke).build()
-                try {
-                    dispatchGesture(gesture, null, null)
-                } catch (_: Exception) {
-                }
-            }
-        }
+    private fun stopScanLoop() {
+        isScanLoopRunning = false
+        scanHandler.removeCallbacks(scanLoopRunnable)
     }
 
     override fun onServiceConnected() {
@@ -174,7 +127,7 @@ class RideAutoAcceptService : AccessibilityService() {
                 serviceTtsReady = true
             }
         }
-        startDotLoopIfNeeded()
+        startScanLoopIfNeeded()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -183,21 +136,14 @@ class RideAutoAcceptService : AccessibilityService() {
         if (pkg == packageName) return
 
         val prefs = getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
-        val engineOn = prefs.getBoolean("engine_activated_live", false)
-        val autoAcceptOn = prefs.getBoolean("auto_accept_live", false)
-        if (!engineOn || !autoAcceptOn) {
-            stopDotLoop()
+        if (!isAcceptAllowedNow(prefs)) {
+            stopScanLoop()
             return
         }
 
-        startDotLoopIfNeeded()
+        startScanLoopIfNeeded()
 
-        val gameAlwaysMode = prefs.getBoolean("game_single_tap_mode", false)
-        if (gameAlwaysMode) {
-            return
-        }
-
-        val onlyOlaRapido = prefs.getBoolean("only_ola_rapido_on", true)
+        val onlyOlaRapido = prefs.getBoolean("only_ola_rapido_on", false)
         if (onlyOlaRapido && !targetPackages.contains(pkg)) return
 
         val now = System.currentTimeMillis()
@@ -212,14 +158,16 @@ class RideAutoAcceptService : AccessibilityService() {
         root: AccessibilityNodeInfo?,
         prefs: android.content.SharedPreferences
     ): Boolean {
-        if (root == null) return false
+        if (root == null || !isAcceptAllowedNow(prefs)) return false
 
         val now = System.currentTimeMillis()
-        if (now - lastClickTimestamp < 650L) return false
+        if (now - lastClickTimestamp < 1200L) return false
 
-        val pickupOn = prefs.getBoolean("pickup_limit_on", true)
+        val acceptNode = findAcceptNode(root, 0) ?: return false
+
+        val pickupOn = prefs.getBoolean("pickup_limit_on", false)
         val dropOn = prefs.getBoolean("drop_limit_on", false)
-        val fareOn = prefs.getBoolean("fare_limit_on", true)
+        val fareOn = prefs.getBoolean("fare_limit_on", false)
         val parcelOnly = prefs.getBoolean("parcel_mode_on", false)
 
         if (pickupOn || dropOn || fareOn || parcelOnly) {
@@ -236,12 +184,11 @@ class RideAutoAcceptService : AccessibilityService() {
             }
 
             if (fareOn) {
-                val minFare = prefs.getString("fare_rs", "20")?.toDoubleOrNull() ?: 20.0
-                val maxFareRaw = prefs.getString("max_fare_rs", "")?.toDoubleOrNull()
+                val maxFareRaw = prefs.getString("fare_rs", "")?.toDoubleOrNull()
+                    ?: prefs.getString("max_fare_rs", "")?.toDoubleOrNull()
                 val detectedFare = extractFirstRupeeAmount(fullScreenText)
-                if (detectedFare != null) {
-                    if (detectedFare < minFare) return false
-                    if (maxFareRaw != null && maxFareRaw > 0.0 && detectedFare > maxFareRaw) return false
+                if (detectedFare != null && maxFareRaw != null && maxFareRaw > 0.0 && detectedFare > maxFareRaw) {
+                    return false
                 }
             }
 
@@ -256,12 +203,11 @@ class RideAutoAcceptService : AccessibilityService() {
             }
         }
 
-        val acceptNode = findAcceptNode(root, 0) ?: return false
         var clicked = acceptNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         if (!clicked) {
             var parent = acceptNode.parent
             var steps = 0
-            while (parent != null && !clicked && steps < 6) {
+            while (parent != null && !clicked && steps < 4) {
                 if (parent.isClickable) {
                     clicked = parent.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                 }
@@ -278,41 +224,12 @@ class RideAutoAcceptService : AccessibilityService() {
             val prevCount = prefs.getInt("auto_accepted_count", 0)
             prefs.edit().putInt("auto_accepted_count", prevCount + 1).apply()
 
-            triggerAutoScreenshotIfSupported(prefs)
-
             val soundOn = prefs.getBoolean("sound_tts_on", true)
             if (soundOn) {
                 announceOrderAccepted(prefs.getString("app_lang", "HI") ?: "HI")
             }
         }
         return clicked
-    }
-
-    private fun triggerAutoScreenshotIfSupported(prefs: android.content.SharedPreferences) {
-        val screenshotEnabled = prefs.getBoolean("auto_screenshot_on", true)
-        if (!screenshotEnabled) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            try {
-                takeScreenshot(
-                    android.view.Display.DEFAULT_DISPLAY,
-                    gestureExecutor,
-                    object : TakeScreenshotCallback {
-                        override fun onSuccess(screenshot: ScreenshotResult) {
-                            try {
-                                screenshot.hardwareBuffer.close()
-                            } catch (_: Exception) {
-                            }
-                            prefs.edit().putLong("last_screenshot_ms", System.currentTimeMillis()).apply()
-                        }
-
-                        override fun onFailure(errorCode: Int) {
-                            prefs.edit().putInt("last_screenshot_err", errorCode).apply()
-                        }
-                    }
-                )
-            } catch (_: Exception) {
-            }
-        }
     }
 
     private fun announceOrderAccepted(lang: String) {
@@ -332,20 +249,27 @@ class RideAutoAcceptService : AccessibilityService() {
         if (node == null || depth > 14) return null
         val txt = node.text?.toString()?.trim()?.lowercase(Locale.US).orEmpty()
         val desc = node.contentDescription?.toString()?.trim()?.lowercase(Locale.US).orEmpty()
-        val combined = "$txt $desc"
+        val combined = "$txt $desc".trim()
 
-        val isAcceptMatch = (
-            combined.contains("accept") ||
-            combined.contains("confirm order") ||
-            combined.contains("accept ride") ||
-            combined.contains("accept order") ||
-            combined.contains("स्वीर") ||
-            combined.contains("स्वीकार") ||
-            combined.contains("एक्सेप्ट")
-        ) && !combined.contains("accepted") && !combined.contains("auto accept")
+        val isAcceptMatch = combined.isNotEmpty() &&
+            !combined.contains("accepted") &&
+            !combined.contains("auto accept") &&
+            (
+                combined == "accept" ||
+                    combined == "एक्सेप्ट" ||
+                    combined == "स्वीकार" ||
+                    combined.contains("accept ride") ||
+                    combined.contains("accept order") ||
+                    combined.contains("confirm order") ||
+                    combined.contains("स्वीकार करें")
+                )
 
         if (isAcceptMatch && node.isVisibleToUser) {
-            return node
+            val rect = Rect()
+            node.getBoundsInScreen(rect)
+            if (rect.width() > 20 && rect.height() > 20) {
+                return node
+            }
         }
 
         val count = node.childCount.coerceAtMost(40)
@@ -394,11 +318,11 @@ class RideAutoAcceptService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
-        stopDotLoop()
+        stopScanLoop()
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
-        stopDotLoop()
+        stopScanLoop()
         getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
             .edit()
             .putBoolean("acc_service_connected", false)
@@ -407,7 +331,7 @@ class RideAutoAcceptService : AccessibilityService() {
     }
 
     override fun onDestroy() {
-        stopDotLoop()
+        stopScanLoop()
         instance = null
         try {
             gestureExecutor.shutdownNow()
