@@ -67,7 +67,7 @@ class RideAutoAcceptService : AccessibilityService() {
             }
             isScanLoopRunning = true
 
-            val speedMs = prefs.getLong("repeat_tap_interval_ms", 450L).coerceIn(200L, 2500L)
+            val speedMs = prefs.getLong("repeat_tap_interval_ms", 550L).coerceIn(500L, 2500L)
             val root = rootInActiveWindow
             val pkg = root?.packageName?.toString().orEmpty()
             val onlyOlaRapido = prefs.getBoolean("only_ola_rapido_on", false)
@@ -147,7 +147,7 @@ class RideAutoAcceptService : AccessibilityService() {
         if (onlyOlaRapido && !targetPackages.contains(pkg)) return
 
         val now = System.currentTimeMillis()
-        if (now - lastEventScanMs < 350L) return
+        if (now - lastEventScanMs < 450L) return
         lastEventScanMs = now
 
         val root = rootInActiveWindow ?: return
@@ -184,11 +184,12 @@ class RideAutoAcceptService : AccessibilityService() {
             }
 
             if (fareOn) {
-                val maxFareLimit = prefs.getString("fare_rs", "")?.trim()?.toDoubleOrNull()
+                val minFareRequired = prefs.getString("fare_rs", "")?.trim()?.toDoubleOrNull()
                     ?: prefs.getString("max_fare_rs", "")?.trim()?.toDoubleOrNull()
-                val detectedFare = extractFirstRupeeAmount(fullScreenText)
-                if (maxFareLimit != null && maxFareLimit > 0.0) {
-                    if (detectedFare == null || detectedFare > maxFareLimit) {
+                if (minFareRequired != null && minFareRequired > 0.0) {
+                    val detectedFare = extractFirstRupeeAmount(fullScreenText)
+                    // Set fare is minimum expected amount: reject if lower or unreadable
+                    if (detectedFare == null || detectedFare < minFareRequired) {
                         return false
                     }
                 }
@@ -256,7 +257,7 @@ class RideAutoAcceptService : AccessibilityService() {
     }
 
     private fun findAcceptNode(node: AccessibilityNodeInfo?, depth: Int): AccessibilityNodeInfo? {
-        if (node == null || depth > 14) return null
+        if (node == null || depth > 12) return null
         val txt = node.text?.toString()?.trim()?.lowercase(Locale.US).orEmpty()
         val desc = node.contentDescription?.toString()?.trim()?.lowercase(Locale.US).orEmpty()
         val combined = "$txt $desc".trim()
@@ -282,7 +283,7 @@ class RideAutoAcceptService : AccessibilityService() {
             }
         }
 
-        val count = node.childCount.coerceAtMost(40)
+        val count = node.childCount.coerceAtMost(32)
         for (i in 0 until count) {
             val found = findAcceptNode(node.getChild(i), depth + 1)
             if (found != null) return found
@@ -307,10 +308,10 @@ class RideAutoAcceptService : AccessibilityService() {
     }
 
     private fun collectAllTexts(node: AccessibilityNodeInfo?, out: MutableList<String>, depth: Int) {
-        if (node == null || depth > 14 || out.size > 120) return
+        if (node == null || depth > 12 || out.size > 100) return
         node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
         node.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
-        val count = node.childCount.coerceAtMost(40)
+        val count = node.childCount.coerceAtMost(32)
         for (i in 0 until count) {
             collectAllTexts(node.getChild(i), out, depth + 1)
         }
