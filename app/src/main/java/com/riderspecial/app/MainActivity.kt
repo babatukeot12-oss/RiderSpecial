@@ -217,7 +217,7 @@ class MainActivity : Activity() {
                     hardwareId = activeLocationHardwareId
                 )
             }
-            locationHandler.postDelayed(this, 8_000L)
+            locationHandler.postDelayed(this, 10_000L)
         }
     }
 
@@ -1323,7 +1323,7 @@ class MainActivity : Activity() {
             val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
             if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
                 try {
-                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 4_000L, 2f, gpsListener, Looper.getMainLooper())
+                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 5_000L, 2f, gpsListener, Looper.getMainLooper())
                     val gpsLoc = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
                     if (gpsLoc != null && !isLocationMocked(gpsLoc) && (gpsLoc.latitude != 0.0 || gpsLoc.longitude != 0.0)) {
                         latestLat = gpsLoc.latitude
@@ -1334,7 +1334,7 @@ class MainActivity : Activity() {
                 }
             } else if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
                 try {
-                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 6_000L, 5f, gpsListener, Looper.getMainLooper())
+                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 7_000L, 5f, gpsListener, Looper.getMainLooper())
                 } catch (_: Exception) {
                 }
             }
@@ -1612,7 +1612,7 @@ Captain Smart Pro — Companion for Every Rider
 
 1. Rules & Auto Accept
 • Open Settings > Accessibility > Downloaded apps > Captain Smart Pro and turn it ON.
-• Set Pickup (Km), Drop (Km), Max Fare (₹), and Parcel mode cleanly while display is ON.
+• Set Pickup (Km), Drop (Km), Min Fare (₹), and Parcel mode cleanly while display is ON.
 
 2. Battery & GPS Settings
 • Keep Phone Location (GPS) ON and set Battery Saver to No Restrictions so background service never stops.
@@ -1622,7 +1622,7 @@ Captain Smart Pro — राइडर भाइयों का अपना स
 
 1. नियम और Auto Accept
 • फ़ोन की Settings > Accessibility > Downloaded apps > Captain Smart Pro को ON करें।
-• Pickup (Km), Drop (Km), Max Fare (₹) और Parcel मोड साफ़ रखें (डिस्प्ले चालू रखते हुए)।
+• Pickup (Km), Drop (Km), Min Fare (₹) और Parcel मोड साफ़ रखें (डिस्प्ले चालू रखते हुए)।
 
 2. बैटरी और GPS सेटिंग्स
 • फ़ोन में Location (GPS) चालू रखें और बैटरी सेटिंग्स में ऐप को No Restrictions पर रखें ताकि बैकग्राउंड में सर्विस न रुके।
@@ -1632,7 +1632,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
 ১. নিয়ম আৰু Auto Accept
 • ফোনৰ Settings > Accessibility > Downloaded apps > Captain Smart Pro অন কৰক।
-• Pickup, Drop, Max Fare আৰু Parcel মোড ব্যৱহাৰ কৰক।
+• Pickup, Drop, Min Fare আৰু Parcel মোড ব্যৱহাৰ কৰক।
             """.trimIndent()
         )
     }
@@ -3588,11 +3588,11 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             isChecked = swDropLimit.isChecked
         }
         val aEt = EditText(ctx).apply {
-            hint = tr("Ride Amount / Fare (₹)", "राइड अमाउंट / किराया (₹)", "ৰাইড ভাড়া / অমাউণ্ট (₹)")
+            hint = tr("Min Ride Amount / Fare (₹)", "न्यूनतम राइड अमाउंट / किराया (₹)", "সৰ্বনিম্ন ৰাইড ভাড়া / অমাউণ্ট (₹)")
             setText(amountEt.text.toString())
         }
         val fSw = Switch(ctx).apply {
-            text = tr("Fare / Amount Limit (On/Off)", "किराया / अमाउंट सीमा (On/Off)", "ভাড়া / অমাউণ্ট সীমা (On/Off)")
+            text = tr("Min Fare Limit (On/Off)", "न्यूनतम किराया सीमा (On/Off)", "সৰ্বনিম্ন ভাড়া সীমা (On/Off)")
             isChecked = swFareLimit.isChecked
         }
         val aiSw = Switch(ctx).apply {
@@ -3614,7 +3614,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         box.addView(TextView(ctx).apply { text = tr("Drop / Trip Distance (Km):", "ड्रॉप / ट्रिप दूरी (किमी):", "ড্ৰপ (কিঃমিঃ):") })
         box.addView(dEt)
         box.addView(dSw)
-        box.addView(TextView(ctx).apply { text = tr("Fare / Amount (₹):", "किराया / अमाउंट (₹):", "ভাড়া / অমাউণ্ট (₹):") })
+        box.addView(TextView(ctx).apply { text = tr("Min Fare / Amount (₹):", "न्यूनतम किराया / अमाउंट (₹):", "সৰ্বনিম্ন ভাড়া / অমাউণ্ট (₹):") })
         box.addView(aEt)
         box.addView(fSw)
         box.addView(aiSw)
@@ -4199,7 +4199,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 gpsSyncTv.text = formatLastSyncAge(System.currentTimeMillis())
                 updateHealthBanner()
                 syncDashboardFromPrefs()
-                gpsUiHandler.postDelayed(this, 6_000L)
+                gpsUiHandler.postDelayed(this, 10_000L)
             }
         }
         gpsUiHandler.post(gpsUiRunnable)
@@ -4262,7 +4262,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             } else {
                 val pPart = if (pOn) "Pickup <= ${pKm}Km (ON)" else "Pickup $pKm (OFF)"
                 val dPart = if (dOn) "Drop <= ${dKm}Km (ON)" else "Drop $dKm (OFF)"
-                val fPart = if (fOn) "Max Fare <= ₹$fRs (ON)" else "Fare ₹$fRs (OFF)"
+                val fPart = if (fOn) "Min Fare >= ₹$fRs (ON)" else "Fare ₹$fRs (OFF)"
                 "$pPart • $dPart • $fPart"
             }
         }
@@ -4548,7 +4548,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     .putBoolean("drop_limit_on", false)
                     .putBoolean("fare_limit_on", false)
                     .apply()
-                Toast.makeText(ctx, "Pickup, Drop और Max Fare OFF — Accept बटन दिखने पर ही एक्सेप्ट होगा", Toast.LENGTH_LONG).show()
+                Toast.makeText(ctx, "Pickup, Drop और Fare OFF — Accept बटन दिखने पर ही एक्सेप्ट होगा", Toast.LENGTH_LONG).show()
                 speakText(ctx, swSoundTts.isChecked, "पिकअप, ड्रॉप और किराया सीमा ऑफ है, एक्सेप्ट बटन आने पर ही एक्सेप्ट होगा")
             }
         }
@@ -4639,7 +4639,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
         rulesCard.addView(buildInlineEditableRuleRow(tr("📍 Pickup (Km)", "📍 पिकअप (किमी)", "📍 পিকআপ (কিঃমিঃ)"), pickupEt, badgePickup, swPickupLimit))
         rulesCard.addView(buildInlineEditableRuleRow(tr("🏁 Drop / Trip (Km)", "🏁 ड्रॉप / ट्रिप (किमी)", "🏁 ড্ৰপ (কিঃমিঃ)"), dropEt, badgeDrop, swDropLimit))
-        rulesCard.addView(buildInlineEditableRuleRow(tr("💰 Max Fare (₹)", "💰 मैक्स किराया (₹)", "💰 মেক্স ভাড়া (₹)"), amountEt, badgeFare, swFareLimit))
+        rulesCard.addView(buildInlineEditableRuleRow(tr("💰 Min Fare (₹)", "💰 न्यूनतम किराया (₹)", "💰 সৰ্বনিম্ন ভাড়া (₹)"), amountEt, badgeFare, swFareLimit))
 
         rulesCard.addView(buildGlowingFeatureRow(tr("🤖 AI Help", "🤖 AI हेल्प", "🤖 AI সহায়"), GlowingFeatureIcon.AI_HELP, badgeAiHelp, swAiHelp))
         rulesCard.addView(buildGlowingFeatureRow(tr("⚡ Only Ola / Rapido", "⚡ केवल Ola / Rapido", "⚡ কেৱল Ola / Rapido"), GlowingFeatureIcon.OLA_RAPIDO, badgeOlaRapido, swOnlyOlaRapido))
