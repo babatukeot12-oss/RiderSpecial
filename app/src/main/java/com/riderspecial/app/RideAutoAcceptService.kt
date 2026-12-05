@@ -67,7 +67,7 @@ class RideAutoAcceptService : AccessibilityService() {
             }
             isScanLoopRunning = true
 
-            val speedMs = prefs.getLong("repeat_tap_interval_ms", 550L).coerceIn(500L, 2500L)
+            val speedMs = prefs.getLong("repeat_tap_interval_ms", 220L).coerceIn(180L, 2500L)
             val root = rootInActiveWindow
             val pkg = root?.packageName?.toString().orEmpty()
             val onlyOlaRapido = prefs.getBoolean("only_ola_rapido_on", false)
@@ -147,7 +147,7 @@ class RideAutoAcceptService : AccessibilityService() {
         if (onlyOlaRapido && !targetPackages.contains(pkg)) return
 
         val now = System.currentTimeMillis()
-        if (now - lastEventScanMs < 450L) return
+        if (now - lastEventScanMs < 160L) return
         lastEventScanMs = now
 
         val root = rootInActiveWindow ?: return
@@ -161,7 +161,7 @@ class RideAutoAcceptService : AccessibilityService() {
         if (root == null || !isAcceptAllowedNow(prefs)) return false
 
         val now = System.currentTimeMillis()
-        if (now - lastClickTimestamp < 1200L) return false
+        if (now - lastClickTimestamp < 850L) return false
 
         val acceptNode = findAcceptNode(root, 0) ?: return false
 
@@ -177,6 +177,7 @@ class RideAutoAcceptService : AccessibilityService() {
 
             if (parcelOnly &&
                 !fullScreenText.contains("parcel") &&
+                !fullScreenText.contains("parcel order") &&
                 !fullScreenText.contains("delivery") &&
                 !fullScreenText.contains("courier")
             ) {
@@ -187,8 +188,7 @@ class RideAutoAcceptService : AccessibilityService() {
                 val minFareRequired = prefs.getString("fare_rs", "")?.trim()?.toDoubleOrNull()
                     ?: prefs.getString("max_fare_rs", "")?.trim()?.toDoubleOrNull()
                 if (minFareRequired != null && minFareRequired > 0.0) {
-                    val detectedFare = extractFirstRupeeAmount(fullScreenText)
-                    // Set fare is minimum expected amount: reject if lower or unreadable
+                    val detectedFare = extractTotalFareAmount(fullScreenText)
                     if (detectedFare == null || detectedFare < minFareRequired) {
                         return false
                     }
@@ -302,9 +302,13 @@ class RideAutoAcceptService : AccessibilityService() {
             moveTo(cx, cy)
             lineTo(cx, cy)
         }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, 45L)
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 30L)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
-        return dispatchGesture(gesture, null, null)
+        return try {
+            dispatchGesture(gesture, null, null)
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun collectAllTexts(node: AccessibilityNodeInfo?, out: MutableList<String>, depth: Int) {
@@ -317,9 +321,20 @@ class RideAutoAcceptService : AccessibilityService() {
         }
     }
 
-    private fun extractFirstRupeeAmount(text: String): Double? {
-        val m = Regex("(?:₹|rs\\.?|inr)\\s*(\\d+(?:\\.\\d+)?)").find(text)
-        return m?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+    private fun extractTotalFareAmount(text: String): Double? {
+        val plusChain = Regex("(?:₹|rs\\.?|inr)\\s*(\\d+(?:\\.\\d+)?(?:\\s*\\+\\s*(?:₹|rs\\.?|inr)?\\s*\\d+(?:\\.\\d+)?)+)")
+            .find(text)
+        if (plusChain != null) {
+            val parts = Regex("\\d+(?:\\.\\d+)?")
+                .findAll(plusChain.value)
+                .mapNotNull { it.value.toDoubleOrNull() }
+                .toList()
+            if (parts.isNotEmpty()) {
+                return parts.sum()
+            }
+        }
+        val single = Regex("(?:₹|rs\\.?|inr)\\s*(\\d+(?:\\.\\d+)?)").find(text)
+        return single?.groupValues?.getOrNull(1)?.toDoubleOrNull()
     }
 
     private fun extractAllKmValues(text: String): List<Double> {
