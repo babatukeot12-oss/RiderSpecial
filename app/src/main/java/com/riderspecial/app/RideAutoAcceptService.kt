@@ -67,7 +67,7 @@ class RideAutoAcceptService : AccessibilityService() {
             }
             isScanLoopRunning = true
 
-            val speedMs = prefs.getLong("repeat_tap_interval_ms", 220L).coerceIn(180L, 2500L)
+            val speedMs = prefs.getLong("repeat_tap_interval_ms", 180L).coerceIn(150L, 2500L)
             val root = rootInActiveWindow
             val pkg = root?.packageName?.toString().orEmpty()
             val onlyOlaRapido = prefs.getBoolean("only_ola_rapido_on", false)
@@ -147,7 +147,7 @@ class RideAutoAcceptService : AccessibilityService() {
         if (onlyOlaRapido && !targetPackages.contains(pkg)) return
 
         val now = System.currentTimeMillis()
-        if (now - lastEventScanMs < 160L) return
+        if (now - lastEventScanMs < 120L) return
         lastEventScanMs = now
 
         val root = rootInActiveWindow ?: return
@@ -161,7 +161,7 @@ class RideAutoAcceptService : AccessibilityService() {
         if (root == null || !isAcceptAllowedNow(prefs)) return false
 
         val now = System.currentTimeMillis()
-        if (now - lastClickTimestamp < 850L) return false
+        if (now - lastClickTimestamp < 650L) return false
 
         val acceptNode = findAcceptNode(root, 0) ?: return false
 
@@ -214,20 +214,13 @@ class RideAutoAcceptService : AccessibilityService() {
             }
         }
 
-        var clicked = acceptNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-        if (!clicked) {
-            var parent = acceptNode.parent
-            var steps = 0
-            while (parent != null && !clicked && steps < 4) {
-                if (parent.isClickable) {
-                    clicked = parent.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                }
-                parent = parent.parent
-                steps++
-            }
+        val targetClickableNode = resolveClickableTarget(acceptNode)
+        var clicked = targetClickableNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        if (!clicked && targetClickableNode !== acceptNode) {
+            clicked = acceptNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         }
         if (!clicked) {
-            clicked = tapNodeCenterGesture(acceptNode)
+            clicked = tapNodeCenterGesture(targetClickableNode) || tapNodeCenterGesture(acceptNode)
         }
 
         if (clicked) {
@@ -241,6 +234,20 @@ class RideAutoAcceptService : AccessibilityService() {
             }
         }
         return clicked
+    }
+
+    private fun resolveClickableTarget(node: AccessibilityNodeInfo): AccessibilityNodeInfo {
+        if (node.isClickable) return node
+        var current = node.parent
+        var steps = 0
+        while (current != null && steps < 4) {
+            if (current.isClickable) {
+                return current
+            }
+            current = current.parent
+            steps++
+        }
+        return node
     }
 
     private fun announceOrderAccepted(lang: String) {
@@ -302,7 +309,7 @@ class RideAutoAcceptService : AccessibilityService() {
             moveTo(cx, cy)
             lineTo(cx, cy)
         }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, 30L)
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 25L)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
         return try {
             dispatchGesture(gesture, null, null)
