@@ -67,7 +67,7 @@ class RideAutoAcceptService : AccessibilityService() {
             }
             isScanLoopRunning = true
 
-            val speedMs = prefs.getLong("repeat_tap_interval_ms", 180L).coerceIn(150L, 2500L)
+            val speedMs = prefs.getLong("repeat_tap_interval_ms", 210L).coerceIn(170L, 2500L)
             val root = rootInActiveWindow
             val pkg = root?.packageName?.toString().orEmpty()
             val onlyOlaRapido = prefs.getBoolean("only_ola_rapido_on", false)
@@ -147,7 +147,7 @@ class RideAutoAcceptService : AccessibilityService() {
         if (onlyOlaRapido && !targetPackages.contains(pkg)) return
 
         val now = System.currentTimeMillis()
-        if (now - lastEventScanMs < 120L) return
+        if (now - lastEventScanMs < 140L) return
         lastEventScanMs = now
 
         val root = rootInActiveWindow ?: return
@@ -161,7 +161,7 @@ class RideAutoAcceptService : AccessibilityService() {
         if (root == null || !isAcceptAllowedNow(prefs)) return false
 
         val now = System.currentTimeMillis()
-        if (now - lastClickTimestamp < 650L) return false
+        if (now - lastClickTimestamp < 750L) return false
 
         val acceptNode = findAcceptNode(root, 0) ?: return false
 
@@ -264,7 +264,7 @@ class RideAutoAcceptService : AccessibilityService() {
     }
 
     private fun findAcceptNode(node: AccessibilityNodeInfo?, depth: Int): AccessibilityNodeInfo? {
-        if (node == null || depth > 12) return null
+        if (node == null || depth > 11) return null
         val txt = node.text?.toString()?.trim()?.lowercase(Locale.US).orEmpty()
         val desc = node.contentDescription?.toString()?.trim()?.lowercase(Locale.US).orEmpty()
         val combined = "$txt $desc".trim()
@@ -285,12 +285,12 @@ class RideAutoAcceptService : AccessibilityService() {
         if (isAcceptMatch && node.isVisibleToUser) {
             val rect = Rect()
             node.getBoundsInScreen(rect)
-            if (rect.width() > 20 && rect.height() > 20) {
+            if (rect.width() > 28 && rect.height() > 24 && rect.width() < 1400) {
                 return node
             }
         }
 
-        val count = node.childCount.coerceAtMost(32)
+        val count = node.childCount.coerceAtMost(28)
         for (i in 0 until count) {
             val found = findAcceptNode(node.getChild(i), depth + 1)
             if (found != null) return found
@@ -303,6 +303,8 @@ class RideAutoAcceptService : AccessibilityService() {
         val rect = Rect()
         node.getBoundsInScreen(rect)
         if (rect.isEmpty) return false
+        // Avoid tiny side/floating bubbles
+        if (rect.width() < 45 || rect.height() < 32) return false
         val cx = rect.exactCenterX()
         val cy = rect.exactCenterY()
         val path = Path().apply {
@@ -319,10 +321,10 @@ class RideAutoAcceptService : AccessibilityService() {
     }
 
     private fun collectAllTexts(node: AccessibilityNodeInfo?, out: MutableList<String>, depth: Int) {
-        if (node == null || depth > 12 || out.size > 100) return
+        if (node == null || depth > 11 || out.size > 90) return
         node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
         node.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
-        val count = node.childCount.coerceAtMost(32)
+        val count = node.childCount.coerceAtMost(28)
         for (i in 0 until count) {
             collectAllTexts(node.getChild(i), out, depth + 1)
         }
