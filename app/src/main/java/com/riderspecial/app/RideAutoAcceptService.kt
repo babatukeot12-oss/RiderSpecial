@@ -35,7 +35,7 @@ class RideAutoAcceptService : AccessibilityService() {
     private val gestureExecutor = Executors.newSingleThreadExecutor()
     private var isScanLoopRunning = false
 
-    private val targetPackages = setOf(
+    private val rapidoPackages = setOf(
         "com.rapido.captain",
         "com.rapido.rider"
     )
@@ -55,26 +55,10 @@ class RideAutoAcceptService : AccessibilityService() {
             prefs.getBoolean("auto_accept_live", false)
     }
 
-    private fun collectCandidateRoots(): List<AccessibilityNodeInfo> {
-        val roots = mutableListOf<AccessibilityNodeInfo>()
-        val active = rootInActiveWindow
-        if (active != null) roots.add(active)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            try {
-                val winList = windows
-                if (winList != null) {
-                    for (w in winList) {
-                        val wRoot = w?.root
-                        if (wRoot != null && roots.none { it == wRoot }) {
-                            roots.add(wRoot)
-                        }
-                    }
-                }
-            } catch (_: Exception) {
-            }
-        }
-        return roots
+    private fun isAllowedPackage(pkg: String, onlyRapido: Boolean): Boolean {
+        if (pkg.isBlank() || pkg == packageName) return false
+        if (!onlyRapido) return true
+        return rapidoPackages.contains(pkg) || pkg.contains("rapido", ignoreCase = true)
     }
 
     private val scanLoopRunnable = object : Runnable {
@@ -88,13 +72,11 @@ class RideAutoAcceptService : AccessibilityService() {
 
             val speedMs = prefs.getLong("repeat_tap_interval_ms", 185L).coerceIn(150L, 2500L)
             val onlyRapido = prefs.getBoolean("only_ola_rapido_on", false)
-            val roots = collectCandidateRoots()
+            val root = rootInActiveWindow
+            val pkg = root?.packageName?.toString().orEmpty()
 
-            for (root in roots) {
-                val pkg = root.packageName?.toString().orEmpty()
-                if (pkg.isNotEmpty() && pkg != packageName && (!onlyRapido || targetPackages.contains(pkg))) {
-                    if (tryAcceptRideOnScreen(root, prefs)) break
-                }
+            if (root != null && isAllowedPackage(pkg, onlyRapido)) {
+                tryAcceptRideOnScreen(root, prefs)
             }
 
             if (isAcceptAllowedNow(prefs)) {
@@ -165,19 +147,14 @@ class RideAutoAcceptService : AccessibilityService() {
         startScanLoopIfNeeded()
 
         val onlyRapido = prefs.getBoolean("only_ola_rapido_on", false)
-        if (onlyRapido && !targetPackages.contains(pkg)) return
+        if (!isAllowedPackage(pkg, onlyRapido)) return
 
         val now = System.currentTimeMillis()
-        if (now - lastEventScanMs < 115L) return
+        if (now - lastEventScanMs < 120L) return
         lastEventScanMs = now
 
-        val roots = collectCandidateRoots()
-        for (root in roots) {
-            val rPkg = root.packageName?.toString().orEmpty()
-            if (rPkg.isNotEmpty() && rPkg != packageName && (!onlyRapido || targetPackages.contains(rPkg))) {
-                if (tryAcceptRideOnScreen(root, prefs)) break
-            }
-        }
+        val root = rootInActiveWindow ?: return
+        tryAcceptRideOnScreen(root, prefs)
     }
 
     private fun tryAcceptRideOnScreen(
@@ -187,7 +164,7 @@ class RideAutoAcceptService : AccessibilityService() {
         if (root == null || !isAcceptAllowedNow(prefs)) return false
 
         val now = System.currentTimeMillis()
-        if (now - lastClickTimestamp < 600L) return false
+        if (now - lastClickTimestamp < 550L) return false
 
         val acceptNode = findAcceptNode(root, 0) ?: return false
 
@@ -225,7 +202,8 @@ class RideAutoAcceptService : AccessibilityService() {
             if (pickupOn) {
                 val maxPickup = prefs.getString("pickup_km", "")?.trim()?.toDoubleOrNull()
                 if (maxPickup != null && maxPickup > 0.0) {
-                    if (distances.isEmpty() || distances[0] > maxPickup) {
+                    val pickupVal = distances.firstOrNull()
+                    if (pickupVal == null || pickupVal > maxPickup) {
                         return false
                     }
                 }
@@ -242,14 +220,11 @@ class RideAutoAcceptService : AccessibilityService() {
         }
 
         val targetClickableNode = resolveClickableTarget(acceptNode)
-        var clicked = targetClickableNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-        if (!clicked && targetClickableNode !== acceptNode) {
-            clicked = acceptNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-        }
-        if (!clicked) {
-            clicked = tapNodeCenterGesture(targetClickableNode) || tapNodeCenterGesture(acceptNode)
-        }
+        val actionClicked = targetClickableNode.performAction(AccessibilityNodeInfo.ACTION_CLICK) ||
+            (targetClickableNode !== acceptNode && acceptNode.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+        val gestureSent = tapNodeCenterGesture(targetClickableNode) || tapNodeCenterGesture(acceptNode)
 
+        val clicked = actionClicked || gestureSent
         if (clicked) {
             lastClickTimestamp = now
             val prevCount = prefs.getInt("auto_accepted_count", 0)
@@ -267,7 +242,7 @@ class RideAutoAcceptService : AccessibilityService() {
         if (node.isClickable) return node
         var current = node.parent
         var steps = 0
-        while (current != null && steps < 4) {
+        while (current != null && steps < 5) {
             if (current.isClickable) {
                 return current
             }
@@ -309,7 +284,7 @@ class RideAutoAcceptService : AccessibilityService() {
                     combined.contains("स्वीकार करें")
                 )
 
-        if (isAcceptMatch && node.isVisibleToUser) {
+        if (isAcceptMatch) {
             val rect = Rect()
             node.getBoundsInScreen(rect)
             if (rect.width() > 28 && rect.height() > 24 && rect.width() < 1400) {
@@ -337,10 +312,13 @@ class RideAutoAcceptService : AccessibilityService() {
             moveTo(cx, cy)
             lineTo(cx, cy)
         }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, 25L)
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 18L)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
         return try {
-            dispatchGesture(gesture, null, null)
+            dispatchGesture(gesture, object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {}
+                override fun onCancelled(gestureDescription: GestureDescription?) {}
+            }, scanHandler)
         } catch (_: Exception) {
             false
         }
