@@ -2,4 +2,5 @@
 <resources>
     <string name="app_name">Captain Smart Pro</string>
     <string name="captain_smart_pro_acc_desc">Captain Smart Pro Auto Accept service for ride orders</string>
+    <string name="accessibility_service_description">Captain Smart Pro assists riders with on-screen ride filters and accept button actions.</string>
 </resources>
