@@ -61,6 +61,22 @@ class RideAutoAcceptService : AccessibilityService() {
         return rapidoPackages.contains(pkg) || pkg.contains("rapido", ignoreCase = true)
     }
 
+    private fun collectRoots(): List<AccessibilityNodeInfo> {
+        val list = mutableListOf<AccessibilityNodeInfo>()
+        rootInActiveWindow?.let { list.add(it) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            try {
+                windows?.forEach { w ->
+                    w?.root?.let { r ->
+                        if (list.none { it == r }) list.add(r)
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return list
+    }
+
     private val scanLoopRunnable = object : Runnable {
         override fun run() {
             val prefs = getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
@@ -70,13 +86,14 @@ class RideAutoAcceptService : AccessibilityService() {
             }
             isScanLoopRunning = true
 
-            val speedMs = prefs.getLong("repeat_tap_interval_ms", 185L).coerceIn(150L, 2500L)
+            val speedMs = prefs.getLong("repeat_tap_interval_ms", 180L).coerceIn(150L, 2500L)
             val onlyRapido = prefs.getBoolean("only_ola_rapido_on", false)
-            val root = rootInActiveWindow
-            val pkg = root?.packageName?.toString().orEmpty()
 
-            if (root != null && isAllowedPackage(pkg, onlyRapido)) {
-                tryAcceptRideOnScreen(root, prefs)
+            for (root in collectRoots()) {
+                val pkg = root.packageName?.toString().orEmpty()
+                if (isAllowedPackage(pkg, onlyRapido)) {
+                    if (tryAcceptRideOnScreen(root, prefs)) break
+                }
             }
 
             if (isAcceptAllowedNow(prefs)) {
@@ -150,11 +167,75 @@ class RideAutoAcceptService : AccessibilityService() {
         if (!isAllowedPackage(pkg, onlyRapido)) return
 
         val now = System.currentTimeMillis()
-        if (now - lastEventScanMs < 115L) return
+        if (now - lastEventScanMs < 110L) return
         lastEventScanMs = now
 
-        val root = rootInActiveWindow ?: return
-        tryAcceptRideOnScreen(root, prefs)
+        for (root in collectRoots()) {
+            val rPkg = root.packageName?.toString().orEmpty()
+            if (isAllowedPackage(rPkg, onlyRapido)) {
+                if (tryAcceptRideOnScreen(root, prefs)) break
+            }
+        }
+    }
+
+    private fun matchesActiveRules(
+        root: AccessibilityNodeInfo,
+        prefs: android.content.SharedPreferences
+    ): Boolean {
+        val pickupOn = prefs.getBoolean("pickup_limit_on", false)
+        val dropOn = prefs.getBoolean("drop_limit_on", false)
+        val fareOn = prefs.getBoolean("fare_limit_on", false)
+        val parcelOnly = prefs.getBoolean("parcel_mode_on", false)
+
+        if (!pickupOn && !dropOn && !fareOn && !parcelOnly) {
+            return true
+        }
+
+        val allTexts = mutableListOf<String>()
+        collectAllTexts(root, allTexts, 0)
+        val fullScreenText = allTexts.joinToString(" ").lowercase(Locale.US)
+
+        if (parcelOnly) {
+            val hasParcelKeyword = fullScreenText.contains("parcel") ||
+                fullScreenText.contains("parcel order") ||
+                fullScreenText.contains("delivery") ||
+                fullScreenText.contains("courier")
+            if (!hasParcelKeyword) return false
+        }
+
+        if (fareOn) {
+            val minFareRequired = prefs.getString("fare_rs", "")?.trim()?.toDoubleOrNull()
+                ?: prefs.getString("max_fare_rs", "")?.trim()?.toDoubleOrNull()
+            if (minFareRequired != null && minFareRequired > 0.0) {
+                val detectedFare = extractTotalFareAmount(fullScreenText)
+                if (detectedFare == null || detectedFare < minFareRequired) {
+                    return false
+                }
+            }
+        }
+
+        val distances = extractAllKmValues(fullScreenText)
+        if (pickupOn) {
+            val maxPickup = prefs.getString("pickup_km", "")?.trim()?.toDoubleOrNull()
+            if (maxPickup != null && maxPickup > 0.0) {
+                val pickupKm = distances.firstOrNull()
+                if (pickupKm == null || pickupKm > maxPickup) {
+                    return false
+                }
+            }
+        }
+
+        if (dropOn) {
+            val maxDrop = prefs.getString("drop_km", "")?.trim()?.toDoubleOrNull()
+            if (maxDrop != null && maxDrop > 0.0) {
+                val dropKm = if (distances.size >= 2) distances[1] else distances.firstOrNull()
+                if (dropKm == null || dropKm > maxDrop) {
+                    return false
+                }
+            }
+        }
+
+        return true
     }
 
     private fun tryAcceptRideOnScreen(
@@ -167,57 +248,7 @@ class RideAutoAcceptService : AccessibilityService() {
         if (now - lastClickTimestamp < 550L) return false
 
         val acceptNode = findAcceptNode(root, 0) ?: return false
-
-        val pickupOn = prefs.getBoolean("pickup_limit_on", false)
-        val dropOn = prefs.getBoolean("drop_limit_on", false)
-        val fareOn = prefs.getBoolean("fare_limit_on", false)
-        val parcelOnly = prefs.getBoolean("parcel_mode_on", false)
-
-        if (pickupOn || dropOn || fareOn || parcelOnly) {
-            val allTexts = mutableListOf<String>()
-            collectAllTexts(root, allTexts, 0)
-            val fullScreenText = allTexts.joinToString(" ").lowercase(Locale.US)
-
-            if (parcelOnly &&
-                !fullScreenText.contains("parcel") &&
-                !fullScreenText.contains("parcel order") &&
-                !fullScreenText.contains("delivery") &&
-                !fullScreenText.contains("courier")
-            ) {
-                return false
-            }
-
-            if (fareOn) {
-                val minFareRequired = prefs.getString("fare_rs", "")?.trim()?.toDoubleOrNull()
-                    ?: prefs.getString("max_fare_rs", "")?.trim()?.toDoubleOrNull()
-                if (minFareRequired != null && minFareRequired > 0.0) {
-                    val detectedFare = extractTotalFareAmount(fullScreenText)
-                    if (detectedFare == null || detectedFare < minFareRequired) {
-                        return false
-                    }
-                }
-            }
-
-            val distances = extractAllKmValues(fullScreenText)
-            if (pickupOn) {
-                val maxPickup = prefs.getString("pickup_km", "")?.trim()?.toDoubleOrNull()
-                if (maxPickup != null && maxPickup > 0.0) {
-                    val pickupVal = distances.firstOrNull()
-                    if (pickupVal == null || pickupVal > maxPickup) {
-                        return false
-                    }
-                }
-            }
-            if (dropOn) {
-                val maxDrop = prefs.getString("drop_km", "")?.trim()?.toDoubleOrNull()
-                if (maxDrop != null && maxDrop > 0.0) {
-                    val dropVal = if (distances.size >= 2) distances[1] else distances.firstOrNull()
-                    if (dropVal == null || dropVal > maxDrop) {
-                        return false
-                    }
-                }
-            }
-        }
+        if (!matchesActiveRules(root, prefs)) return false
 
         val targetClickableNode = resolveClickableTarget(acceptNode)
         val gestureSent = tapNodeCenterGesture(targetClickableNode) || tapNodeCenterGesture(acceptNode)
