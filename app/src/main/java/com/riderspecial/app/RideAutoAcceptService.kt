@@ -70,7 +70,7 @@ class RideAutoAcceptService : AccessibilityService() {
             }
             isScanLoopRunning = true
 
-            val speedMs = prefs.getLong("repeat_tap_interval_ms", 185L).coerceIn(150L, 2500L)
+            val speedMs = prefs.getLong("repeat_tap_interval_ms", 200L).coerceIn(160L, 2500L)
             val onlyRapido = prefs.getBoolean("only_ola_rapido_on", false)
             val root = rootInActiveWindow
             val pkg = root?.packageName?.toString().orEmpty()
@@ -150,7 +150,7 @@ class RideAutoAcceptService : AccessibilityService() {
         if (!isAllowedPackage(pkg, onlyRapido)) return
 
         val now = System.currentTimeMillis()
-        if (now - lastEventScanMs < 120L) return
+        if (now - lastEventScanMs < 130L) return
         lastEventScanMs = now
 
         val root = rootInActiveWindow ?: return
@@ -164,7 +164,7 @@ class RideAutoAcceptService : AccessibilityService() {
         if (root == null || !isAcceptAllowedNow(prefs)) return false
 
         val now = System.currentTimeMillis()
-        if (now - lastClickTimestamp < 550L) return false
+        if (now - lastClickTimestamp < 600L) return false
 
         val acceptNode = findAcceptNode(root, 0) ?: return false
 
@@ -220,11 +220,14 @@ class RideAutoAcceptService : AccessibilityService() {
         }
 
         val targetClickableNode = resolveClickableTarget(acceptNode)
-        val actionClicked = targetClickableNode.performAction(AccessibilityNodeInfo.ACTION_CLICK) ||
-            (targetClickableNode !== acceptNode && acceptNode.performAction(AccessibilityNodeInfo.ACTION_CLICK))
-        val gestureSent = tapNodeCenterGesture(targetClickableNode) || tapNodeCenterGesture(acceptNode)
+        var clicked = targetClickableNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        if (!clicked && targetClickableNode !== acceptNode) {
+            clicked = acceptNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        }
+        if (!clicked) {
+            clicked = tapNodeCenterGesture(targetClickableNode) || tapNodeCenterGesture(acceptNode)
+        }
 
-        val clicked = actionClicked || gestureSent
         if (clicked) {
             lastClickTimestamp = now
             val prevCount = prefs.getInt("auto_accepted_count", 0)
@@ -284,7 +287,7 @@ class RideAutoAcceptService : AccessibilityService() {
                     combined.contains("स्वीकार करें")
                 )
 
-        if (isAcceptMatch) {
+        if (isAcceptMatch && node.isVisibleToUser) {
             val rect = Rect()
             node.getBoundsInScreen(rect)
             if (rect.width() > 28 && rect.height() > 24 && rect.width() < 1400) {
@@ -312,13 +315,10 @@ class RideAutoAcceptService : AccessibilityService() {
             moveTo(cx, cy)
             lineTo(cx, cy)
         }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, 18L)
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 20L)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
         return try {
-            dispatchGesture(gesture, object : GestureResultCallback() {
-                override fun onCompleted(gestureDescription: GestureDescription?) {}
-                override fun onCancelled(gestureDescription: GestureDescription?) {}
-            }, scanHandler)
+            dispatchGesture(gesture, null, null)
         } catch (_: Exception) {
             false
         }
