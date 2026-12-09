@@ -86,7 +86,7 @@ class RideAutoAcceptService : AccessibilityService() {
             }
             isScanLoopRunning = true
 
-            val speedMs = prefs.getLong("repeat_tap_interval_ms", 175L).coerceIn(140L, 2500L)
+            val speedMs = prefs.getLong("repeat_tap_interval_ms", 180L).coerceIn(150L, 2500L)
             val onlyRapido = prefs.getBoolean("only_ola_rapido_on", false)
 
             for (root in collectRoots()) {
@@ -167,7 +167,7 @@ class RideAutoAcceptService : AccessibilityService() {
         if (!isAllowedPackage(pkg, onlyRapido)) return
 
         val now = System.currentTimeMillis()
-        if (now - lastEventScanMs < 100L) return
+        if (now - lastEventScanMs < 110L) return
         lastEventScanMs = now
 
         for (root in collectRoots()) {
@@ -245,7 +245,7 @@ class RideAutoAcceptService : AccessibilityService() {
         if (root == null || !isAcceptAllowedNow(prefs)) return false
 
         val now = System.currentTimeMillis()
-        if (now - lastClickTimestamp < 520L) return false
+        if (now - lastClickTimestamp < 550L) return false
 
         val acceptNode = findAcceptNode(root, 0) ?: return false
         if (!matchesActiveRules(root, prefs)) return false
@@ -277,7 +277,7 @@ class RideAutoAcceptService : AccessibilityService() {
         if (node.isClickable) return node
         var current = node.parent
         var steps = 0
-        while (current != null && steps < 6) {
+        while (current != null && steps < 5) {
             if (current.isClickable) {
                 return current
             }
@@ -340,14 +340,14 @@ class RideAutoAcceptService : AccessibilityService() {
         val rect = Rect()
         node.getBoundsInScreen(rect)
         if (rect.isEmpty) return false
-        if (rect.width() < 42 || rect.height() < 32) return false
+        if (rect.width() < 45 || rect.height() < 32) return false
         val cx = rect.exactCenterX()
         val cy = rect.exactCenterY()
         val path = Path().apply {
             moveTo(cx, cy)
             lineTo(cx, cy)
         }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, 42L)
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 18L)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
         return try {
             dispatchGesture(gesture, object : GestureResultCallback() {
