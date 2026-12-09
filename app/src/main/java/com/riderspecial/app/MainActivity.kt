@@ -966,7 +966,7 @@ class MainActivity : Activity() {
         return when {
             q.contains("पिकअप") || q.contains("pickup") || q.contains("ड्रॉप") || q.contains("drop") ||
                 q.contains("किराया") || q.contains("फेयर") || q.contains("fare") || q.contains("अमाउंट") || q.contains("ऑफ") ->
-                "पिकअप, ड्रॉप और किराया तीनों ऑफ रहने और ऑटो एक्सेप्ट ऑन रहने पर दूरी या किराए की कोई रोक नहीं लगती, लेकिन एक्सेप्ट तभी होगा जब स्क्रीन पर एक्सेप्ट बटन आए। जब कोई नियम ऑन रहता है, तो उसी तय सीमा के अनुसार नियम काम करता है।"
+                "पिकअप, ड्रॉप और किराया ऑफ रहने और ऑटो एक्सेप्ट ऑन रहने पर दूरी या किराए की कोई रोक नहीं लगती, लेकिन एक्सेप्ट तभी होगा जब स्क्रीन पर एक्सेप्ट बटन आए। जब कोई नियम ऑन रहता है, तो उसी तय सीमा के अनुसार नियम काम करता है।"
             q.contains("इंजन") || q.contains("engine") || q.contains("लोकेशन") || q.contains("gps") || q.contains("location") ->
                 "ऊपर दाएँ कोने के तीन डॉट मेनू से एक्टिवेट इंजन दबाएं, और फ़ोन में लोकेशन व जीपीएस चालू रखें। इससे आपकी लाइव लोकेशन अपडेट होती है।"
             q.contains("एक्सेसिबिलिटी") || q.contains("accessibility") ->
@@ -3562,7 +3562,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         amountEt: EditText,
         swFareLimit: Switch,
         swAiHelp: Switch,
-        swOnlyOlaRapido: Switch,
+        swOnlyRapido: Switch,
         swSoundTts: Switch,
         onSaved: () -> Unit
     ) {
@@ -3600,8 +3600,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             isChecked = swAiHelp.isChecked
         }
         val s1 = Switch(ctx).apply {
-            text = tr("Only Ola/Rapido", "केवल Ola/Rapido", "কেৱল Ola/Rapido")
-            isChecked = swOnlyOlaRapido.isChecked
+            text = tr("Only Rapido", "केवल Rapido", "কেৱল Rapido")
+            isChecked = swOnlyRapido.isChecked
         }
         val s2 = Switch(ctx).apply {
             text = tr("Play Sound / TTS", "आवाज़ / TTS चलाएं", "আৱাজ / TTS চলাওক")
@@ -3637,7 +3637,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 amountEt.setText(aEt.text.toString().trim())
                 swFareLimit.isChecked = fSw.isChecked
                 swAiHelp.isChecked = aiSw.isChecked
-                swOnlyOlaRapido.isChecked = s1.isChecked
+                swOnlyRapido.isChecked = s1.isChecked
                 swSoundTts.isChecked = s2.isChecked
                 onSaved()
             }
@@ -4131,7 +4131,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         fleetLeft.addView(TextView(ctx).apply {
-            text = "⚡ Rapido / Ola / Uber"
+            text = "⚡ Rapido"
             textSize = 15f
             setTypeface(null, Typeface.BOLD)
             setTextColor(textWhite)
@@ -4302,19 +4302,28 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
         swPickupLimit.setOnCheckedChangeListener { _, isChecked ->
             updateStatusPillBadge(badgePickup, isChecked)
-            prefs.edit().putBoolean("pickup_limit_on", isChecked).apply()
+            prefs.edit()
+                .putString("pickup_km", pickupEt.text.toString().trim())
+                .putBoolean("pickup_limit_on", isChecked)
+                .apply()
             refreshRulesSummary()
             speakText(ctx, swSoundTts.isChecked, if (isChecked) "दूरी/किराया सीमा पिकअप ON" else "दूरी/किराया सीमा पिकअप OFF")
         }
         swDropLimit.setOnCheckedChangeListener { _, isChecked ->
             updateStatusPillBadge(badgeDrop, isChecked)
-            prefs.edit().putBoolean("drop_limit_on", isChecked).apply()
+            prefs.edit()
+                .putString("drop_km", dropEt.text.toString().trim())
+                .putBoolean("drop_limit_on", isChecked)
+                .apply()
             refreshRulesSummary()
             speakText(ctx, swSoundTts.isChecked, if (isChecked) "दूरी/किराया सीमा ड्रॉप ON" else "दूरी/किराया सीमा ड्रॉप OFF")
         }
         swFareLimit.setOnCheckedChangeListener { _, isChecked ->
             updateStatusPillBadge(badgeFare, isChecked)
-            prefs.edit().putBoolean("fare_limit_on", isChecked).apply()
+            prefs.edit()
+                .putString("fare_rs", amountEt.text.toString().trim())
+                .putBoolean("fare_limit_on", isChecked)
+                .apply()
             refreshRulesSummary()
             speakText(ctx, swSoundTts.isChecked, if (isChecked) "दूरी/किराया सीमा किराया ON" else "दूरी/किराया सीमा किराया OFF")
         }
@@ -4326,7 +4335,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         swOnlyOlaRapido.setOnCheckedChangeListener { _, isChecked ->
             updateStatusPillBadge(badgeOlaRapido, isChecked)
             prefs.edit().putBoolean("only_ola_rapido_on", isChecked).apply()
-            speakSwitchState(ctx, swSoundTts.isChecked, tr("Only Ola Rapido", "केवल ओला रैपिडो", "কেৱল ওলা ৰেপিড'"), isChecked)
+            speakSwitchState(ctx, swSoundTts.isChecked, tr("Only Rapido", "केवल Rapido", "কেৱল Rapido"), isChecked)
         }
         swSoundTts.setOnCheckedChangeListener { _, isChecked ->
             updateStatusPillBadge(badgeSoundTts, isChecked)
@@ -4642,7 +4651,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         rulesCard.addView(buildInlineEditableRuleRow(tr("💰 Min Fare (₹)", "💰 न्यूनतम किराया (₹)", "💰 সৰ্বনিম্ন ভাড়া (₹)"), amountEt, badgeFare, swFareLimit))
 
         rulesCard.addView(buildGlowingFeatureRow(tr("🤖 AI Help", "🤖 AI हेल्प", "🤖 AI সহায়"), GlowingFeatureIcon.AI_HELP, badgeAiHelp, swAiHelp))
-        rulesCard.addView(buildGlowingFeatureRow(tr("⚡ Only Ola / Rapido", "⚡ केवल Ola / Rapido", "⚡ কেৱল Ola / Rapido"), GlowingFeatureIcon.OLA_RAPIDO, badgeOlaRapido, swOnlyOlaRapido))
+        rulesCard.addView(buildGlowingFeatureRow(tr("⚡ Only Rapido", "⚡ केवल Rapido", "⚡ কেৱল Rapido"), GlowingFeatureIcon.OLA_RAPIDO, badgeOlaRapido, swOnlyOlaRapido))
         rulesCard.addView(buildGlowingFeatureRow(tr("🔊 Play Sound / TTS", "🔊 आवाज़ / TTS चलाएं", "🔊 আৱাজ / TTS চলাওক"), GlowingFeatureIcon.SOUND_TTS, badgeSoundTts, swSoundTts))
 
         rulesCard.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, 4) })
