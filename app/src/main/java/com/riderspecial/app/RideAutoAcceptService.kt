@@ -36,11 +36,8 @@ class RideAutoAcceptService : AccessibilityService() {
     private var isScanLoopRunning = false
 
     private val targetPackages = setOf(
-        "com.rapido.rider",
-        "com.olacabs.oladriver",
-        "com.ubercab.driver",
-        "com.zomato.delivery",
-        "in.swiggy.deliveryapp"
+        "com.rapido.captain",
+        "com.rapido.rider"
     )
 
     private fun isDisplayInteractiveNow(): Boolean {
@@ -89,13 +86,13 @@ class RideAutoAcceptService : AccessibilityService() {
             }
             isScanLoopRunning = true
 
-            val speedMs = prefs.getLong("repeat_tap_interval_ms", 190L).coerceIn(160L, 2500L)
-            val onlyOlaRapido = prefs.getBoolean("only_ola_rapido_on", false)
+            val speedMs = prefs.getLong("repeat_tap_interval_ms", 185L).coerceIn(150L, 2500L)
+            val onlyRapido = prefs.getBoolean("only_ola_rapido_on", false)
             val roots = collectCandidateRoots()
 
             for (root in roots) {
                 val pkg = root.packageName?.toString().orEmpty()
-                if (pkg.isNotEmpty() && pkg != packageName && (!onlyOlaRapido || targetPackages.contains(pkg))) {
+                if (pkg.isNotEmpty() && pkg != packageName && (!onlyRapido || targetPackages.contains(pkg))) {
                     if (tryAcceptRideOnScreen(root, prefs)) break
                 }
             }
@@ -167,17 +164,17 @@ class RideAutoAcceptService : AccessibilityService() {
 
         startScanLoopIfNeeded()
 
-        val onlyOlaRapido = prefs.getBoolean("only_ola_rapido_on", false)
-        if (onlyOlaRapido && !targetPackages.contains(pkg)) return
+        val onlyRapido = prefs.getBoolean("only_ola_rapido_on", false)
+        if (onlyRapido && !targetPackages.contains(pkg)) return
 
         val now = System.currentTimeMillis()
-        if (now - lastEventScanMs < 120L) return
+        if (now - lastEventScanMs < 115L) return
         lastEventScanMs = now
 
         val roots = collectCandidateRoots()
         for (root in roots) {
             val rPkg = root.packageName?.toString().orEmpty()
-            if (rPkg.isNotEmpty() && rPkg != packageName && (!onlyOlaRapido || targetPackages.contains(rPkg))) {
+            if (rPkg.isNotEmpty() && rPkg != packageName && (!onlyRapido || targetPackages.contains(rPkg))) {
                 if (tryAcceptRideOnScreen(root, prefs)) break
             }
         }
@@ -190,7 +187,7 @@ class RideAutoAcceptService : AccessibilityService() {
         if (root == null || !isAcceptAllowedNow(prefs)) return false
 
         val now = System.currentTimeMillis()
-        if (now - lastClickTimestamp < 650L) return false
+        if (now - lastClickTimestamp < 600L) return false
 
         val acceptNode = findAcceptNode(root, 0) ?: return false
 
@@ -236,7 +233,8 @@ class RideAutoAcceptService : AccessibilityService() {
             if (dropOn) {
                 val maxDrop = prefs.getString("drop_km", "")?.trim()?.toDoubleOrNull()
                 if (maxDrop != null && maxDrop > 0.0) {
-                    if (distances.size < 2 || distances[1] > maxDrop) {
+                    val dropVal = if (distances.size >= 2) distances[1] else distances.firstOrNull()
+                    if (dropVal == null || dropVal > maxDrop) {
                         return false
                     }
                 }
