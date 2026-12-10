@@ -104,6 +104,14 @@ class MainActivity : Activity() {
         YOUTUBE("#EF4444", "#FCA5A5")
     }
 
+    private data class PendingPaymentAlert(
+        val riderId: String,
+        val riderName: String,
+        val planLabel: String,
+        val amountRs: Int,
+        val timeMs: Long
+    )
+
     private val currentAppVersionCode = 2
     private val adminPassport = "dinakeot1990"
     private var configurableTrialDays = 3L
@@ -167,6 +175,9 @@ class MainActivity : Activity() {
     private var activeLocationHardwareId: String = ""
 
     private var onResumeRefreshCallback: (() -> Unit)? = null
+    private var riderSubSyncRefPath: String? = null
+    private var riderSubSyncListener: ValueEventListener? = null
+    private var isRiderDashboardVisible = false
 
     private val gpsListener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
@@ -1817,14 +1828,226 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         }
     }
 
+    private fun parseAmountFromPlanLabel(planLabel: String): Int {
+        val match = Regex("₹\\s*(\\d+)").find(planLabel)
+        return match?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+    }
+
+    private fun detachRiderSubscriptionWatcher() {
+        val prevPath = riderSubSyncRefPath
+        val prevListener = riderSubSyncListener
+        riderSubSyncRefPath = null
+        riderSubSyncListener = null
+        if (prevPath != null && prevListener != null) {
+            try {
+                FirebaseDatabase.getInstance().reference.child(prevPath).removeEventListener(prevListener)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun attachRiderSubscriptionWatcher(ctx: Context, riderId: String, riderName: String) {
+        val cleanId = cleanRiderId(riderId)
+        if (cleanId.isBlank()) return
+        val path = "captain_smart_pro/riders/$cleanId"
+        if (riderSubSyncRefPath == path && riderSubSyncListener != null) return
+        detachRiderSubscriptionWatcher()
+
+        val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+        val listener = object : ValueEventListener {
+            override fun onDataChange(snap: DataSnapshot) {
+                val dbActiveUntil = snap.child("activeUntil").getValue(Long::class.java) ?: 0L
+                val dbBlocked = snap.child("blocked").getValue(Boolean::class.java) ?: false
+                prefs.edit().putBoolean("blocked_$cleanId", dbBlocked).apply()
+
+                val localUntil = prefs.getLong("active_until_$cleanId", 0L)
+                val mergedUntil = maxOf(localUntil, dbActiveUntil)
+                val now = System.currentTimeMillis()
+                val activeNow = mergedUntil > now
+
+                if (mergedUntil > 0L) {
+                    prefs.edit()
+                        .putLong("active_until_$cleanId", mergedUntil)
+                        .putBoolean("sub_approved_$cleanId", activeNow)
+                        .apply()
+                }
+
+                if (activeNow && !dbBlocked && !isRiderDashboardVisible) {
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed && !isRiderDashboardVisible) {
+                            showRiderDashboard(ctx, cleanId, riderName)
+                        }
+                    }
+                }
+            }
+
+            override fun onCancelled(error: DatabaseError) {}
+        }
+
+        riderSubSyncRefPath = path
+        riderSubSyncListener = listener
+        try {
+            FirebaseDatabase.getInstance().reference.child(path).addValueEventListener(listener)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun approveRiderSubscriptionAndRecordEarning(
+        ctx: Context,
+        targetRiderId: String,
+        days: Long,
+        amountRs: Int,
+        planLabel: String,
+        onCompleted: (() -> Unit)? = null
+    ) {
+        val cleanId = cleanRiderId(targetRiderId)
+        if (cleanId.isBlank()) return
+        val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        val prevUntil = prefs.getLong("active_until_$cleanId", 0L)
+        val baseTime = maxOf(prevUntil, now)
+        val newUntil = if (days < 0L) {
+            (now + TimeUnit.DAYS.toMillis(days)).coerceAtLeast(0L)
+        } else {
+            (baseTime + TimeUnit.DAYS.toMillis(days)).coerceAtLeast(0L)
+        }
+        val isActivated = newUntil > now
+
+        prefs.edit()
+            .putLong("active_until_$cleanId", newUntil)
+            .putBoolean("sub_approved_$cleanId", isActivated)
+            .remove("blocked_$cleanId")
+            .apply()
+
+        val safeEarned = amountRs.coerceAtLeast(0)
+        if (safeEarned > 0 && isActivated) {
+            val prevAdminEarn = prefs.getInt("admin_total_earnings", 0)
+            val prevAdminSubCount = prefs.getInt("admin_paid_count", 0)
+            prefs.edit()
+                .putInt("admin_total_earnings", prevAdminEarn + safeEarned)
+                .putInt("admin_paid_count", prevAdminSubCount + 1)
+                .apply()
+        }
+
+        try {
+            val root = FirebaseDatabase.getInstance().reference.child("captain_smart_pro")
+            root.child("riders").child(cleanId).updateChildren(
+                mapOf(
+                    "activeUntil" to newUntil,
+                    "subscriptionApproved" to isActivated,
+                    "approvedPlan" to planLabel,
+                    "blocked" to false,
+                    "updatedAt" to now
+                )
+            )
+            if (safeEarned > 0 && isActivated) {
+                root.child("config").child("adminTotalEarnings").get().addOnSuccessListener { snap ->
+                    val cur = snap.getValue(Int::class.java) ?: 0
+                    root.child("config").child("adminTotalEarnings").setValue(cur + safeEarned)
+                }
+            }
+            root.child("payment_requests").child(cleanId).updateChildren(
+                mapOf(
+                    "status" to if (isActivated) "APPROVED" else "REVOKED",
+                    "approvedAt" to now,
+                    "approvedDays" to days,
+                    "amountRs" to safeEarned
+                )
+            )
+        } catch (_: Exception) {
+        }
+
+        Toast.makeText(
+            ctx,
+            if (isActivated) "Approved ($days days) • Rider $cleanId Home unlocked" else "Updated subscription for $cleanId",
+            Toast.LENGTH_LONG
+        ).show()
+        onCompleted?.invoke()
+    }
+
+    private fun removePaymentRequestAlert(ctx: Context, targetRiderId: String, onCompleted: (() -> Unit)? = null) {
+        val cleanId = cleanRiderId(targetRiderId)
+        if (cleanId.isBlank()) return
+        try {
+            FirebaseDatabase.getInstance().reference
+                .child("captain_smart_pro")
+                .child("payment_requests")
+                .child(cleanId)
+                .child("status")
+                .setValue("REMOVED")
+        } catch (_: Exception) {
+        }
+        Toast.makeText(ctx, "Removed payment alert for $cleanId", Toast.LENGTH_SHORT).show()
+        onCompleted?.invoke()
+    }
+
+    private fun openPaymentAlertActionDialog(ctx: Context, alert: PendingPaymentAlert, onDone: () -> Unit) {
+        val box = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(28, 22, 28, 20)
+        }
+        box.addView(TextView(ctx).apply {
+            text = "Rider: ${alert.riderName} (${alert.riderId})\nPlan: ${alert.planLabel}\nCheck chat/screenshot & bank payment first."
+            textSize = 13f
+            setPadding(0, 0, 0, 12)
+        })
+
+        val daysInput = EditText(ctx).apply {
+            hint = "Days (e.g. 30, 60, 90)"
+            setText(
+                when {
+                    alert.planLabel.contains("3", ignoreCase = true) -> "90"
+                    alert.planLabel.contains("2", ignoreCase = true) -> "60"
+                    else -> "30"
+                }
+            )
+            inputType = InputType.TYPE_CLASS_NUMBER
+        }
+        val amtInput = EditText(ctx).apply {
+            hint = "Amount Received (₹)"
+            setText(if (alert.amountRs > 0) alert.amountRs.toString() else plan1MonthPrice.toString())
+            inputType = InputType.TYPE_CLASS_NUMBER
+        }
+
+        box.addView(TextView(ctx).apply { text = "Validity Days:" })
+        box.addView(daysInput)
+        box.addView(TextView(ctx).apply { text = "Confirmed Amount (₹):" })
+        box.addView(amtInput)
+
+        box.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, 10) })
+        box.addView(Button(ctx).apply {
+            text = "💬 Open Rider Chat & Screenshot"
+            setOnClickListener { openAdminRiderChatDialog(ctx, alert.riderId) }
+        })
+        box.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, 6) })
+        box.addView(Button(ctx).apply {
+            text = "🗑️ Remove Fake / Unpaid Alert"
+            setOnClickListener {
+                removePaymentRequestAlert(ctx, alert.riderId, onDone)
+            }
+        })
+
+        AlertDialog.Builder(ctx)
+            .setTitle("🔔 ${alert.riderName} (${alert.riderId})")
+            .setView(box)
+            .setPositiveButton("✅ Approve & Activate") { _, _ ->
+                val d = daysInput.text.toString().trim().toLongOrNull() ?: 30L
+                val a = amtInput.text.toString().trim().toIntOrNull() ?: alert.amountRs
+                approveRiderSubscriptionAndRecordEarning(ctx, alert.riderId, d, a, alert.planLabel, onDone)
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
     private fun loadAndStart(ctx: Context, hardwareId: String) {
+        isRiderDashboardVisible = false
         val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
         val nowMillis = System.currentTimeMillis()
 
         configurableTrialDays = prefs.getLong("trial_days_global", 3L).coerceAtLeast(0L)
         plan1MonthPrice = prefs.getInt("plan_1m_price", 49)
         plan2MonthPrice = prefs.getInt("plan_2m_price", 70)
-        plan3MonthPrice = prefs.getInt("plan_3m_price", 99)
+        plan3MonthPrice = prefs.getInt("plan3m_price", 99)
         discount1mPct = prefs.getInt("disc_1m_pct", 35).coerceIn(0, 95)
         discount2mPct = prefs.getInt("disc_2m_pct", 55).coerceIn(0, 95)
         discount3mPct = prefs.getInt("disc_3m_pct", 75).coerceIn(0, 95)
@@ -1898,22 +2121,49 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         activeLocationPhotoB64 = riderPhotoB64
         activeLocationHardwareId = hardwareId
 
+        attachRiderSubscriptionWatcher(ctx, riderId, riderName)
+
         try {
             val rootRef = FirebaseDatabase.getInstance().reference.child("captain_smart_pro")
-            rootRef.child("riders").child(riderId).updateChildren(
-                mapOf(
-                    "riderId" to riderId,
-                    "fullName" to riderName,
-                    "mobile" to riderMobile,
-                    "vehicleType" to (VehicleCategory.fromKey(riderVehicleKey)?.key ?: "bike"),
-                    "hardwareId" to hardwareId,
-                    "photoB64" to riderPhotoB64,
-                    "trialStart" to trialStart,
-                    "activeUntil" to activeUntil,
-                    "online" to true,
-                    "lastSeen" to nowMillis
-                )
+            val initialRiderUpdates = mutableMapOf<String, Any>(
+                "riderId" to riderId,
+                "fullName" to riderName,
+                "mobile" to riderMobile,
+                "vehicleType" to (VehicleCategory.fromKey(riderVehicleKey)?.key ?: "bike"),
+                "hardwareId" to hardwareId,
+                "photoB64" to riderPhotoB64,
+                "trialStart" to trialStart,
+                "online" to true,
+                "lastSeen" to nowMillis
             )
+            if (activeUntil > 0L) {
+                initialRiderUpdates["activeUntil"] = activeUntil
+                initialRiderUpdates["subscriptionApproved"] = nowMillis < activeUntil
+            }
+            rootRef.child("riders").child(riderId).updateChildren(initialRiderUpdates)
+
+            rootRef.child("riders").child(riderId).get().addOnSuccessListener { rSnap ->
+                val dbActiveUntil = rSnap.child("activeUntil").getValue(Long::class.java) ?: 0L
+                val dbBlocked = rSnap.child("blocked").getValue(Boolean::class.java) ?: false
+                prefs.edit().putBoolean("blocked_$riderId", dbBlocked).apply()
+                val curLocalUntil = prefs.getLong("active_until_$riderId", 0L)
+                val mergedUntil = maxOf(curLocalUntil, dbActiveUntil)
+                val nowCheck = System.currentTimeMillis()
+                if (mergedUntil > 0L) {
+                    prefs.edit()
+                        .putLong("active_until_$riderId", mergedUntil)
+                        .putBoolean("sub_approved_$riderId", nowCheck < mergedUntil)
+                        .apply()
+                }
+                if (mergedUntil > nowCheck && !dbBlocked && !isRiderDashboardVisible) {
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed && !isRiderDashboardVisible) {
+                            showRiderDashboard(ctx, riderId, riderName)
+                        }
+                    }
+                }
+            }
+
             rootRef.child("config").get().addOnSuccessListener { snap ->
                 val dbTrial = snap.child("trialDays").getValue(Long::class.java)
                 if (dbTrial != null && dbTrial >= 0L) {
@@ -1994,6 +2244,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
     }
 
     private fun showBlockedScreen(ctx: Context, riderId: String, riderName: String) {
+        isRiderDashboardVisible = false
         val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
         val scroll = ScrollView(ctx).apply {
             setBackgroundColor(bgDark)
@@ -2134,6 +2385,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         existingVehicleKey: String,
         existingPhotoB64: String
     ) {
+        isRiderDashboardVisible = false
         val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
         var photoB64 = existingPhotoB64
         var selectedVehicle: VehicleCategory? = VehicleCategory.fromKey(existingVehicleKey)
@@ -2349,9 +2601,10 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
     }
 
     private fun showAdminDashboardScreen(ctx: Context, defaultRiderId: String) {
+        isRiderDashboardVisible = false
         val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
         val totalRides = prefs.getInt("total_rides", 0)
-        val totalEarnings = prefs.getInt("total_earnings", 0)
+        val localEarned = prefs.getInt("admin_total_earnings", prefs.getInt("total_earnings", 0))
         val totalDistance = prefs.getFloat("total_distance", 0f)
         val hwId = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown"
 
@@ -2438,14 +2691,33 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             setTextColor(textWhite)
             gravity = Gravity.CENTER
         }
+        val totalEarningTv = TextView(ctx).apply {
+            text = "₹$localEarned"
+            textSize = 16f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(textWhite)
+            gravity = Gravity.CENTER
+            setPadding(0, 4, 0, 2)
+        }
+        val summaryLineTv = TextView(ctx).apply {
+            text = "Rides: $totalRides   |   Earnings: ₹$localEarned   |   Distance: ${String.format(Locale.US, "%.1f", totalDistance)} Km"
+            textSize = 13f
+            setTextColor(accentGreenBright)
+        }
 
         val paymentAlertCard = makeCard(ctx, Color.parseColor("#1D1807"), accentGold)
-        val paymentAlertTv = TextView(ctx).apply {
+        val paymentAlertTitleTv = TextView(ctx).apply {
             text = "🔔 Payment Alerts: Checking..."
             textSize = 12f
+            setTypeface(null, Typeface.BOLD)
             setTextColor(accentGold)
+            setPadding(0, 0, 0, 6)
         }
-        paymentAlertCard.addView(paymentAlertTv)
+        val paymentAlertChipsBox = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        paymentAlertCard.addView(paymentAlertTitleTv)
+        paymentAlertCard.addView(paymentAlertChipsBox)
         col.addView(paymentAlertCard)
 
         val top3Row = LinearLayout(ctx).apply {
@@ -2478,7 +2750,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = 14 }
         }
-        mid2Row.addView(makeMetricCard(ctx, "💰 Total Earning", "₹$totalEarnings", "Live", cardElevated, accentGold, 6))
+        mid2Row.addView(makeMetricCardWithTv(ctx, "💰 Total Earning", totalEarningTv, "Approved", cardElevated, accentGold, 6))
         mid2Row.addView(makeMetricCard(ctx, "🏍️ Total Rides", "$totalRides", "Trips", cardElevated, accentGold, 0))
         col.addView(mid2Row)
 
@@ -2490,11 +2762,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             setTextColor(textWhite)
             setPadding(0, 0, 0, 8)
         })
-        summaryCard.addView(TextView(ctx).apply {
-            text = "Rides: $totalRides   |   Earnings: ₹$totalEarnings   |   Distance: ${String.format(Locale.US, "%.1f", totalDistance)} Km"
-            textSize = 13f
-            setTextColor(accentGreenBright)
-        })
+        summaryCard.addView(summaryLineTv)
         col.addView(summaryCard)
 
         val msgCard = makeCard(ctx, cardDark, borderSlate)
@@ -2542,8 +2810,50 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
         col.addView(buildCompactSocialLinksCard(ctx))
 
+        fun refreshPendingPaymentAlertsUi(pendingList: List<PendingPaymentAlert>) {
+            paymentAlertChipsBox.removeAllViews()
+            if (pendingList.isEmpty()) {
+                paymentAlertTitleTv.text = "🔔 Payment Alerts: No pending payment requests"
+                return
+            }
+            paymentAlertTitleTv.text = "🔔 Payment Alert (${pendingList.size}) — Tap rider to check/approve/remove:"
+            pendingList.forEach { item ->
+                val chipBtn = Button(ctx).apply {
+                    text = "👤 ${item.riderName} (${item.riderId}) • ${item.planLabel}"
+                    textSize = 11f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(textWhite)
+                    gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                    background = make3dPill(cardElevated, accentGold, 10f)
+                    setPadding(12, 8, 12, 8)
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = 6 }
+                    setOnClickListener {
+                        openPaymentAlertActionDialog(ctx, item) {}
+                    }
+                }
+                paymentAlertChipsBox.addView(chipBtn)
+            }
+        }
+
         try {
             val now = System.currentTimeMillis()
+            FirebaseDatabase.getInstance().reference.child("captain_smart_pro").child("config").child("adminTotalEarnings")
+                .addValueEventListener(object : ValueEventListener {
+                    override fun onDataChange(snapshot: DataSnapshot) {
+                        val dbEarn = snapshot.getValue(Int::class.java)
+                        if (dbEarn != null) {
+                            val showEarn = maxOf(dbEarn, prefs.getInt("admin_total_earnings", 0))
+                            prefs.edit().putInt("admin_total_earnings", showEarn).apply()
+                            totalEarningTv.text = "₹$showEarn"
+                            summaryLineTv.text = "Rides: $totalRides   |   Earnings: ₹$showEarn   |   Distance: ${String.format(Locale.US, "%.1f", totalDistance)} Km"
+                        }
+                    }
+                    override fun onCancelled(error: DatabaseError) {}
+                })
+
             FirebaseDatabase.getInstance().reference.child("captain_smart_pro").child("riders")
                 .addValueEventListener(object : ValueEventListener {
                     override fun onDataChange(snapshot: DataSnapshot) {
@@ -2568,33 +2878,32 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             FirebaseDatabase.getInstance().reference.child("captain_smart_pro").child("payment_requests")
                 .addValueEventListener(object : ValueEventListener {
                     override fun onDataChange(snapshot: DataSnapshot) {
-                        val pendingList = mutableListOf<String>()
+                        val pendingList = mutableListOf<PendingPaymentAlert>()
                         for (req in snapshot.children) {
                             val status = req.child("status").getValue(String::class.java) ?: ""
                             if (status == "PENDING_APPROVAL") {
                                 val rName = req.child("riderName").getValue(String::class.java) ?: "Rider"
-                                val rId = req.child("riderId").getValue(String::class.java) ?: (req.key ?: "")
-                                val planInfo = req.child("planLabel").getValue(String::class.java) ?: ""
-                                pendingList.add(if (planInfo.isNotBlank()) "$rName ($rId - $planInfo)" else "$rName ($rId)")
+                                val rId = cleanRiderId(req.child("riderId").getValue(String::class.java) ?: (req.key ?: ""))
+                                val planInfo = req.child("planLabel").getValue(String::class.java) ?: "Plan"
+                                val amt = req.child("amountRs").getValue(Int::class.java) ?: parseAmountFromPlanLabel(planInfo)
+                                val tMs = req.child("time").getValue(Long::class.java) ?: 0L
+                                if (rId.isNotBlank()) {
+                                    pendingList.add(PendingPaymentAlert(rId, rName, planInfo, amt, tMs))
+                                }
                             }
                         }
-                        paymentAlertTv.text = if (pendingList.isEmpty()) {
-                            "🔔 Payment Alerts: No pending payment requests"
-                        } else {
-                            "🔔 Payment Alert (${pendingList.size}): ${pendingList.joinToString(", ")} — Open ⋮ > 💳 Subscription"
-                        }
+                        refreshPendingPaymentAlertsUi(pendingList)
                     }
                     override fun onCancelled(error: DatabaseError) {}
                 })
         } catch (_: Exception) {
-            paymentAlertTv.text = "🔔 Payment Alerts: Local mode active"
+            paymentAlertTitleTv.text = "🔔 Payment Alerts: Local mode active"
         }
 
         val mSub = "💳 Subscription (Days +/-)"
         val mPlans = "🏷️ Plan Prices, Discounts & UPI"
         val mTrial = "⏳ Free Trial Days"
         val mAboutEdit = "✏️ Edit About Text"
-        val mUpdateCtrl = "🔄 App Update Control & Links (TG/WA Group)"
         val mChat = "💬 Rider Chat & Voice Listen"
         val mBlock = "🛡️ Block / Unblock Rider"
         val mQrLinks = "📱 QR Code & Social Links"
@@ -2608,7 +2917,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             popup.menu.add(mPlans)
             popup.menu.add(mTrial)
             popup.menu.add(mAboutEdit)
-            popup.menu.add(mUpdateCtrl)
             popup.menu.add(mChat)
             popup.menu.add(mBlock)
             popup.menu.add(mQrLinks)
@@ -2621,7 +2929,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     mPlans -> openPlanPricesDialog(ctx)
                     mTrial -> openTrialManagerDialog(ctx, defaultRiderId)
                     mAboutEdit -> openAdminAboutEditorDialog(ctx)
-                    mUpdateCtrl -> openAdminAppUpdateControlDialog(ctx)
                     mChat -> openAdminRiderChatDialog(ctx, defaultRiderId)
                     mBlock -> openBlockRiderDialog(ctx, defaultRiderId)
                     mQrLinks -> openAdminQrAndLinksDialog(ctx)
@@ -2639,107 +2946,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         scroll.addView(col)
         root.addView(scroll)
         setContentView(root)
-    }
-
-    private fun openAdminAppUpdateControlDialog(ctx: Context) {
-        val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
-        val box = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(32, 24, 32, 20)
-        }
-
-        val enableSw = Switch(ctx).apply {
-            text = "Enable App New Update System"
-            isChecked = updateEnabledFlag
-        }
-
-        val minVerEt = EditText(ctx).apply {
-            hint = "Required Version Code (Current: $currentAppVersionCode)"
-            setText(requiredMinVersionCode.toString())
-            inputType = InputType.TYPE_CLASS_NUMBER
-        }
-
-        val delayEt = EditText(ctx).apply {
-            hint = "Delay Hours (e.g. 24 or 0 for instant)"
-            setText(updateDelayHours.toString())
-            inputType = InputType.TYPE_CLASS_NUMBER
-        }
-
-        val updTgEt = EditText(ctx).apply {
-            hint = "Update Telegram Link"
-            setText(updateTelegramUrl.ifBlank { tgUrl })
-        }
-
-        val updWaGrpEt = EditText(ctx).apply {
-            hint = "Update WhatsApp Group Link"
-            setText(updateWhatsappGroupUrl)
-        }
-
-        box.addView(enableSw)
-        box.addView(TextView(ctx).apply { text = "Min Version Code:" })
-        box.addView(minVerEt)
-        box.addView(TextView(ctx).apply { text = "Wait Hours Before Lock (0 = Now):" })
-        box.addView(delayEt)
-        box.addView(TextView(ctx).apply { text = "Update Telegram Link:" })
-        box.addView(updTgEt)
-        box.addView(TextView(ctx).apply { text = "Update WhatsApp Group Link:" })
-        box.addView(updWaGrpEt)
-
-        AlertDialog.Builder(ctx)
-            .setTitle("🔄 App Update Control & Links")
-            .setView(box)
-            .setPositiveButton("Save Settings") { _, _ ->
-                val newEnabled = enableSw.isChecked
-                val newMinVer = minVerEt.text.toString().trim().toIntOrNull() ?: requiredMinVersionCode
-                val newDelay = delayEt.text.toString().trim().toLongOrNull()?.coerceAtLeast(0L) ?: 24L
-                val newUpdTg = updTgEt.text.toString().trim()
-                val newUpdWaGrp = updWaGrpEt.text.toString().trim()
-                val now = System.currentTimeMillis()
-                val newReleasedAt = if (newEnabled && (!updateEnabledFlag || updateReleasedAtMillis <= 0L)) {
-                    now
-                } else {
-                    updateReleasedAtMillis
-                }
-
-                updateEnabledFlag = newEnabled
-                requiredMinVersionCode = newMinVer
-                updateDelayHours = newDelay
-                updateReleasedAtMillis = newReleasedAt
-                updateDeadlineMillis = if (newDelay <= 0L) 0L else (now + TimeUnit.HOURS.toMillis(newDelay))
-                updateTelegramUrl = newUpdTg
-                updateWhatsappGroupUrl = newUpdWaGrp
-
-                prefs.edit()
-                    .putBoolean("app_update_enabled", updateEnabledFlag)
-                    .putInt("req_min_ver", requiredMinVersionCode)
-                    .putLong("app_update_delay_hours", updateDelayHours)
-                    .putLong("app_update_released_at", updateReleasedAtMillis)
-                    .putLong("upd_deadline", updateDeadlineMillis)
-                    .putString("upd_tg_url", updateTelegramUrl)
-                    .putString("upd_wa_group_url", updateWhatsappGroupUrl)
-                    .apply()
-
-                try {
-                    FirebaseDatabase.getInstance().reference
-                        .child("captain_smart_pro")
-                        .child("config")
-                        .updateChildren(
-                            mapOf(
-                                "updateEnabled" to updateEnabledFlag,
-                                "reqMinVer" to requiredMinVersionCode,
-                                "updateDelayHours" to updateDelayHours,
-                                "updateReleasedAt" to updateReleasedAtMillis,
-                                "updDeadline" to updateDeadlineMillis,
-                                "updTgUrl" to updateTelegramUrl,
-                                "updWaGroupUrl" to updateWhatsappGroupUrl
-                            )
-                        )
-                } catch (_: Exception) {
-                }
-                Toast.makeText(ctx, "Update settings saved", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton("Close", null)
-            .show()
     }
 
     private data class RiderEntry(
@@ -3140,7 +3346,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
     private fun openSubscriptionManagerDialog(ctx: Context, defaultRiderId: String) {
         val cleanId = cleanRiderId(defaultRiderId)
-        val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
         val box = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(32, 24, 32, 20)
@@ -3154,10 +3359,17 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             setText("30")
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
         }
+        val amtEt = EditText(ctx).apply {
+            hint = "Amount Received (₹)"
+            setText(plan1MonthPrice.toString())
+            inputType = InputType.TYPE_CLASS_NUMBER
+        }
         box.addView(TextView(ctx).apply { text = "Rider ID (Mobile Number):" })
         box.addView(riderIdEt)
-        box.addView(TextView(ctx).apply { text = "Subscription Days (Activate / Free Days / Reduce):" })
+        box.addView(TextView(ctx).apply { text = "Subscription Days (Activate / Extend / Zero):" })
         box.addView(daysEt)
+        box.addView(TextView(ctx).apply { text = "Amount Received (₹):" })
+        box.addView(amtEt)
 
         AlertDialog.Builder(ctx)
             .setTitle("💳 Subscription Manager")
@@ -3165,20 +3377,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             .setPositiveButton("Approve & Apply") { _, _ ->
                 val targetId = cleanRiderId(riderIdEt.text.toString().trim())
                 val days = daysEt.text.toString().trim().toLongOrNull() ?: 0L
-                val newUntil = (System.currentTimeMillis() + TimeUnit.DAYS.toMillis(days)).coerceAtLeast(0L)
-                prefs.edit().putLong("active_until_$targetId", newUntil).apply()
-                try {
-                    val root = FirebaseDatabase.getInstance().reference.child("captain_smart_pro")
-                    root.child("riders").child(targetId).updateChildren(
-                        mapOf(
-                            "activeUntil" to newUntil,
-                            "updatedAt" to System.currentTimeMillis()
-                        )
-                    )
-                    root.child("payment_requests").child(targetId).child("status").setValue("APPROVED")
-                } catch (_: Exception) {
-                }
-                Toast.makeText(ctx, "Approved $days days for Rider ID $targetId", Toast.LENGTH_LONG).show()
+                val amt = amtEt.text.toString().trim().toIntOrNull() ?: 0
+                approveRiderSubscriptionAndRecordEarning(ctx, targetId, days, amt, "Admin Approved")
             }
             .setNegativeButton("Close", null)
             .show()
@@ -3727,8 +3927,40 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
     }
 
     private fun showPaymentLockScreen(ctx: Context, riderId: String, riderName: String) {
+        isRiderDashboardVisible = false
+        val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
         var selectedPlanLabel = "1 Month"
         var selectedPlanAmount = plan1MonthPrice
+
+        attachRiderSubscriptionWatcher(ctx, riderId, riderName)
+
+        try {
+            FirebaseDatabase.getInstance().reference
+                .child("captain_smart_pro")
+                .child("riders")
+                .child(riderId)
+                .addValueEventListener(object : ValueEventListener {
+                    override fun onDataChange(snap: DataSnapshot) {
+                        val dbUntil = snap.child("activeUntil").getValue(Long::class.java) ?: 0L
+                        val localUntil = prefs.getLong("active_until_$riderId", 0L)
+                        val mergedUntil = maxOf(dbUntil, localUntil)
+                        val now = System.currentTimeMillis()
+                        if (mergedUntil > now) {
+                            prefs.edit()
+                                .putLong("active_until_$riderId", mergedUntil)
+                                .putBoolean("sub_approved_$riderId", true)
+                                .apply()
+                            runOnUiThread {
+                                if (!isFinishing && !isDestroyed && !isRiderDashboardVisible) {
+                                    showRiderDashboard(ctx, riderId, riderName)
+                                }
+                            }
+                        }
+                    }
+                    override fun onCancelled(error: DatabaseError) {}
+                })
+        } catch (_: Exception) {
+        }
 
         val scroll = ScrollView(ctx).apply {
             setBackgroundColor(bgDark)
@@ -3882,6 +4114,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                                 "riderId" to riderId,
                                 "riderName" to riderName,
                                 "planLabel" to "$selectedPlanLabel (₹$selectedPlanAmount)",
+                                "amountRs" to selectedPlanAmount,
                                 "sbiUpiId" to sbiUpiId,
                                 "status" to "PENDING_APPROVAL",
                                 "time" to System.currentTimeMillis()
@@ -3937,7 +4170,10 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
     }
 
     private fun showRiderDashboard(ctx: Context, rawRiderId: String, riderName: String) {
+        isRiderDashboardVisible = true
         val riderId = cleanRiderId(rawRiderId)
+        attachRiderSubscriptionWatcher(ctx, riderId, riderName)
+
         val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
         val pickupDef = prefs.getString("pickup_km", "1.0") ?: "1.0"
         val pickupLimitDef = prefs.getBoolean("pickup_limit_on", false)
@@ -3948,7 +4184,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         val aiHelpDef = prefs.getBoolean("ai_help_on", true)
         val vehicleCat = VehicleCategory.fromKey(prefs.getString("rider_vehicle_type", "bike")) ?: VehicleCategory.BIKE
 
-        val totalRides = prefs.getInt("total_rides", 0)
+        val totalRides = maxOf(prefs.getInt("total_rides", 0), prefs.getInt("auto_accepted_count", 0))
         val totalEarnings = prefs.getInt("total_earnings", 0)
         val targetAmt = dailyTargetRs
 
@@ -4047,22 +4283,24 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = 12 }
         }
-        statsStrip.addView(TextView(ctx).apply {
+        val riderRidesTv = TextView(ctx).apply {
             text = "Today's Rides: $totalRides"
             textSize = 11f
             setTypeface(null, Typeface.BOLD)
             setTextColor(textWhite)
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        statsStrip.addView(TextView(ctx).apply {
+        }
+        val riderEarningTv = TextView(ctx).apply {
             text = "| Today's Earning: ₹$totalEarnings |"
             textSize = 11f
             setTypeface(null, Typeface.BOLD)
             setTextColor(accentGold)
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.3f)
-        })
+        }
+        statsStrip.addView(riderRidesTv)
+        statsStrip.addView(riderEarningTv)
         statsStrip.addView(TextView(ctx).apply {
             text = if (totalEarnings >= targetAmt) "Target: ₹$targetAmt 🎉" else "Target: ₹$targetAmt"
             textSize = 11f
@@ -4165,6 +4403,10 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         val syncDashboardFromPrefs: () -> Unit = {
             isEngineActivated = prefs.getBoolean("engine_activated_live", isEngineActivated)
             isAutoAcceptEnabled = prefs.getBoolean("auto_accept_live", isAutoAcceptEnabled)
+            val updatedRides = maxOf(prefs.getInt("total_rides", 0), prefs.getInt("auto_accepted_count", 0))
+            val updatedEarn = prefs.getInt("total_earnings", 0)
+            riderRidesTv.text = "Today's Rides: $updatedRides"
+            riderEarningTv.text = "| Today's Earning: ₹$updatedEarn |"
         }
 
         fun updateHealthBanner() {
@@ -4778,6 +5020,39 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         }
     }
 
+    private fun makeMetricCardWithTv(
+        ctx: Context,
+        title: String,
+        valueTv: TextView,
+        delta: String,
+        bgColor: Int,
+        strokeColor: Int,
+        rightMarginPx: Int
+    ): LinearLayout {
+        return LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = make3dPill(bgColor, strokeColor, 16f)
+            setPadding(10, 14, 10, 14)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                rightMargin = rightMarginPx
+            }
+            addView(TextView(ctx).apply {
+                text = title
+                textSize = 11f
+                setTextColor(textWhite)
+                gravity = Gravity.CENTER
+            })
+            addView(valueTv)
+            addView(TextView(ctx).apply {
+                text = delta
+                textSize = 10f
+                setTextColor(accentGold)
+                gravity = Gravity.CENTER
+            })
+        }
+    }
+
     private fun makeMetricCard(
         ctx: Context,
         title: String,
@@ -4838,7 +5113,9 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
     }
 
     override fun onDestroy() {
+        isRiderDashboardVisible = false
         onResumeRefreshCallback = null
+        detachRiderSubscriptionWatcher()
         stopLocationLoop()
         try { speechRecognizer?.destroy() } catch (_: Exception) {}
         tts?.stop()
