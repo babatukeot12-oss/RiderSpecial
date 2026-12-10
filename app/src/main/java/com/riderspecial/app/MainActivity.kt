@@ -1365,6 +1365,9 @@ class MainActivity : Activity() {
         val nowMillis = System.currentTimeMillis()
         val coords = readCurrentLocation(ctx)
         val cleanVehicle = VehicleCategory.fromKey(vehicleKey)?.key ?: "bike"
+        val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+        val riderRides = maxOf(prefs.getInt("total_rides", 0), prefs.getInt("auto_accepted_count", 0))
+        val riderEarnings = prefs.getInt("total_earnings", 0)
         try {
             val rootRef = FirebaseDatabase.getInstance().reference.child("captain_smart_pro")
             val riderMap = mutableMapOf<String, Any>(
@@ -1378,6 +1381,8 @@ class MainActivity : Activity() {
                 "liveLocationOn" to true,
                 "movementStatus" to lastMovementText,
                 "isSharingLocation" to (coords != null),
+                "totalRides" to riderRides,
+                "totalEarnings" to riderEarnings,
                 "lastSeen" to nowMillis
             )
             if (coords != null) {
@@ -2125,6 +2130,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
         try {
             val rootRef = FirebaseDatabase.getInstance().reference.child("captain_smart_pro")
+            val localRides = maxOf(prefs.getInt("total_rides", 0), prefs.getInt("auto_accepted_count", 0))
+            val localEarnings = prefs.getInt("total_earnings", 0)
             val initialRiderUpdates = mutableMapOf<String, Any>(
                 "riderId" to riderId,
                 "fullName" to riderName,
@@ -2133,6 +2140,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 "hardwareId" to hardwareId,
                 "photoB64" to riderPhotoB64,
                 "trialStart" to trialStart,
+                "totalRides" to localRides,
+                "totalEarnings" to localEarnings,
                 "online" to true,
                 "lastSeen" to nowMillis
             )
@@ -2145,7 +2154,17 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             rootRef.child("riders").child(riderId).get().addOnSuccessListener { rSnap ->
                 val dbActiveUntil = rSnap.child("activeUntil").getValue(Long::class.java) ?: 0L
                 val dbBlocked = rSnap.child("blocked").getValue(Boolean::class.java) ?: false
-                prefs.edit().putBoolean("blocked_$riderId", dbBlocked).apply()
+                val dbRiderRides = rSnap.child("totalRides").getValue(Int::class.java) ?: 0
+                val dbRiderEarnings = rSnap.child("totalEarnings").getValue(Int::class.java) ?: 0
+                val mergedRides = maxOf(localRides, dbRiderRides)
+                val mergedEarnings = maxOf(localEarnings, dbRiderEarnings)
+
+                prefs.edit()
+                    .putBoolean("blocked_$riderId", dbBlocked)
+                    .putInt("total_rides", mergedRides)
+                    .putInt("total_earnings", mergedEarnings)
+                    .apply()
+
                 val curLocalUntil = prefs.getLong("active_until_$riderId", 0L)
                 val mergedUntil = maxOf(curLocalUntil, dbActiveUntil)
                 val nowCheck = System.currentTimeMillis()
@@ -2603,7 +2622,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
     private fun showAdminDashboardScreen(ctx: Context, defaultRiderId: String) {
         isRiderDashboardVisible = false
         val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
-        val totalRides = prefs.getInt("total_rides", 0)
+        val localRides = maxOf(prefs.getInt("total_rides", 0), prefs.getInt("auto_accepted_count", 0))
         val localEarned = prefs.getInt("admin_total_earnings", prefs.getInt("total_earnings", 0))
         val totalDistance = prefs.getFloat("total_distance", 0f)
         val hwId = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown"
@@ -2699,10 +2718,27 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             gravity = Gravity.CENTER
             setPadding(0, 4, 0, 2)
         }
+        val totalRidesTv = TextView(ctx).apply {
+            text = localRides.toString()
+            textSize = 16f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(textWhite)
+            gravity = Gravity.CENTER
+            setPadding(0, 4, 0, 2)
+        }
         val summaryLineTv = TextView(ctx).apply {
-            text = "Rides: $totalRides   |   Earnings: ₹$localEarned   |   Distance: ${String.format(Locale.US, "%.1f", totalDistance)} Km"
+            text = "Rides: $localRides   |   Earnings: ₹$localEarned   |   Distance: ${String.format(Locale.US, "%.1f", totalDistance)} Km"
             textSize = 13f
             setTextColor(accentGreenBright)
+        }
+
+        var currentAdminRides = localRides
+        var currentAdminEarnings = localEarned
+
+        val refreshAdminSummaryText: () -> Unit = {
+            totalRidesTv.text = currentAdminRides.toString()
+            totalEarningTv.text = "₹$currentAdminEarnings"
+            summaryLineTv.text = "Rides: $currentAdminRides   |   Earnings: ₹$currentAdminEarnings   |   Distance: ${String.format(Locale.US, "%.1f", totalDistance)} Km"
         }
 
         val paymentAlertCard = makeCard(ctx, Color.parseColor("#1D1807"), accentGold)
@@ -2751,7 +2787,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             ).apply { bottomMargin = 14 }
         }
         mid2Row.addView(makeMetricCardWithTv(ctx, "💰 Total Earning", totalEarningTv, "Approved", cardElevated, accentGold, 6))
-        mid2Row.addView(makeMetricCard(ctx, "🏍️ Total Rides", "$totalRides", "Trips", cardElevated, accentGold, 0))
+        mid2Row.addView(makeMetricCardWithTv(ctx, "🏍️ Total Rides", totalRidesTv, "Accepted", cardElevated, accentGold, 0))
         col.addView(mid2Row)
 
         val summaryCard = makeCard(ctx, cardDark, borderSlate)
@@ -2840,16 +2876,33 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
         try {
             val now = System.currentTimeMillis()
+            var dbConfigRides = 0
+            var dbRidersAcceptedSum = 0
+
+            val recomputeAdminRides: () -> Unit = {
+                currentAdminRides = maxOf(localRides, dbConfigRides, dbRidersAcceptedSum)
+                prefs.edit().putInt("total_rides", currentAdminRides).apply()
+                refreshAdminSummaryText()
+            }
+
             FirebaseDatabase.getInstance().reference.child("captain_smart_pro").child("config").child("adminTotalEarnings")
                 .addValueEventListener(object : ValueEventListener {
                     override fun onDataChange(snapshot: DataSnapshot) {
                         val dbEarn = snapshot.getValue(Int::class.java)
                         if (dbEarn != null) {
-                            val showEarn = maxOf(dbEarn, prefs.getInt("admin_total_earnings", 0))
-                            prefs.edit().putInt("admin_total_earnings", showEarn).apply()
-                            totalEarningTv.text = "₹$showEarn"
-                            summaryLineTv.text = "Rides: $totalRides   |   Earnings: ₹$showEarn   |   Distance: ${String.format(Locale.US, "%.1f", totalDistance)} Km"
+                            currentAdminEarnings = maxOf(dbEarn, prefs.getInt("admin_total_earnings", 0))
+                            prefs.edit().putInt("admin_total_earnings", currentAdminEarnings).apply()
+                            refreshAdminSummaryText()
                         }
+                    }
+                    override fun onCancelled(error: DatabaseError) {}
+                })
+
+            FirebaseDatabase.getInstance().reference.child("captain_smart_pro").child("config").child("adminTotalRides")
+                .addValueEventListener(object : ValueEventListener {
+                    override fun onDataChange(snapshot: DataSnapshot) {
+                        dbConfigRides = snapshot.getValue(Int::class.java) ?: 0
+                        recomputeAdminRides()
                     }
                     override fun onCancelled(error: DatabaseError) {}
                 })
@@ -2859,6 +2912,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     override fun onDataChange(snapshot: DataSnapshot) {
                         var totalCount = 0
                         var onlineCount = 0
+                        var ridesSum = 0
                         for (child in snapshot.children) {
                             totalCount++
                             val lastSeen = child.child("lastSeen").getValue(Long::class.java) ?: 0L
@@ -2866,11 +2920,16 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                             if (isOnlineFlag && (now - lastSeen) < TimeUnit.MINUTES.toMillis(15)) {
                                 onlineCount++
                             }
+                            val rTotal = child.child("totalRides").getValue(Int::class.java) ?: 0
+                            val rAccepted = child.child("acceptedRides").getValue(Int::class.java) ?: 0
+                            ridesSum += maxOf(rTotal, rAccepted)
                         }
                         val offlineCount = (totalCount - onlineCount).coerceAtLeast(0)
                         totalRidersTv.text = totalCount.toString()
                         onlineRidersTv.text = onlineCount.toString()
                         offlineRidersTv.text = offlineCount.toString()
+                        dbRidersAcceptedSum = ridesSum
+                        recomputeAdminRides()
                     }
                     override fun onCancelled(error: DatabaseError) {}
                 })
@@ -4281,10 +4340,10 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = 12 }
+            ).apply { bottomMargin = 8 }
         }
         val riderRidesTv = TextView(ctx).apply {
-            text = "Today's Rides: $totalRides"
+            text = "Rides Accepted: $totalRides"
             textSize = 11f
             setTypeface(null, Typeface.BOLD)
             setTextColor(textWhite)
@@ -4292,7 +4351,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         val riderEarningTv = TextView(ctx).apply {
-            text = "| Today's Earning: ₹$totalEarnings |"
+            text = "| Total Earning: ₹$totalEarnings |"
             textSize = 11f
             setTypeface(null, Typeface.BOLD)
             setTextColor(accentGold)
@@ -4310,6 +4369,33 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
         homeLayout.addView(statsStrip)
+
+        val riderSummaryRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = 10 }
+        }
+        val riderTotalRidesCardTv = TextView(ctx).apply {
+            text = totalRides.toString()
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(accentGreenBright)
+            gravity = Gravity.CENTER
+            setPadding(0, 4, 0, 2)
+        }
+        val riderTotalEarnCardTv = TextView(ctx).apply {
+            text = "₹$totalEarnings"
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(accentGold)
+            gravity = Gravity.CENTER
+            setPadding(0, 4, 0, 2)
+        }
+        riderSummaryRow.addView(makeMetricCardWithTv(ctx, "🏍️ Total Rides Accepted", riderTotalRidesCardTv, "Your Rides", cardDark, borderSlate, 6))
+        riderSummaryRow.addView(makeMetricCardWithTv(ctx, "💰 Total Earning", riderTotalEarnCardTv, "Your Income", cardDark, borderSlate, 0))
+        homeLayout.addView(riderSummaryRow)
 
         val healthCard = makeCard(ctx, cardElevated, borderSlate)
         val healthStatusTv = TextView(ctx).apply {
@@ -4405,8 +4491,10 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             isAutoAcceptEnabled = prefs.getBoolean("auto_accept_live", isAutoAcceptEnabled)
             val updatedRides = maxOf(prefs.getInt("total_rides", 0), prefs.getInt("auto_accepted_count", 0))
             val updatedEarn = prefs.getInt("total_earnings", 0)
-            riderRidesTv.text = "Today's Rides: $updatedRides"
-            riderEarningTv.text = "| Today's Earning: ₹$updatedEarn |"
+            riderRidesTv.text = "Rides Accepted: $updatedRides"
+            riderEarningTv.text = "| Total Earning: ₹$updatedEarn |"
+            riderTotalRidesCardTv.text = updatedRides.toString()
+            riderTotalEarnCardTv.text = "₹$updatedEarn"
         }
 
         fun updateHealthBanner() {
