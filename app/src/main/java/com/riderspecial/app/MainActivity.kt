@@ -1242,7 +1242,8 @@ class MainActivity : Activity() {
                 .setSmallIcon(android.R.drawable.ic_dialog_email)
                 .setContentTitle(title)
                 .setContentText(bodyText)
-                .setAutoCancel(true)
+                .setAutoCancel(false)
+                .setOngoing(false)
                 .build()
             nm.notify((System.currentTimeMillis() % 100000).toInt(), notif)
         } catch (_: Exception) {
