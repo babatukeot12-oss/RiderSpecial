@@ -63,12 +63,10 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
 
-    // Firebase (existing database + firestore + storage for HD photos / 2-min audio)
     implementation(platform("com.google.firebase:firebase-bom:33.2.0"))
     implementation("com.google.firebase:firebase-firestore-ktx")
     implementation("com.google.firebase:firebase-database-ktx")
     implementation("com.google.firebase:firebase-storage-ktx")
 
-    // Real-time audio / WebRTC support for live two-way voice calls
     implementation("io.getstream:stream-webrtc-android:1.3.7")
 }
