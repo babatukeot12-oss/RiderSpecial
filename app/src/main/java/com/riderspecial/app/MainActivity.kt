@@ -180,6 +180,7 @@ class MainActivity : Activity() {
     private val reqEngineLocationPerm = 4092
     private val reqAudioPerm = 4093
     private var lastNotifiedMsgKey = ""
+    private var lastNotifiedPaymentKey = ""
     private var lowBatteryAlertSpoken = false
 
     private var latestLat: Double? = null
@@ -666,131 +667,169 @@ class MainActivity : Activity() {
             })
 
             val recStatusTv = TextView(ctx).apply {
-                text = "Hold button below to record up to 2:00 (120s)"
+                text = "Tap 'Recording Audio' to start 2:00 timer"
                 textSize = 12f
                 setTextColor(accentGold)
                 setPadding(0, 0, 0, 8)
             }
 
-            val holdRecordBtn = makeStyledButton(ctx, "🎙️ HOLD TO RECORD (MAX 2 MIN)", accentBlue).apply {
+            val recBtn = makeStyledButton(ctx, "🎙️ Recording Audio", accentBlue).apply {
                 textSize = 12f
             }
+            val reviewActionsRow = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                visibility = View.GONE
+                setPadding(0, 8, 0, 0)
+            }
+            val sendRecBtn = makeStyledButton(ctx, "📤 Send", accentGreen).apply {
+                textSize = 12f
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    rightMargin = 6
+                }
+            }
+            val rejectRecBtn = makeStyledButton(ctx, "❌ Reject", accentRed).apply {
+                textSize = 12f
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    leftMargin = 6
+                }
+            }
+            reviewActionsRow.addView(sendRecBtn)
+            reviewActionsRow.addView(rejectRecBtn)
 
-            val stopTimerRunnable = object : Runnable {
+            lateinit var finishAndReview: () -> Unit
+
+            val timerRunnable = object : Runnable {
                 override fun run() {
                     if (!isRecordingNow) return
                     recordingSeconds++
-                    recStatusTv.text = "Recording... ${recordingSeconds}s / 120s"
+                    recStatusTv.text = "Recording Timer: ${recordingSeconds}s / 120s"
                     if (recordingSeconds >= 120) {
-                        holdRecordBtn.dispatchTouchEvent(
-                            MotionEvent.obtain(
-                                System.currentTimeMillis(),
-                                System.currentTimeMillis(),
-                                MotionEvent.ACTION_UP,
-                                0f,
-                                0f,
-                                0
-                            )
-                        )
+                        finishAndReview()
                     } else {
                         recordHandler.postDelayed(this, 1000L)
                     }
                 }
             }
 
-            holdRecordBtn.setOnTouchListener { _, event ->
-                when (event.action) {
-                    MotionEvent.ACTION_DOWN -> {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-                            ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != 0
-                        ) {
-                            requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), reqAudioPerm)
-                            return@setOnTouchListener true
-                        }
-                        try {
-                            val outFile = File(ctx.cacheDir, "rider_msg_${cleanId}_${System.currentTimeMillis()}.m4a")
-                            val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                MediaRecorder(ctx)
-                            } else {
-                                @Suppress("DEPRECATION")
-                                MediaRecorder()
-                            }.apply {
-                                setAudioSource(MediaRecorder.AudioSource.MIC)
-                                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-                                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                                setMaxDuration(120_000)
-                                setOutputFile(outFile.absolutePath)
-                                prepare()
-                                start()
-                            }
-                            activeRecorder = recorder
-                            activeRecordFile = outFile
-                            recordingSeconds = 0
-                            isRecordingNow = true
-                            recordHandler.removeCallbacks(stopTimerRunnable)
-                            recordHandler.postDelayed(stopTimerRunnable, 1000L)
-                        } catch (_: Exception) {
-                            Toast.makeText(ctx, "Unable to start mic recording", Toast.LENGTH_SHORT).show()
-                        }
-                        true
-                    }
-
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                        if (!isRecordingNow) return@setOnTouchListener true
-                        isRecordingNow = false
-                        recordHandler.removeCallbacks(stopTimerRunnable)
-                        val fileToSend = activeRecordFile
-                        activeRecordFile = null
-                        try {
-                            activeRecorder?.stop()
-                            activeRecorder?.release()
-                        } catch (_: Exception) {
-                        }
-                        activeRecorder = null
-
-                        if (fileToSend != null && fileToSend.exists() && fileToSend.length() > 0L) {
-                            val now = System.currentTimeMillis()
-                            val b64 = Base64.encodeToString(fileToSend.readBytes(), Base64.NO_WRAP)
-                            fileToSend.delete()
-                            try {
-                                val chatRef = FirebaseDatabase.getInstance().reference
-                                    .child("captain_smart_pro")
-                                    .child("chats")
-                                    .child(cleanId)
-                                val key = chatRef.push().key
-                                if (key != null) {
-                                    chatRef.child(key).setValue(
-                                        mapOf(
-                                            "sender" to "$riderName ($cleanId)",
-                                            "riderId" to cleanId,
-                                            "message" to "Voice message (${recordingSeconds.coerceAtLeast(1)}s)",
-                                            "audioB64" to b64,
-                                            "photoB64" to "",
-                                            "time" to now,
-                                            "expiresAt" to (now + TimeUnit.HOURS.toMillis(24))
-                                        )
-                                    )
-                                }
-                            } catch (_: Exception) {
-                            }
-                            recStatusTv.text = "Sent ${recordingSeconds.coerceAtLeast(1)}s audio to Admin."
-                            Toast.makeText(ctx, "2-min voice note sent to Admin", Toast.LENGTH_SHORT).show()
-                        }
-                        true
-                    }
-
-                    else -> false
+            finishAndReview = {
+                isRecordingNow = false
+                recordHandler.removeCallbacks(timerRunnable)
+                try {
+                    activeRecorder?.stop()
+                    activeRecorder?.release()
+                } catch (_: Exception) {
+                }
+                activeRecorder = null
+                recBtn.text = "🎙️ Recording Audio"
+                if (activeRecordFile != null && activeRecordFile!!.exists() && activeRecordFile!!.length() > 0L) {
+                    recStatusTv.text = "Recorded ${recordingSeconds.coerceAtLeast(1)}s • Send or Reject"
+                    reviewActionsRow.visibility = View.VISIBLE
+                } else {
+                    recStatusTv.text = "Tap 'Recording Audio' to start 2:00 timer"
                 }
             }
 
+            recBtn.setOnClickListener {
+                if (!isRecordingNow) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                        ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != 0
+                    ) {
+                        requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), reqAudioPerm)
+                        return@setOnClickListener
+                    }
+                    try {
+                        activeRecordFile?.delete()
+                        val outFile = File(ctx.cacheDir, "rider_msg_${cleanId}_${System.currentTimeMillis()}.m4a")
+                        val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            MediaRecorder(ctx)
+                        } else {
+                            @Suppress("DEPRECATION")
+                            MediaRecorder()
+                        }.apply {
+                            setAudioSource(MediaRecorder.AudioSource.MIC)
+                            setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                            setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                            setMaxDuration(120_000)
+                            setOutputFile(outFile.absolutePath)
+                            prepare()
+                            start()
+                        }
+                        activeRecorder = recorder
+                        activeRecordFile = outFile
+                        recordingSeconds = 0
+                        isRecordingNow = true
+                        reviewActionsRow.visibility = View.GONE
+                        recBtn.text = "⏹️ Stop Recording"
+                        recStatusTv.text = "Recording Timer: 0s / 120s"
+                        recordHandler.removeCallbacks(timerRunnable)
+                        recordHandler.postDelayed(timerRunnable, 1000L)
+                    } catch (_: Exception) {
+                        Toast.makeText(ctx, "Unable to start recording", Toast.LENGTH_SHORT).show()
+                    }
+                } else {
+                    finishAndReview()
+                }
+            }
+
+            sendRecBtn.setOnClickListener {
+                val fileToSend = activeRecordFile
+                activeRecordFile = null
+                reviewActionsRow.visibility = View.GONE
+                if (fileToSend != null && fileToSend.exists() && fileToSend.length() > 0L) {
+                    val durSec = recordingSeconds.coerceAtLeast(1)
+                    val now = System.currentTimeMillis()
+                    val b64 = Base64.encodeToString(fileToSend.readBytes(), Base64.NO_WRAP)
+                    fileToSend.delete()
+                    try {
+                        val chatRef = FirebaseDatabase.getInstance().reference
+                            .child("captain_smart_pro")
+                            .child("chats")
+                            .child(cleanId)
+                        val key = chatRef.push().key
+                        if (key != null) {
+                            chatRef.child(key).setValue(
+                                mapOf(
+                                    "sender" to "$riderName ($cleanId)",
+                                    "riderId" to cleanId,
+                                    "message" to "Recording Audio (${durSec}s)",
+                                    "audioB64" to b64,
+                                    "photoB64" to "",
+                                    "time" to now,
+                                    "expiresAt" to (now + TimeUnit.HOURS.toMillis(24))
+                                )
+                            )
+                        }
+                    } catch (_: Exception) {
+                    }
+                    recStatusTv.text = "Sent ${durSec}s audio to Admin."
+                    Toast.makeText(ctx, "Audio sent to Admin", Toast.LENGTH_SHORT).show()
+                }
+            }
+
+            rejectRecBtn.setOnClickListener {
+                activeRecordFile?.delete()
+                activeRecordFile = null
+                recordingSeconds = 0
+                reviewActionsRow.visibility = View.GONE
+                recStatusTv.text = "Recording rejected. Tap 'Recording Audio' to try again."
+            }
+
             offlineCard.addView(recStatusTv)
-            offlineCard.addView(holdRecordBtn)
+            offlineCard.addView(recBtn)
+            offlineCard.addView(reviewActionsRow)
             col.addView(offlineCard)
             scroll.addView(col)
             AlertDialog.Builder(ctx)
                 .setView(scroll)
                 .setOnDismissListener {
-                    recordHandler.removeCallbacks(stopTimerRunnable)
+                    isRecordingNow = false
+                    recordHandler.removeCallbacks(timerRunnable)
+                    try {
+                        activeRecorder?.stop()
+                        activeRecorder?.release()
+                    } catch (_: Exception) {
+                    }
+                    activeRecorder = null
                 }
                 .setNegativeButton(tr("Close", "बंद करें", "বন্ধ কৰক"), null)
                 .show()
@@ -1021,6 +1060,7 @@ class MainActivity : Activity() {
         cleanupExpiredTemporaryData(ctx)
         createChatNotificationChannel(ctx)
         startRiderMessageWatcher(ctx)
+        startPaymentAlertWatcher(ctx)
 
         val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
         selectedLang = prefs.getString("app_lang", "EN") ?: "EN"
@@ -1179,10 +1219,10 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 "csp_rider_chat",
-                "Rider Chat & Call Alerts",
+                "Rider Chat, Audio & Payment Alerts",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Alerts when a rider sends a message, audio, or call"
+                description = "Alerts when a rider sends a message, audio recording, payment, or call"
             }
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.createNotificationChannel(channel)
@@ -1207,6 +1247,46 @@ class MainActivity : Activity() {
             nm.notify((System.currentTimeMillis() % 100000).toInt(), notif)
         } catch (_: Exception) {
         }
+    }
+
+    private fun startPaymentAlertWatcher(ctx: Context) {
+        val startTime = System.currentTimeMillis()
+        try {
+            FirebaseDatabase.getInstance().reference
+                .child("captain_smart_pro")
+                .child("payment_requests")
+                .addChildEventListener(object : ChildEventListener {
+                    override fun onChildAdded(reqSnap: DataSnapshot, previousChildName: String?) {
+                        notifyPaymentIfPending(ctx, reqSnap, startTime)
+                    }
+
+                    override fun onChildChanged(reqSnap: DataSnapshot, previousChildName: String?) {
+                        notifyPaymentIfPending(ctx, reqSnap, startTime)
+                    }
+
+                    override fun onChildRemoved(snapshot: DataSnapshot) {}
+                    override fun onChildMoved(snapshot: DataSnapshot, previousChildName: String?) {}
+                    override fun onCancelled(error: DatabaseError) {}
+                })
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun notifyPaymentIfPending(ctx: Context, reqSnap: DataSnapshot, startTime: Long) {
+        val status = reqSnap.child("status").getValue(String::class.java) ?: ""
+        if (status != "PENDING_APPROVAL") return
+        val tMs = reqSnap.child("time").getValue(Long::class.java) ?: 0L
+        if (tMs < startTime - 3000L) return
+        val rId = cleanRiderId(reqSnap.child("riderId").getValue(String::class.java) ?: (reqSnap.key ?: ""))
+        val eventKey = "${rId}_$tMs"
+        if (eventKey == lastNotifiedPaymentKey) return
+        lastNotifiedPaymentKey = eventKey
+
+        val rName = reqSnap.child("riderName").getValue(String::class.java) ?: "Rider"
+        val planInfo = reqSnap.child("planLabel").getValue(String::class.java) ?: "Plan"
+        val body = "Payment alert from $rName ($rId) • $planInfo"
+        showRiderMessageNotification(ctx, "💳 Rider Payment Alert", body)
+        Toast.makeText(ctx, body, Toast.LENGTH_LONG).show()
     }
 
     private fun startRiderMessageWatcher(ctx: Context) {
@@ -1252,7 +1332,7 @@ class MainActivity : Activity() {
                         val hasPhoto = !(msgSnap.child("photoB64").getValue(String::class.java).isNullOrBlank())
                         val hasAudio = !(msgSnap.child("audioB64").getValue(String::class.java).isNullOrBlank())
                         val preview = when {
-                            hasAudio -> message.ifBlank { "Voice message" }
+                            hasAudio -> message.ifBlank { "Recording Audio" }
                             message.isNotBlank() && hasPhoto -> "$message [Photo]"
                             hasPhoto -> "Photo bheja hai"
                             else -> message
@@ -5149,134 +5229,163 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         }
         val audioRecStatusTv = TextView(ctx).apply {
             text = tr(
-                "Hold '2-Min Audio' button to record (max 120s)",
-                "2 मिनट ऑडियो भेजने के लिए बटन दबाकर रखें (अधिकतम 120s)",
-                "২ মিনিটৰ অডিঅ' পঠিয়াবলৈ বুটাম ধৰি ৰাখক (সৰ্বাধিক ১২০ছেঃ)"
+                "Tap 'Recording Audio' to start 2:00 timer",
+                "2 मिनट टाइमर के लिए 'Recording Audio' दबाएं",
+                "২ মিনিট টাইমাৰৰ বাবে 'Recording Audio' টিপক"
             )
             textSize = 11f
             setTextColor(accentGold)
             setPadding(0, 8, 0, 4)
         }
-        val holdAudioBtn = makeStyledButton(
+        val recBtn = makeStyledButton(
             ctx,
-            tr("🎙️ HOLD 2-MIN AUDIO", "🎙️ 2 मिनट ऑडियो रिकॉर्ड करें", "🎙️ ২ মিনিট অডিঅ' ৰেকৰ্ড কৰক"),
+            tr("🎙️ Recording Audio", "🎙️ Recording Audio", "🎙️ Recording Audio"),
             accentBlue
         ).apply {
             textSize = 12f
         }
+        val reviewActionsRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            visibility = View.GONE
+            setPadding(0, 8, 0, 0)
+        }
+        val sendRecBtn = makeStyledButton(ctx, "📤 Send", accentGreen).apply {
+            textSize = 12f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                rightMargin = 6
+            }
+        }
+        val rejectRecBtn = makeStyledButton(ctx, "❌ Reject", accentRed).apply {
+            textSize = 12f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                leftMargin = 6
+            }
+        }
+        reviewActionsRow.addView(sendRecBtn)
+        reviewActionsRow.addView(rejectRecBtn)
+
+        lateinit var finishAndReview: () -> Unit
 
         val chatAudioTimerRunnable = object : Runnable {
             override fun run() {
                 if (!isRecordingChatAudio) return
                 recordingSeconds++
-                audioRecStatusTv.text = "Recording... ${recordingSeconds}s / 120s"
+                audioRecStatusTv.text = "Recording Timer: ${recordingSeconds}s / 120s"
                 if (recordingSeconds >= 120) {
-                    holdAudioBtn.dispatchTouchEvent(
-                        MotionEvent.obtain(
-                            System.currentTimeMillis(),
-                            System.currentTimeMillis(),
-                            MotionEvent.ACTION_UP,
-                            0f,
-                            0f,
-                            0
-                        )
-                    )
+                    finishAndReview()
                 } else {
                     recordHandler.postDelayed(this, 1000L)
                 }
             }
         }
 
-        holdAudioBtn.setOnTouchListener { _, event ->
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-                        ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != 0
-                    ) {
-                        requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), reqAudioPerm)
-                        return@setOnTouchListener true
-                    }
-                    try {
-                        val outFile = File(ctx.cacheDir, "chat_voice_${riderId}_${System.currentTimeMillis()}.m4a")
-                        val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            MediaRecorder(ctx)
-                        } else {
-                            @Suppress("DEPRECATION")
-                            MediaRecorder()
-                        }.apply {
-                            setAudioSource(MediaRecorder.AudioSource.MIC)
-                            setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-                            setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                            setMaxDuration(120_000)
-                            setOutputFile(outFile.absolutePath)
-                            prepare()
-                            start()
-                        }
-                        activeRecorder = recorder
-                        activeRecordFile = outFile
-                        recordingSeconds = 0
-                        isRecordingChatAudio = true
-                        recordHandler.removeCallbacks(chatAudioTimerRunnable)
-                        recordHandler.postDelayed(chatAudioTimerRunnable, 1000L)
-                    } catch (_: Exception) {
-                        Toast.makeText(ctx, "Unable to start audio recording", Toast.LENGTH_SHORT).show()
-                    }
-                    true
-                }
-
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (!isRecordingChatAudio) return@setOnTouchListener true
-                    isRecordingChatAudio = false
-                    recordHandler.removeCallbacks(chatAudioTimerRunnable)
-                    val fileToSend = activeRecordFile
-                    activeRecordFile = null
-                    try {
-                        activeRecorder?.stop()
-                        activeRecorder?.release()
-                    } catch (_: Exception) {
-                    }
-                    activeRecorder = null
-
-                    if (fileToSend != null && fileToSend.exists() && fileToSend.length() > 0L) {
-                        val durSec = recordingSeconds.coerceAtLeast(1)
-                        val now = System.currentTimeMillis()
-                        val b64 = Base64.encodeToString(fileToSend.readBytes(), Base64.NO_WRAP)
-                        fileToSend.delete()
-
-                        val line = "Voice message (${durSec}s)"
-                        val updated = (chatTv.text.toString() + "\n$riderName ($riderId): $line").trim()
-                        chatTv.text = updated
-                        prefs.edit().putString("local_chat_$riderId", updated).apply()
-
-                        try {
-                            val chatRef = FirebaseDatabase.getInstance().reference
-                                .child("captain_smart_pro")
-                                .child("chats")
-                                .child(riderId)
-                            val key = chatRef.push().key
-                            if (key != null) {
-                                chatRef.child(key).setValue(
-                                    mapOf(
-                                        "sender" to "$riderName ($riderId)",
-                                        "riderId" to riderId,
-                                        "message" to line,
-                                        "audioB64" to b64,
-                                        "photoB64" to "",
-                                        "time" to now,
-                                        "expiresAt" to (now + TimeUnit.HOURS.toMillis(24))
-                                    )
-                                )
-                            }
-                        } catch (_: Exception) {
-                        }
-                        audioRecStatusTv.text = "Sent ${durSec}s audio to Admin."
-                        Toast.makeText(ctx, "Audio recording sent to Admin", Toast.LENGTH_SHORT).show()
-                    }
-                    true
-                }
-
-                else -> false
+        finishAndReview = {
+            isRecordingChatAudio = false
+            recordHandler.removeCallbacks(chatAudioTimerRunnable)
+            try {
+                activeRecorder?.stop()
+                activeRecorder?.release()
+            } catch (_: Exception) {
             }
+            activeRecorder = null
+            recBtn.text = "🎙️ Recording Audio"
+            if (activeRecordFile != null && activeRecordFile!!.exists() && activeRecordFile!!.length() > 0L) {
+                audioRecStatusTv.text = "Recorded ${recordingSeconds.coerceAtLeast(1)}s • Send or Reject"
+                reviewActionsRow.visibility = View.VISIBLE
+            } else {
+                audioRecStatusTv.text = "Tap 'Recording Audio' to start 2:00 timer"
+            }
+        }
+
+        recBtn.setOnClickListener {
+            if (!isRecordingChatAudio) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                    ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != 0
+                ) {
+                    requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), reqAudioPerm)
+                    return@setOnClickListener
+                }
+                try {
+                    activeRecordFile?.delete()
+                    val outFile = File(ctx.cacheDir, "chat_voice_${riderId}_${System.currentTimeMillis()}.m4a")
+                    val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        MediaRecorder(ctx)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        MediaRecorder()
+                    }.apply {
+                        setAudioSource(MediaRecorder.AudioSource.MIC)
+                        setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                        setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                        setMaxDuration(120_000)
+                        setOutputFile(outFile.absolutePath)
+                        prepare()
+                        start()
+                    }
+                    activeRecorder = recorder
+                    activeRecordFile = outFile
+                    recordingSeconds = 0
+                    isRecordingChatAudio = true
+                    reviewActionsRow.visibility = View.GONE
+                    recBtn.text = "⏹️ Stop Recording"
+                    audioRecStatusTv.text = "Recording Timer: 0s / 120s"
+                    recordHandler.removeCallbacks(chatAudioTimerRunnable)
+                    recordHandler.postDelayed(chatAudioTimerRunnable, 1000L)
+                } catch (_: Exception) {
+                    Toast.makeText(ctx, "Unable to start audio recording", Toast.LENGTH_SHORT).show()
+                }
+            } else {
+                finishAndReview()
+            }
+        }
+
+        sendRecBtn.setOnClickListener {
+            val fileToSend = activeRecordFile
+            activeRecordFile = null
+            reviewActionsRow.visibility = View.GONE
+            if (fileToSend != null && fileToSend.exists() && fileToSend.length() > 0L) {
+                val durSec = recordingSeconds.coerceAtLeast(1)
+                val now = System.currentTimeMillis()
+                val b64 = Base64.encodeToString(fileToSend.readBytes(), Base64.NO_WRAP)
+                fileToSend.delete()
+
+                val line = "Recording Audio (${durSec}s)"
+                val updated = (chatTv.text.toString() + "\n$riderName ($riderId): $line").trim()
+                chatTv.text = updated
+                prefs.edit().putString("local_chat_$riderId", updated).apply()
+
+                try {
+                    val chatRef = FirebaseDatabase.getInstance().reference
+                        .child("captain_smart_pro")
+                        .child("chats")
+                        .child(riderId)
+                    val key = chatRef.push().key
+                    if (key != null) {
+                        chatRef.child(key).setValue(
+                            mapOf(
+                                "sender" to "$riderName ($riderId)",
+                                "riderId" to riderId,
+                                "message" to line,
+                                "audioB64" to b64,
+                                "photoB64" to "",
+                                "time" to now,
+                                "expiresAt" to (now + TimeUnit.HOURS.toMillis(24))
+                            )
+                        )
+                    }
+                } catch (_: Exception) {
+                }
+                audioRecStatusTv.text = "Sent ${durSec}s audio to Admin."
+                Toast.makeText(ctx, "Audio recording sent to Admin", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        rejectRecBtn.setOnClickListener {
+            activeRecordFile?.delete()
+            activeRecordFile = null
+            recordingSeconds = 0
+            reviewActionsRow.visibility = View.GONE
+            audioRecStatusTv.text = "Recording rejected. Tap 'Recording Audio' to record again."
         }
 
         val photoPreview = ImageView(ctx).apply {
@@ -5336,7 +5445,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         box.addView(chatTv)
         box.addView(msgEt)
         box.addView(audioRecStatusTv)
-        box.addView(holdAudioBtn)
+        box.addView(recBtn)
+        box.addView(reviewActionsRow)
         box.addView(photoPreview)
         box.addView(pickPhotoBtn)
         box.addView(sendBtn)
@@ -5348,6 +5458,12 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             .setOnDismissListener {
                 isRecordingChatAudio = false
                 recordHandler.removeCallbacks(chatAudioTimerRunnable)
+                try {
+                    activeRecorder?.stop()
+                    activeRecorder?.release()
+                } catch (_: Exception) {
+                }
+                activeRecorder = null
             }
             .setNegativeButton(tr("Close", "बंद करें", "বন্ধ কৰক"), null)
             .show()
