@@ -278,6 +278,47 @@ class RideAutoAcceptService : AccessibilityService() {
         return true
     }
 
+    private fun executeAcceptClickOnce(
+        acceptNode: AccessibilityNodeInfo,
+        targetClickableNode: AccessibilityNodeInfo
+    ): Boolean {
+        val gestureSent = tapNodeCenterGesture(targetClickableNode) || tapNodeCenterGesture(acceptNode)
+        val actionClicked = if (!gestureSent) {
+            targetClickableNode.performAction(AccessibilityNodeInfo.ACTION_CLICK) ||
+                (targetClickableNode !== acceptNode && acceptNode.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+        } else {
+            false
+        }
+        return gestureSent || actionClicked
+    }
+
+    private fun schedule190msRetryIfStillPending(
+        acceptNode: AccessibilityNodeInfo,
+        targetClickableNode: AccessibilityNodeInfo,
+        countBeforeClick: Int,
+        prefs: android.content.SharedPreferences
+    ) {
+        scanHandler.postDelayed({
+            try {
+                if (!isAcceptAllowedNow(prefs)) return@postDelayed
+                val curCount = prefs.getInt("auto_accepted_count", 0)
+                if (curCount > countBeforeClick) return@postDelayed
+
+                val retried = executeAcceptClickOnce(acceptNode, targetClickableNode)
+                if (retried) {
+                    lastClickTimestamp = System.currentTimeMillis()
+                    lastAcceptedCountAtClick = curCount
+                    prefs.edit().putInt("auto_accepted_count", curCount + 1).apply()
+                    val soundOn = prefs.getBoolean("sound_tts_on", true)
+                    if (soundOn) {
+                        announceOrderAccepted(prefs.getString("app_lang", "EN") ?: "EN")
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }, 190L)
+    }
+
     private fun tryAcceptRideOnScreen(
         root: AccessibilityNodeInfo?,
         prefs: android.content.SharedPreferences
@@ -286,22 +327,14 @@ class RideAutoAcceptService : AccessibilityService() {
 
         val now = System.currentTimeMillis()
         val currentCount = prefs.getInt("auto_accepted_count", 0)
-        val minGapMs = if (currentCount == lastAcceptedCountAtClick) 200L else 550L
+        val minGapMs = if (currentCount == lastAcceptedCountAtClick) 180L else 550L
         if (now - lastClickTimestamp < minGapMs) return false
 
         val acceptNode = findAcceptNode(root, 0) ?: return false
         if (!matchesActiveRules(root, prefs)) return false
 
         val targetClickableNode = resolveClickableTarget(acceptNode)
-        val gestureSent = tapNodeCenterGesture(targetClickableNode) || tapNodeCenterGesture(acceptNode)
-        val actionClicked = if (!gestureSent) {
-            targetClickableNode.performAction(AccessibilityNodeInfo.ACTION_CLICK) ||
-                (targetClickableNode !== acceptNode && acceptNode.performAction(AccessibilityNodeInfo.ACTION_CLICK))
-        } else {
-            false
-        }
-
-        val clicked = gestureSent || actionClicked
+        val clicked = executeAcceptClickOnce(acceptNode, targetClickableNode)
         if (clicked) {
             lastClickTimestamp = now
             lastAcceptedCountAtClick = currentCount
@@ -312,6 +345,7 @@ class RideAutoAcceptService : AccessibilityService() {
             if (soundOn) {
                 announceOrderAccepted(prefs.getString("app_lang", "EN") ?: "EN")
             }
+            schedule190msRetryIfStillPending(acceptNode, targetClickableNode, currentCount, prefs)
         }
         return clicked
     }
@@ -347,7 +381,7 @@ class RideAutoAcceptService : AccessibilityService() {
     }
 
     private fun findAcceptNode(node: AccessibilityNodeInfo?, depth: Int): AccessibilityNodeInfo? {
-        if (node == null || depth > 10) return null
+        if (node == null || depth > 14) return null
         val txt = node.text?.toString()?.trim()?.lowercase(Locale.US).orEmpty()
         val desc = node.contentDescription?.toString()?.trim()?.lowercase(Locale.US).orEmpty()
         val combined = "$txt $desc".trim()
@@ -373,7 +407,7 @@ class RideAutoAcceptService : AccessibilityService() {
             }
         }
 
-        val count = node.childCount.coerceAtMost(25)
+        val count = node.childCount.coerceAtMost(35)
         for (i in 0 until count) {
             val found = findAcceptNode(node.getChild(i), depth + 1)
             if (found != null) return found
@@ -412,10 +446,10 @@ class RideAutoAcceptService : AccessibilityService() {
     }
 
     private fun collectAllTexts(node: AccessibilityNodeInfo?, out: MutableList<String>, depth: Int) {
-        if (node == null || depth > 10 || out.size > 80) return
+        if (node == null || depth > 14 || out.size > 100) return
         node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
         node.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
-        val count = node.childCount.coerceAtMost(25)
+        val count = node.childCount.coerceAtMost(35)
         for (i in 0 until count) {
             collectAllTexts(node.getChild(i), out, depth + 1)
         }
