@@ -47,7 +47,7 @@
             android:enabled="true"
             android:exported="true"
             android:label="Captain Smart Pro"
-            android:permission="android:permission.BIND_ACCESSIBILITY_SERVICE">
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
             </intent-filter>
