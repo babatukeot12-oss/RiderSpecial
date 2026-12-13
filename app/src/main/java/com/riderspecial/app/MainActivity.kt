@@ -6,6 +6,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -25,10 +26,14 @@ import android.graphics.drawable.GradientDrawable
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.media.AudioManager
+import android.media.MediaPlayer
+import android.media.MediaRecorder
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -43,6 +48,7 @@ import android.text.InputType
 import android.text.TextUtils
 import android.util.Base64
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
@@ -60,6 +66,8 @@ import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.FirebaseDatabase
 import com.google.firebase.database.ValueEventListener
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -117,7 +125,8 @@ class MainActivity : Activity() {
     )
 
     private val currentAppVersionCode = 2
-    private val adminPassport = "dinakeot1990"
+    private var adminPassport = "dinakeot1990"
+    private val wifeSecurityAnswerNormalized = "bobitagowalakeot"
     private var configurableTrialDays = 3L
 
     private var referEarnEnabled = true
@@ -151,11 +160,15 @@ class MainActivity : Activity() {
     private var updateDeadlineMillis = 0L
 
     private var broadcastMessage = ""
+    private var broadcastExpiresAtMs = 0L
     private var customAboutText = ""
     private var customQrTitle = "UPI / Rider Payment QR"
     private var customQrBase64 = ""
     private var sbiUpiId = "9954681428@naviaxis"
     private var payeeName = "Dina Keot"
+
+    private var adminOnlineState = true
+    private var adminCallAvailableState = true
 
     private var updateEnabledFlag = false
     private var updateReleasedAtMillis = 0L
@@ -187,6 +200,11 @@ class MainActivity : Activity() {
     private var riderSubSyncListener: ValueEventListener? = null
     private var isRiderDashboardVisible = false
 
+    private var activeMediaPlayer: MediaPlayer? = null
+    private var activeRecorder: MediaRecorder? = null
+    private var activeRecordFile: File? = null
+    private val recordHandler = Handler(Looper.getMainLooper())
+
     private val gpsListener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
             if (isLocationMocked(location)) return
@@ -216,6 +234,7 @@ class MainActivity : Activity() {
                 }
             }
         }
+
         @Deprecated("Deprecated in Android")
         override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
         override fun onProviderEnabled(provider: String) {}
@@ -254,6 +273,552 @@ class MainActivity : Activity() {
     private val accentTeal = Color.parseColor("#2B2107")
     private val textWhite = Color.parseColor("#FFFBEB")
     private val textMuted = Color.parseColor("#C7B47B")
+
+    private fun normalizeSecurityAnswer(input: String): String {
+        return input.trim()
+            .lowercase(Locale.US)
+            .replace(Regex("[^a-z0-9]"), "")
+    }
+
+    private fun isBroadcastActiveNow(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (broadcastMessage.isBlank()) return false
+        return broadcastExpiresAtMs <= 0L || nowMs < broadcastExpiresAtMs
+    }
+
+    private fun cleanupExpiredTemporaryData(ctx: Context) {
+        val now = System.currentTimeMillis()
+        val maxAgeMs = TimeUnit.HOURS.toMillis(24)
+        val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+
+        if (broadcastExpiresAtMs > 0L && now >= broadcastExpiresAtMs) {
+            broadcastMessage = ""
+            broadcastExpiresAtMs = 0L
+            prefs.edit()
+                .remove("broadcast_msg")
+                .remove("broadcast_expires_at")
+                .apply()
+        }
+
+        try {
+            val chatsRef = FirebaseDatabase.getInstance().reference
+                .child("captain_smart_pro")
+                .child("chats")
+            chatsRef.get().addOnSuccessListener { ridersSnap ->
+                for (riderNode in ridersSnap.children) {
+                    val rKey = riderNode.key ?: continue
+                    for (msgNode in riderNode.children) {
+                        val msgKey = msgNode.key ?: continue
+                        val tMs = msgNode.child("time").getValue(Long::class.java) ?: 0L
+                        val expMs = msgNode.child("expiresAt").getValue(Long::class.java) ?: 0L
+                        val expired = (expMs > 0L && now >= expMs) || (tMs > 0L && (now - tMs) >= maxAgeMs)
+                        if (expired) {
+                            chatsRef.child(rKey).child(msgKey).removeValue()
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        try {
+            ctx.cacheDir.listFiles()?.forEach { f ->
+                if (f.isFile && (now - f.lastModified()) >= maxAgeMs) {
+                    f.delete()
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun saveBitmapToGalleryFile(ctx: Context, bitmap: Bitmap, fileName: String): Boolean {
+        return try {
+            val contentValues = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/CaptainSmartPro")
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+            }
+            val resolver = ctx.contentResolver
+            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues) ?: return false
+            resolver.openOutputStream(uri).use { stream ->
+                if (stream == null) return false
+                if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 92, stream)) return false
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                contentValues.clear()
+                contentValues.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                resolver.update(uri, contentValues, null, null)
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun playBase64AudioClip(ctx: Context, audioB64: String) {
+        try {
+            stopActiveMedia()
+            val bytes = Base64.decode(audioB64, Base64.DEFAULT)
+            val tempFile = File(ctx.cacheDir, "voice_${System.currentTimeMillis()}.m4a")
+            tempFile.writeBytes(bytes)
+            val mp = MediaPlayer().apply {
+                @Suppress("DEPRECATION")
+                setAudioStreamType(AudioManager.STREAM_MUSIC)
+                setDataSource(tempFile.absolutePath)
+                setOnCompletionListener {
+                    stopActiveMedia()
+                    tempFile.delete()
+                }
+                prepare()
+                start()
+            }
+            activeMediaPlayer = mp
+            Toast.makeText(ctx, "Playing audio message...", Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {
+            Toast.makeText(ctx, "Unable to play audio right now", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun stopActiveMedia() {
+        try {
+            activeMediaPlayer?.stop()
+            activeMediaPlayer?.release()
+        } catch (_: Exception) {
+        }
+        activeMediaPlayer = null
+    }
+
+    private fun updateAdminPresenceAndCallState(ctx: Context, online: Boolean, callOn: Boolean) {
+        adminOnlineState = online
+        adminCallAvailableState = callOn
+        ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("admin_online_state", online)
+            .putBoolean("admin_call_on", callOn)
+            .apply()
+        try {
+            FirebaseDatabase.getInstance().reference
+                .child("captain_smart_pro")
+                .child("config")
+                .updateChildren(
+                    mapOf(
+                        "adminOnline" to online,
+                        "adminCallOn" to callOn,
+                        "adminStatusUpdatedAt" to System.currentTimeMillis()
+                    )
+                )
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun open3dCallSessionDialog(
+        ctx: Context,
+        titleText: String,
+        subtitleText: String,
+        showAcceptReject: Boolean,
+        isIncomingFromAdmin: Boolean = false,
+        callNodePath: String? = null
+    ) {
+        val scroll = ScrollView(ctx).apply {
+            setBackgroundColor(bgDark)
+            setPadding(18, 16, 18, 22)
+        }
+        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+
+        val card3d = makeCard(ctx, accentBlue, accentGold).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        card3d.addView(TextView(ctx).apply {
+            text = "🎙️ 3D / 4D LIVE CALL"
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(accentGold)
+            gravity = Gravity.CENTER
+        })
+        card3d.addView(TextView(ctx).apply {
+            text = titleText
+            textSize = 18f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(textWhite)
+            gravity = Gravity.CENTER
+            setPadding(0, 6, 0, 4)
+        })
+        val statusTv = TextView(ctx).apply {
+            text = subtitleText
+            textSize = 13f
+            setTextColor(accentGreenBright)
+            gravity = Gravity.CENTER
+            setPadding(0, 2, 0, 12)
+        }
+        card3d.addView(statusTv)
+
+        val builder = AlertDialog.Builder(ctx)
+            .setView(scroll)
+            .setCancelable(!showAcceptReject)
+
+        val btnRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+
+        val acceptBtn = makeStyledButton(ctx, "✅ ACCEPT", accentGreen).apply {
+            textSize = 12f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                rightMargin = 6
+            }
+        }
+        val rejectBtn = makeStyledButton(ctx, "❌ REJECT", accentRed).apply {
+            textSize = 12f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                leftMargin = 6
+            }
+        }
+
+        val dialog = builder.create()
+
+        acceptBtn.setOnClickListener {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != 0
+            ) {
+                requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), reqAudioPerm)
+            }
+            try {
+                val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                am?.mode = AudioManager.MODE_IN_COMMUNICATION
+                am?.isSpeakerphoneOn = true
+            } catch (_: Exception) {
+            }
+            if (!callNodePath.isNullOrBlank()) {
+                try {
+                    FirebaseDatabase.getInstance().reference.child(callNodePath).updateChildren(
+                        mapOf("status" to "ACCEPTED", "answeredAt" to System.currentTimeMillis())
+                    )
+                } catch (_: Exception) {
+                }
+            }
+            statusTv.text = if (isIncomingFromAdmin) {
+                "🔊 Connected • Live Voice Audio Active"
+            } else {
+                "🔊 Call Connected • Live Voice Session Active"
+            }
+            acceptBtn.visibility = View.GONE
+            rejectBtn.text = "📵 END CALL"
+        }
+
+        rejectBtn.setOnClickListener {
+            try {
+                val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                am?.mode = AudioManager.MODE_NORMAL
+                am?.isSpeakerphoneOn = false
+            } catch (_: Exception) {
+            }
+            if (!callNodePath.isNullOrBlank()) {
+                try {
+                    FirebaseDatabase.getInstance().reference.child(callNodePath).updateChildren(
+                        mapOf("status" to "REJECTED", "endedAt" to System.currentTimeMillis())
+                    )
+                } catch (_: Exception) {
+                }
+            }
+            try {
+                if (dialog.isShowing) dialog.dismiss()
+            } catch (_: Exception) {
+            }
+        }
+
+        if (showAcceptReject) {
+            btnRow.addView(acceptBtn)
+            btnRow.addView(rejectBtn)
+        } else {
+            btnRow.addView(makeStyledButton(ctx, "📵 HANG UP", accentRed).apply {
+                textSize = 12f
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+                setOnClickListener {
+                    try {
+                        val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                        am?.mode = AudioManager.MODE_NORMAL
+                    } catch (_: Exception) {
+                    }
+                    if (!callNodePath.isNullOrBlank()) {
+                        try {
+                            FirebaseDatabase.getInstance().reference.child(callNodePath).updateChildren(
+                                mapOf("status" to "ENDED", "endedAt" to System.currentTimeMillis())
+                            )
+                        } catch (_: Exception) {
+                        }
+                    }
+                    dialog.dismiss()
+                }
+            })
+        }
+
+        card3d.addView(btnRow)
+        col.addView(card3d)
+        scroll.addView(col)
+        dialog.show()
+    }
+
+    private fun openRiderAdminCallDialog(ctx: Context, riderId: String, riderName: String) {
+        val cleanId = cleanRiderId(riderId)
+        val isAvailable = adminOnlineState && adminCallAvailableState
+
+        if (!isAvailable) {
+            var recordingSeconds = 0
+            var isRecordingNow = false
+
+            val scroll = ScrollView(ctx).apply {
+                setBackgroundColor(bgDark)
+                setPadding(18, 16, 18, 22)
+            }
+            val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+            val offlineCard = makeCard(ctx, cardDark, accentRed)
+            offlineCard.addView(TextView(ctx).apply {
+                text = "⚫ Admin Offline / Call OFF"
+                textSize = 16f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#F87171"))
+            })
+            offlineCard.addView(TextView(ctx).apply {
+                text = "एडमिन अभी ऑफ़लाइन हैं, कृपया थोड़ी देर बाद जब एडमिन ऑनलाइन हों तब कॉल करें। या नीचे 2 मिनट तक का ऑडियो मैसेज भेजें।"
+                textSize = 13f
+                setTextColor(textWhite)
+                setPadding(0, 6, 0, 12)
+            })
+
+            val recStatusTv = TextView(ctx).apply {
+                text = "Hold button below to record up to 2:00 (120s)"
+                textSize = 12f
+                setTextColor(accentGold)
+                setPadding(0, 0, 0, 8)
+            }
+
+            val holdRecordBtn = makeStyledButton(ctx, "🎙️ HOLD TO RECORD (MAX 2 MIN)", accentBlue).apply {
+                textSize = 12f
+            }
+
+            val stopTimerRunnable = object : Runnable {
+                override fun run() {
+                    if (!isRecordingNow) return
+                    recordingSeconds++
+                    recStatusTv.text = "Recording... ${recordingSeconds}s / 120s"
+                    if (recordingSeconds >= 120) {
+                        holdRecordBtn.dispatchTouchEvent(
+                            MotionEvent.obtain(
+                                System.currentTimeMillis(),
+                                System.currentTimeMillis(),
+                                MotionEvent.ACTION_UP,
+                                0f,
+                                0f,
+                                0
+                            )
+                        )
+                    } else {
+                        recordHandler.postDelayed(this, 1000L)
+                    }
+                }
+            }
+
+            holdRecordBtn.setOnTouchListener { _, event ->
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                            ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != 0
+                        ) {
+                            requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), reqAudioPerm)
+                            return@setOnTouchListener true
+                        }
+                        try {
+                            val outFile = File(ctx.cacheDir, "rider_msg_${cleanId}_${System.currentTimeMillis()}.m4a")
+                            val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                MediaRecorder(ctx)
+                            } else {
+                                @Suppress("DEPRECATION")
+                                MediaRecorder()
+                            }.apply {
+                                setAudioSource(MediaRecorder.AudioSource.MIC)
+                                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                                setMaxDuration(120_000)
+                                setOutputFile(outFile.absolutePath)
+                                prepare()
+                                start()
+                            }
+                            activeRecorder = recorder
+                            activeRecordFile = outFile
+                            recordingSeconds = 0
+                            isRecordingNow = true
+                            recordHandler.removeCallbacks(stopTimerRunnable)
+                            recordHandler.postDelayed(stopTimerRunnable, 1000L)
+                        } catch (_: Exception) {
+                            Toast.makeText(ctx, "Unable to start mic recording", Toast.LENGTH_SHORT).show()
+                        }
+                        true
+                    }
+
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        if (!isRecordingNow) return@setOnTouchListener true
+                        isRecordingNow = false
+                        recordHandler.removeCallbacks(stopTimerRunnable)
+                        val fileToSend = activeRecordFile
+                        activeRecordFile = null
+                        try {
+                            activeRecorder?.stop()
+                            activeRecorder?.release()
+                        } catch (_: Exception) {
+                        }
+                        activeRecorder = null
+
+                        if (fileToSend != null && fileToSend.exists() && fileToSend.length() > 0L) {
+                            val now = System.currentTimeMillis()
+                            val b64 = Base64.encodeToString(fileToSend.readBytes(), Base64.NO_WRAP)
+                            fileToSend.delete()
+                            try {
+                                val chatRef = FirebaseDatabase.getInstance().reference
+                                    .child("captain_smart_pro")
+                                    .child("chats")
+                                    .child(cleanId)
+                                val key = chatRef.push().key
+                                if (key != null) {
+                                    chatRef.child(key).setValue(
+                                        mapOf(
+                                            "sender" to "$riderName ($cleanId)",
+                                            "riderId" to cleanId,
+                                            "message" to "Voice message (${recordingSeconds.coerceAtLeast(1)}s)",
+                                            "audioB64" to b64,
+                                            "photoB64" to "",
+                                            "time" to now,
+                                            "expiresAt" to (now + TimeUnit.HOURS.toMillis(24))
+                                        )
+                                    )
+                                }
+                            } catch (_: Exception) {
+                            }
+                            recStatusTv.text = "Sent ${recordingSeconds.coerceAtLeast(1)}s audio to Admin."
+                            Toast.makeText(ctx, "2-min voice note sent to Admin", Toast.LENGTH_SHORT).show()
+                        }
+                        true
+                    }
+
+                    else -> false
+                }
+            }
+
+            offlineCard.addView(recStatusTv)
+            offlineCard.addView(holdRecordBtn)
+            col.addView(offlineCard)
+            scroll.addView(col)
+            AlertDialog.Builder(ctx)
+                .setView(scroll)
+                .setOnDismissListener {
+                    recordHandler.removeCallbacks(stopTimerRunnable)
+                }
+                .setNegativeButton(tr("Close", "बंद करें", "বন্ধ কৰক"), null)
+                .show()
+            return
+        }
+
+        val now = System.currentTimeMillis()
+        val callPath = "captain_smart_pro/calls/admin_live"
+        try {
+            FirebaseDatabase.getInstance().reference.child(callPath).setValue(
+                mapOf(
+                    "callerRole" to "RIDER",
+                    "riderId" to cleanId,
+                    "riderName" to riderName,
+                    "status" to "RINGING",
+                    "time" to now,
+                    "expiresAt" to (now + TimeUnit.HOURS.toMillis(3))
+                )
+            )
+        } catch (_: Exception) {
+        }
+
+        open3dCallSessionDialog(
+            ctx = ctx,
+            titleText = "Admin Live Line",
+            subtitleText = "Calling Admin • Private Number Hidden • Accept / Reject Ready",
+            showAcceptReject = true,
+            isIncomingFromAdmin = false,
+            callNodePath = callPath
+        )
+    }
+
+    private fun openAdminAllRidersBroadcastDialog(ctx: Context) {
+        val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+        val box = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(28, 22, 28, 18)
+        }
+        box.addView(TextView(ctx).apply {
+            text = "सभी राइडर्स को एक साथ मैसेज भेजें (30 मिनट वैलिड, एडिट करने पर तुरंत अपडेट होगा):"
+            textSize = 12f
+            setPadding(0, 0, 0, 8)
+        })
+        val msgEt = EditText(ctx).apply {
+            setText(if (isBroadcastActiveNow()) broadcastMessage else "")
+            hint = "Write message for all riders..."
+            minLines = 4
+            gravity = Gravity.TOP or Gravity.START
+        }
+        box.addView(msgEt)
+
+        AlertDialog.Builder(ctx)
+            .setTitle("📢 All Riders Message (30m)")
+            .setView(box)
+            .setPositiveButton("Send / Update (30m)") { _, _ ->
+                val textVal = msgEt.text.toString().trim()
+                val now = System.currentTimeMillis()
+                val expAt = if (textVal.isEmpty()) 0L else (now + TimeUnit.MINUTES.toMillis(30))
+                broadcastMessage = textVal
+                broadcastExpiresAtMs = expAt
+                prefs.edit()
+                    .putString("broadcast_msg", textVal)
+                    .putLong("broadcast_expires_at", expAt)
+                    .apply()
+                try {
+                    FirebaseDatabase.getInstance().reference
+                        .child("captain_smart_pro")
+                        .child("config")
+                        .updateChildren(
+                            mapOf(
+                                "broadcast" to textVal,
+                                "broadcastExpiresAt" to expAt,
+                                "broadcastUpdatedAt" to now
+                            )
+                        )
+                } catch (_: Exception) {
+                }
+                Toast.makeText(ctx, "Broadcast active for 30 minutes", Toast.LENGTH_SHORT).show()
+            }
+            .setNeutralButton("Remove Now") { _, _ ->
+                broadcastMessage = ""
+                broadcastExpiresAtMs = 0L
+                prefs.edit()
+                    .remove("broadcast_msg")
+                    .remove("broadcast_expires_at")
+                    .apply()
+                try {
+                    FirebaseDatabase.getInstance().reference
+                        .child("captain_smart_pro")
+                        .child("config")
+                        .updateChildren(
+                            mapOf(
+                                "broadcast" to "",
+                                "broadcastExpiresAt" to 0L
+                            )
+                        )
+                } catch (_: Exception) {
+                }
+                Toast.makeText(ctx, "Broadcast removed for all riders", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
 
     private fun todayKey(): String {
         return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
@@ -378,11 +943,14 @@ class MainActivity : Activity() {
 
         val ctx: Context = this
         syncTodayStatsInPrefs(ctx)
+        cleanupExpiredTemporaryData(ctx)
         createChatNotificationChannel(ctx)
         startRiderMessageWatcher(ctx)
 
         val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
         selectedLang = prefs.getString("app_lang", "EN") ?: "EN"
+        adminOnlineState = prefs.getBoolean("admin_online_state", true)
+        adminCallAvailableState = prefs.getBoolean("admin_call_on", true)
 
         tts = TextToSpeech(ctx) { status ->
             if (status == TextToSpeech.SUCCESS) {
@@ -396,6 +964,7 @@ class MainActivity : Activity() {
                             runOnUiThread { cb() }
                         }
                     }
+
                     @Deprecated("Deprecated in Java")
                     override fun onError(utteranceId: String?) {
                         val cb = onNextTtsDone
@@ -418,6 +987,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         syncTodayStatsInPrefs(this)
+        cleanupExpiredTemporaryData(this)
         onResumeRefreshCallback?.invoke()
     }
 
@@ -534,10 +1104,10 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 "csp_rider_chat",
-                "Rider Chat Alerts",
+                "Rider Chat & Call Alerts",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Alerts when a rider sends a message or photo"
+                description = "Alerts when a rider sends a message, audio, or call"
             }
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.createNotificationChannel(channel)
@@ -574,9 +1144,11 @@ class MainActivity : Activity() {
                     override fun onChildAdded(riderSnap: DataSnapshot, previousChildName: String?) {
                         attachSingleRiderChatListener(ctx, riderSnap.key ?: return, startTime)
                     }
+
                     override fun onChildChanged(riderSnap: DataSnapshot, previousChildName: String?) {
                         attachSingleRiderChatListener(ctx, riderSnap.key ?: return, startTime)
                     }
+
                     override fun onChildRemoved(snapshot: DataSnapshot) {}
                     override fun onChildMoved(snapshot: DataSnapshot, previousChildName: String?) {}
                     override fun onCancelled(error: DatabaseError) {}
@@ -603,7 +1175,9 @@ class MainActivity : Activity() {
                         lastNotifiedMsgKey = key
                         val message = msgSnap.child("message").getValue(String::class.java).orEmpty()
                         val hasPhoto = !(msgSnap.child("photoB64").getValue(String::class.java).isNullOrBlank())
+                        val hasAudio = !(msgSnap.child("audioB64").getValue(String::class.java).isNullOrBlank())
                         val preview = when {
+                            hasAudio -> message.ifBlank { "Voice message" }
                             message.isNotBlank() && hasPhoto -> "$message [Photo]"
                             hasPhoto -> "Photo bheja hai"
                             else -> message
@@ -611,6 +1185,7 @@ class MainActivity : Activity() {
                         showRiderMessageNotification(ctx, "Rider Message: $sender ($riderId)", preview)
                         Toast.makeText(ctx, "$sender: $preview", Toast.LENGTH_LONG).show()
                     }
+
                     override fun onChildChanged(snapshot: DataSnapshot, previousChildName: String?) {}
                     override fun onChildRemoved(snapshot: DataSnapshot) {}
                     override fun onChildMoved(snapshot: DataSnapshot, previousChildName: String?) {}
@@ -2222,7 +2797,20 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 }
             }
 
+            val downloadBtn = makeStyledButton(ctx, "⬇️ Download Photo", accentGreen).apply {
+                textSize = 12f
+                setOnClickListener {
+                    val saved = saveBitmapToGalleryFile(ctx, bmp, "CaptainSmartPro_${System.currentTimeMillis()}.jpg")
+                    Toast.makeText(
+                        ctx,
+                        if (saved) "Photo saved to Gallery (CaptainSmartPro)" else "Could not save photo",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+
             box.addView(bigView)
+            box.addView(downloadBtn)
             scroll.addView(box)
 
             AlertDialog.Builder(ctx)
@@ -2484,6 +3072,11 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         updateDeadlineMillis = prefs.getLong("upd_deadline", 0L)
 
         broadcastMessage = prefs.getString("broadcast_msg", "") ?: ""
+        broadcastExpiresAtMs = prefs.getLong("broadcast_expires_at", 0L)
+        if (!isBroadcastActiveNow(nowMillis)) {
+            broadcastMessage = ""
+            broadcastExpiresAtMs = 0L
+        }
         customAboutText = prefs.getString("custom_about_text", "") ?: ""
         customQrTitle = prefs.getString("custom_qr_title", "UPI / Rider Payment QR") ?: "UPI / Rider Payment QR"
         customQrBase64 = prefs.getString("custom_qr_b64", "") ?: ""
@@ -2607,6 +3200,14 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             }
 
             rootRef.child("config").get().addOnSuccessListener { snap ->
+                val dbPass = snap.child("adminPassport").getValue(String::class.java)
+                if (!dbPass.isNullOrBlank()) adminPassport = dbPass
+
+                val dbAdmOnline = snap.child("adminOnline").getValue(Boolean::class.java)
+                if (dbAdmOnline != null) adminOnlineState = dbAdmOnline
+                val dbAdmCall = snap.child("adminCallOn").getValue(Boolean::class.java)
+                if (dbAdmCall != null) adminCallAvailableState = dbAdmCall
+
                 val dbTrial = snap.child("trialDays").getValue(Long::class.java)
                 if (dbTrial != null && dbTrial >= 0L) {
                     configurableTrialDays = dbTrial
@@ -2637,6 +3238,11 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 updateDeadlineMillis = snap.child("updDeadline").getValue(Long::class.java) ?: updateDeadlineMillis
 
                 broadcastMessage = snap.child("broadcast").getValue(String::class.java) ?: broadcastMessage
+                broadcastExpiresAtMs = snap.child("broadcastExpiresAt").getValue(Long::class.java) ?: broadcastExpiresAtMs
+                if (!isBroadcastActiveNow()) {
+                    broadcastMessage = ""
+                    broadcastExpiresAtMs = 0L
+                }
                 val dbAbout = snap.child("aboutText").getValue(String::class.java)
                 if (!dbAbout.isNullOrBlank()) customAboutText = dbAbout
                 customQrTitle = snap.child("qrTitle").getValue(String::class.java) ?: customQrTitle
@@ -2651,6 +3257,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 if (dbUpdDelay != null && dbUpdDelay >= 0L) updateDelayHours = dbUpdDelay
 
                 prefs.edit()
+                    .putBoolean("admin_online_state", adminOnlineState)
+                    .putBoolean("admin_call_on", adminCallAvailableState)
                     .putBoolean("ref_earn_enabled", referEarnEnabled)
                     .putLong("ref_referrer_days", referrerBonusDays)
                     .putLong("ref_new_rider_days", newRiderBonusDays)
@@ -2669,6 +3277,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     .putInt("req_min_ver", requiredMinVersionCode)
                     .putLong("upd_deadline", updateDeadlineMillis)
                     .putString("broadcast_msg", broadcastMessage)
+                    .putLong("broadcast_expires_at", broadcastExpiresAtMs)
                     .putString("custom_about_text", customAboutText)
                     .putString("custom_qr_title", customQrTitle)
                     .putString("custom_qr_b64", customQrBase64)
@@ -2763,6 +3372,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 wordCountTv.text = tr("Words: $words / 200", "शब्द: $words / 200", "শব্দ: $words / 200")
                 wordCountTv.setTextColor(if (words > 200) Color.parseColor("#F87171") else accentGold)
             }
+
             override fun afterTextChanged(s: android.text.Editable?) {}
         })
 
@@ -3060,7 +3670,45 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         setContentView(scroll)
     }
 
+    private fun promptWifeSecurityQuestion(ctx: Context, targetRiderId: String, currentHwId: String) {
+        val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+        val box = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(28, 22, 28, 18)
+        }
+        box.addView(TextView(ctx).apply {
+            text = "What is your wife name?"
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, 0, 0, 8)
+        })
+        val ansEt = EditText(ctx).apply {
+            hint = "Enter answer..."
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+        }
+        box.addView(ansEt)
+
+        AlertDialog.Builder(ctx)
+            .setTitle("🔐 New Device Security Check")
+            .setView(box)
+            .setPositiveButton("Verify") { _, _ ->
+                val enteredNorm = normalizeSecurityAnswer(ansEt.text.toString())
+                if (enteredNorm == wifeSecurityAnswerNormalized) {
+                    prefs.edit().putString("verified_admin_hw_id", currentHwId).apply()
+                    showAdminDashboardScreen(ctx, cleanRiderId(targetRiderId))
+                } else {
+                    Toast.makeText(ctx, tr("Invalid Answer", "गलत उत्तर", "ভুল উত্তৰ"), Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun promptAdminPassport(ctx: Context, targetRiderId: String) {
+        val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+        val currentHwId = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown_device"
+        val verifiedHwId = prefs.getString("verified_admin_hw_id", "") ?: ""
+
         val passEt = EditText(ctx).apply {
             hint = "Enter Admin Passport"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -3071,7 +3719,11 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             .setView(passEt)
             .setPositiveButton("Unlock") { _, _ ->
                 if (passEt.text.toString() == adminPassport) {
-                    showAdminDashboardScreen(ctx, cleanRiderId(targetRiderId))
+                    if (verifiedHwId.isBlank() || verifiedHwId != currentHwId) {
+                        promptWifeSecurityQuestion(ctx, targetRiderId, currentHwId)
+                    } else {
+                        showAdminDashboardScreen(ctx, cleanRiderId(targetRiderId))
+                    }
                 } else {
                     Toast.makeText(ctx, tr("Invalid Passport", "गलत पासवर्ड", "ভুল পাছৱৰ্ড"), Toast.LENGTH_SHORT).show()
                 }
@@ -3132,6 +3784,31 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             setTextColor(textMuted)
         })
 
+        val callSwitchBtn = Button(ctx).apply {
+            text = if (adminCallAvailableState) "📞 CALL ON" else "📵 CALL OFF"
+            textSize = 10f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(if (adminCallAvailableState) Color.BLACK else textWhite)
+            background = make3dPill(if (adminCallAvailableState) accentGold else accentRed, accentGold, 10f)
+            setPadding(10, 6, 10, 6)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { rightMargin = 8 }
+            setOnClickListener {
+                val nextCall = !adminCallAvailableState
+                updateAdminPresenceAndCallState(ctx, online = true, callOn = nextCall)
+                text = if (nextCall) "📞 CALL ON" else "📵 CALL OFF"
+                setTextColor(if (nextCall) Color.BLACK else textWhite)
+                background = make3dPill(if (nextCall) accentGold else accentRed, accentGold, 10f)
+                Toast.makeText(
+                    ctx,
+                    if (nextCall) "Admin Call ON" else "Admin Call OFF (Riders get offline msg + 2m audio)",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+
         val adminDotsBtn = Button(ctx).apply {
             text = "⋮"
             textSize = 18f
@@ -3143,6 +3820,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
         topBar.addView(adminLeftBtn)
         topBar.addView(brandCol)
+        topBar.addView(callSwitchBtn)
         topBar.addView(adminDotsBtn)
         root.addView(topBar)
 
@@ -3276,12 +3954,16 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
         val msgCard = makeCard(ctx, cardDark, borderSlate)
         msgCard.addView(TextView(ctx).apply {
-            text = "📢 Send Message to All Riders"
+            text = "📢 Send Message to All Riders (30m)"
             textSize = 15f
             setTypeface(null, Typeface.BOLD)
             setTextColor(textWhite)
         })
-        val broadcastInputEt = makeStyledInput(ctx, broadcastMessage, "Type your message here...")
+        val broadcastInputEt = makeStyledInput(
+            ctx,
+            if (isBroadcastActiveNow()) broadcastMessage else "",
+            "Type your message here..."
+        )
         msgCard.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, 8) })
         msgCard.addView(broadcastInputEt)
         msgCard.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, 10) })
@@ -3294,17 +3976,28 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             }
             setOnClickListener {
                 val msg = broadcastInputEt.text.toString().trim()
+                val now = System.currentTimeMillis()
+                val expAt = if (msg.isEmpty()) 0L else (now + TimeUnit.MINUTES.toMillis(30))
                 broadcastMessage = msg
-                prefs.edit().putString("broadcast_msg", msg).apply()
+                broadcastExpiresAtMs = expAt
+                prefs.edit()
+                    .putString("broadcast_msg", msg)
+                    .putLong("broadcast_expires_at", expAt)
+                    .apply()
                 try {
                     FirebaseDatabase.getInstance().reference
                         .child("captain_smart_pro")
                         .child("config")
-                        .child("broadcast")
-                        .setValue(msg)
+                        .updateChildren(
+                            mapOf(
+                                "broadcast" to msg,
+                                "broadcastExpiresAt" to expAt,
+                                "broadcastUpdatedAt" to now
+                            )
+                        )
                 } catch (_: Exception) {
                 }
-                Toast.makeText(ctx, "Message sent to all riders", Toast.LENGTH_SHORT).show()
+                Toast.makeText(ctx, "Message sent to all riders (30m valid)", Toast.LENGTH_SHORT).show()
             }
         })
         msgBtnRow.addView(makeStyledButton(ctx, "👥 All Riders", accentPurple).apply {
@@ -3375,6 +4068,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                             refreshAdminSummaryText()
                         }
                     }
+
                     override fun onCancelled(error: DatabaseError) {}
                 })
 
@@ -3384,6 +4078,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                         dbConfigRides = snapshot.getValue(Int::class.java) ?: 0
                         recomputeAdminMetrics()
                     }
+
                     override fun onCancelled(error: DatabaseError) {}
                 })
 
@@ -3393,6 +4088,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                         dbConfigTodayRides = snapshot.getValue(Int::class.java) ?: 0
                         recomputeAdminMetrics()
                     }
+
                     override fun onCancelled(error: DatabaseError) {}
                 })
 
@@ -3424,6 +4120,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                         dbRidersTodaySum = todaySum
                         recomputeAdminMetrics()
                     }
+
                     override fun onCancelled(error: DatabaseError) {}
                 })
 
@@ -3446,6 +4143,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                         }
                         refreshPendingPaymentAlertsUi(pendingList)
                     }
+
                     override fun onCancelled(error: DatabaseError) {}
                 })
         } catch (_: Exception) {
@@ -3458,6 +4156,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         val mTrial = "⏳ Free Trial Days"
         val mAboutEdit = "✏️ Edit About Text"
         val mChat = "💬 Rider Chat & Voice Listen"
+        val mAllMsg = "📢 All Riders Message (30m)"
         val mBlock = "🛡️ Block / Unblock Rider"
         val mQrLinks = "📱 QR Code & Social Links"
         val mFresh = "🔄 Reset Login (Fresh Account)"
@@ -3472,6 +4171,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             popup.menu.add(mTrial)
             popup.menu.add(mAboutEdit)
             popup.menu.add(mChat)
+            popup.menu.add(mAllMsg)
             popup.menu.add(mBlock)
             popup.menu.add(mQrLinks)
             popup.menu.add(mFresh)
@@ -3485,6 +4185,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     mTrial -> openTrialManagerDialog(ctx, defaultRiderId)
                     mAboutEdit -> openAdminAboutEditorDialog(ctx)
                     mChat -> openAdminRiderChatDialog(ctx, defaultRiderId)
+                    mAllMsg -> openAdminAllRidersBroadcastDialog(ctx)
                     mBlock -> openBlockRiderDialog(ctx, defaultRiderId)
                     mQrLinks -> openAdminQrAndLinksDialog(ctx)
                     mFresh -> confirmFreshAccountReset(ctx, hwId)
@@ -3535,7 +4236,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         }
 
         val options = arrayOf(
-            "📞 Call Rider (${entry.mobile})",
+            "🎙️ Online Call Rider (${entry.mobile})",
+            "📞 Phone Dial (${entry.mobile})",
             "💬 Chat & Voice Listen",
             "📍 Open Live Location on Map",
             "💳 Subscription Days (+/-) [Left: ${entry.remainingDays}d]",
@@ -3548,12 +4250,37 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             .setItems(options) { _, which ->
                 when (which) {
                     0 -> {
+                        val now = System.currentTimeMillis()
+                        val path = "captain_smart_pro/calls/rider_${entry.rId}"
+                        try {
+                            FirebaseDatabase.getInstance().reference.child(path).setValue(
+                                mapOf(
+                                    "callerRole" to "ADMIN",
+                                    "riderId" to entry.rId,
+                                    "riderName" to entry.name,
+                                    "status" to "RINGING",
+                                    "time" to now,
+                                    "expiresAt" to (now + TimeUnit.HOURS.toMillis(3))
+                                )
+                            )
+                        } catch (_: Exception) {
+                        }
+                        open3dCallSessionDialog(
+                            ctx = ctx,
+                            titleText = "${entry.name} (${entry.mobile})",
+                            subtitleText = "Online Call Sent • Rider can Accept or Reject • 3h Alert Saved",
+                            showAcceptReject = true,
+                            isIncomingFromAdmin = false,
+                            callNodePath = path
+                        )
+                    }
+                    1 -> {
                         if (entry.mobile.isNotBlank()) {
                             ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${entry.mobile}")))
                         }
                     }
-                    1 -> openAdminRiderChatDialog(ctx, entry.rId)
-                    2 -> {
+                    2 -> openAdminRiderChatDialog(ctx, entry.rId)
+                    3 -> {
                         if (hasCoords) {
                             val label = Uri.encode("${entry.name} ($vLabel)")
                             val geoUri = Uri.parse("geo:${entry.lat},${entry.lng}?q=${entry.lat},${entry.lng}($label)")
@@ -3566,9 +4293,9 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                             Toast.makeText(ctx, "Rider location not available right now", Toast.LENGTH_SHORT).show()
                         }
                     }
-                    3 -> openSubscriptionManagerDialog(ctx, entry.rId)
-                    4 -> openBlockRiderDialog(ctx, entry.rId)
-                    5 -> {
+                    4 -> openSubscriptionManagerDialog(ctx, entry.rId)
+                    5 -> openBlockRiderDialog(ctx, entry.rId)
+                    6 -> {
                         AlertDialog.Builder(ctx)
                             .setTitle("🗑️ Delete Rider")
                             .setMessage("Delete ${entry.name} (${entry.mobile})? They can create a fresh account with the same number.")
@@ -3891,6 +4618,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 renderEntries(s?.toString() ?: "")
             }
+
             override fun afterTextChanged(s: android.text.Editable?) {}
         })
 
@@ -4032,7 +4760,24 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         }
         val msgEt = EditText(ctx).apply { hint = "Reply to rider..." }
         val sendBtn = Button(ctx).apply { text = "Send Reply" }
-        val callBtn = Button(ctx).apply { text = "📞 Call Rider" }
+        val callBtn = Button(ctx).apply { text = "📞 Phone Call" }
+        val onlineCallBtn = Button(ctx).apply { text = "🎙️ Online Call Rider" }
+
+        val callActionsRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = 8 }
+        }
+        callBtn.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            rightMargin = 6
+        }
+        onlineCallBtn.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            leftMargin = 6
+        }
+        callActionsRow.addView(callBtn)
+        callActionsRow.addView(onlineCallBtn)
 
         var activeListener: ValueEventListener? = null
         var activeRefPath: String? = null
@@ -4052,32 +4797,48 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 val listener = object : ValueEventListener {
                     override fun onDataChange(snap: DataSnapshot) {
                         messagesBox.removeAllViews()
+                        val now = System.currentTimeMillis()
                         for (item in snap.children) {
+                            val msgKey = item.key ?: continue
+                            val tMs = item.child("time").getValue(Long::class.java) ?: 0L
+                            if (tMs > 0L && (now - tMs) >= TimeUnit.HOURS.toMillis(24)) {
+                                dbRef.child(msgKey).removeValue()
+                                continue
+                            }
                             val sender = item.child("sender").getValue(String::class.java) ?: "User"
                             val text = item.child("message").getValue(String::class.java) ?: ""
                             val photoB64 = item.child("photoB64").getValue(String::class.java) ?: ""
-                            if (text.isNotBlank()) {
+                            val audioB64 = item.child("audioB64").getValue(String::class.java) ?: ""
+                            if (text.isNotBlank() || audioB64.isNotBlank()) {
                                 val msgRow = LinearLayout(ctx).apply {
                                     orientation = LinearLayout.HORIZONTAL
                                     gravity = Gravity.CENTER_VERTICAL
                                     setPadding(0, 4, 0, 4)
                                 }
                                 val msgTv = TextView(ctx).apply {
-                                    this.text = "$sender: $text"
+                                    this.text = "$sender: ${text.ifBlank { "Audio Message" }}"
                                     textSize = 13f
                                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                                 }
-                                val speakMsgBtn = Button(ctx).apply {
-                                    this.text = "🔊 Listen"
-                                    textSize = 11f
-                                    setPadding(12, 4, 12, 4)
-                                    setOnClickListener {
-                                        applyTtsLanguageAndSoftVoice()
-                                        speakText(ctx, true, text)
-                                    }
-                                }
                                 msgRow.addView(msgTv)
-                                if (!sender.startsWith("Admin")) {
+                                if (audioB64.isNotBlank()) {
+                                    val playAudioBtn = Button(ctx).apply {
+                                        this.text = "▶ Audio"
+                                        textSize = 11f
+                                        setPadding(10, 4, 10, 4)
+                                        setOnClickListener { playBase64AudioClip(ctx, audioB64) }
+                                    }
+                                    msgRow.addView(playAudioBtn)
+                                } else if (!sender.startsWith("Admin") && text.isNotBlank()) {
+                                    val speakMsgBtn = Button(ctx).apply {
+                                        this.text = "🔊 Listen"
+                                        textSize = 11f
+                                        setPadding(12, 4, 12, 4)
+                                        setOnClickListener {
+                                            applyTtsLanguageAndSoftVoice()
+                                            speakText(ctx, true, text)
+                                        }
+                                    }
                                     msgRow.addView(speakMsgBtn)
                                 }
                                 messagesBox.addView(msgRow)
@@ -4098,6 +4859,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                             }
                         }
                     }
+
                     override fun onCancelled(error: DatabaseError) {}
                 }
                 activeListener = listener
@@ -4114,11 +4876,42 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             else ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$num")))
         }
 
+        onlineCallBtn.setOnClickListener {
+            val num = cleanRiderId(riderIdEt.text.toString().trim())
+            if (num.isEmpty()) {
+                Toast.makeText(ctx, "Enter Rider Mobile ID", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            val now = System.currentTimeMillis()
+            val path = "captain_smart_pro/calls/rider_$num"
+            try {
+                FirebaseDatabase.getInstance().reference.child(path).setValue(
+                    mapOf(
+                        "callerRole" to "ADMIN",
+                        "riderId" to num,
+                        "status" to "RINGING",
+                        "time" to now,
+                        "expiresAt" to (now + TimeUnit.HOURS.toMillis(3))
+                    )
+                )
+            } catch (_: Exception) {
+            }
+            open3dCallSessionDialog(
+                ctx = ctx,
+                titleText = "Online Call • $num",
+                subtitleText = "Ringing Rider • Rider can Accept or Reject • 3h Alert Saved",
+                showAcceptReject = true,
+                isIncomingFromAdmin = false,
+                callNodePath = path
+            )
+        }
+
         sendBtn.setOnClickListener {
             val targetId = cleanRiderId(riderIdEt.text.toString().trim())
             val txt = msgEt.text.toString().trim()
             if (targetId.isEmpty() || txt.isEmpty()) return@setOnClickListener
             attachLiveChatListener(targetId)
+            val now = System.currentTimeMillis()
             try {
                 val chatRef = FirebaseDatabase.getInstance().reference
                     .child("captain_smart_pro")
@@ -4131,7 +4924,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                             "sender" to "Admin",
                             "message" to txt,
                             "photoB64" to "",
-                            "time" to System.currentTimeMillis()
+                            "time" to now,
+                            "expiresAt" to (now + TimeUnit.HOURS.toMillis(24))
                         )
                     )
                 }
@@ -4143,7 +4937,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         }
 
         box.addView(riderIdEt)
-        box.addView(callBtn)
+        box.addView(callActionsRow)
         box.addView(messagesBox)
         box.addView(msgEt)
         box.addView(sendBtn)
@@ -4153,6 +4947,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             .setTitle("💬 Rider Chat & Voice Listen")
             .setView(scroll)
             .setOnDismissListener {
+                stopActiveMedia()
                 if (activeListener != null && activeRefPath != null) {
                     try { FirebaseDatabase.getInstance().reference.child(activeRefPath!!).removeEventListener(activeListener!!) }
                     catch (_: Exception) {}
@@ -4301,6 +5096,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 chatTv.text = updated
                 prefs.edit().putString("local_chat_$riderId", updated).apply()
 
+                val now = System.currentTimeMillis()
                 try {
                     val chatRef = FirebaseDatabase.getInstance().reference
                         .child("captain_smart_pro")
@@ -4314,7 +5110,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                                 "riderId" to riderId,
                                 "message" to txt,
                                 "photoB64" to attachPhotoB64,
-                                "time" to System.currentTimeMillis()
+                                "time" to now,
+                                "expiresAt" to (now + TimeUnit.HOURS.toMillis(24))
                             )
                         )
                     }
@@ -4687,6 +5484,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                             }
                         }
                     }
+
                     override fun onCancelled(error: DatabaseError) {}
                 })
         } catch (_: Exception) {
@@ -4864,6 +5662,40 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             setOnClickListener { openRiderLiveChatDialog(ctx, riderId, riderName) }
         })
         col.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, 14) })
+
+        val expiry3dBanner = makeCard(ctx, accentRed, accentGold).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        expiry3dBanner.addView(TextView(ctx).apply {
+            text = "📢 ⚠️ महत्वपूर्ण सूचना ⚠️"
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#FEF08A"))
+            gravity = Gravity.CENTER
+        })
+        expiry3dBanner.addView(TextView(ctx).apply {
+            text = "\nअपना पसंदीदा Subscription Plan चुनकर Recharge ज़रूर करें।\nबिना Active Plan के आप Captain Smart Pro की सुविधाओं का पूरा लाभ नहीं उठा पाएंगे।\n\nदेर न करें, आज ही अपना Plan Activate करें!"
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(textWhite)
+            gravity = Gravity.CENTER
+        })
+        expiry3dBanner.addView(TextView(ctx).apply {
+            text = "★ Captain Smart Pro - Riders की सुविधा के लिए ★"
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.BLACK)
+            background = make3dPill(accentGold, Color.parseColor("#FEF08A"), 12f)
+            setPadding(12, 6, 12, 6)
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = 10 }
+        })
+        col.addView(expiry3dBanner)
+
+        col.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, 10) })
         col.addView(buildCompactSocialLinksCard(ctx))
 
         scroll.addView(col)
@@ -4960,6 +5792,14 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             layoutParams = LinearLayout.LayoutParams(74, 74).apply { leftMargin = 8 }
         }
 
+        val adminPresenceTv = TextView(ctx).apply {
+            text = if (adminOnlineState) "🟢 Admin Online" else "⚫ Admin Offline"
+            textSize = 10f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(if (adminOnlineState) Color.parseColor("#4ADE80") else textMuted)
+            setPadding(0, 2, 0, 0)
+        }
+
         val brandCol = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -4977,6 +5817,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             textSize = 11f
             setTextColor(textMuted)
         })
+        brandCol.addView(adminPresenceTv)
 
         val rightMenuColumn = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -5131,15 +5972,42 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         healthCard.addView(healthActionRow)
         homeLayout.addView(healthCard)
 
-        if (broadcastMessage.isNotBlank()) {
-            val noticeCard = makeCard(ctx, cardElevated, accentGold)
-            noticeCard.addView(TextView(ctx).apply {
-                text = tr("📢 Notice: ", "📢 सूचना: ", "📢 জাননী: ") + broadcastMessage
-                textSize = 12f
-                setTextColor(accentGold)
-            })
-            homeLayout.addView(noticeCard)
+        val broadcastCard = makeCard(ctx, cardElevated, accentGold)
+        val broadcastTv = TextView(ctx).apply {
+            textSize = 12f
+            setTextColor(accentGold)
         }
+        val dismissBroadcastRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        dismissBroadcastRow.addView(broadcastTv.apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        val redCrossBtn = TextView(ctx).apply {
+            text = "❌"
+            textSize = 16f
+            setPadding(10, 2, 4, 2)
+            setOnClickListener {
+                broadcastMessage = ""
+                broadcastExpiresAtMs = 0L
+                prefs.edit().remove("broadcast_msg").remove("broadcast_expires_at").apply()
+                broadcastCard.visibility = View.GONE
+            }
+        }
+        dismissBroadcastRow.addView(redCrossBtn)
+        broadcastCard.addView(dismissBroadcastRow)
+
+        val refreshBroadcastBanner: () -> Unit = {
+            if (isBroadcastActiveNow()) {
+                broadcastCard.visibility = View.VISIBLE
+                broadcastTv.text = tr("📢 Notice: ", "📢 सूचना: ", "📢 জাননী: ") + broadcastMessage
+            } else {
+                broadcastCard.visibility = View.GONE
+            }
+        }
+        refreshBroadcastBanner()
+        homeLayout.addView(broadcastCard)
 
         val fleetCard = makeCard(ctx, cardDark, accentGold)
         val fleetRow = LinearLayout(ctx).apply {
@@ -5198,6 +6066,9 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             riderEarningTv.text = "| Total Earning: ₹$updatedEarn |"
             riderTotalRidesCardTv.text = updatedRides.toString()
             riderTotalEarnCardTv.text = "₹$updatedEarn"
+            adminPresenceTv.text = if (adminOnlineState) "🟢 Admin Online" else "⚫ Admin Offline"
+            adminPresenceTv.setTextColor(if (adminOnlineState) Color.parseColor("#4ADE80") else textMuted)
+            refreshBroadcastBanner()
             refreshValidityBadge()
         }
 
@@ -5441,6 +6312,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
         riderDotsBtn.setOnClickListener {
             val popup = PopupMenu(ctx, riderDotsBtn)
+            val statusHeaderLabel = if (adminOnlineState) "🟢 Status: Admin Online" else "⚫ Status: Admin Offline"
+            val adminCallLabel = "📞 Admin Call"
             val actLabel = if (isEngineActivated) {
                 tr("⏹️ Deactivate Engine", "⏹️ इंजन बंद करें", "⏹️ ইঞ্জিন বন্ধ কৰক")
             } else {
@@ -5457,6 +6330,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             val aboutLabel = "ℹ️ About"
             val newUpdateLabel = "🔄 App New Update"
 
+            popup.menu.add(statusHeaderLabel).isEnabled = false
+            popup.menu.add(adminCallLabel)
             popup.menu.add(actLabel)
             popup.menu.add(referLabel)
             popup.menu.add(subPlanLabel)
@@ -5473,6 +6348,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
             popup.setOnMenuItemClickListener { item ->
                 when (item.title.toString()) {
+                    adminCallLabel -> openRiderAdminCallDialog(ctx, riderId, riderName)
                     actLabel -> {
                         if (!isEngineActivated) {
                             requireLocationAndGpsForEngine(ctx) { activateEngineNow() }
@@ -5506,6 +6382,43 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 true
             }
             popup.show()
+        }
+
+        try {
+            FirebaseDatabase.getInstance().reference
+                .child("captain_smart_pro")
+                .child("calls")
+                .child("rider_$riderId")
+                .addValueEventListener(object : ValueEventListener {
+                    override fun onDataChange(snap: DataSnapshot) {
+                        val st = snap.child("status").getValue(String::class.java) ?: ""
+                        val exp = snap.child("expiresAt").getValue(Long::class.java) ?: 0L
+                        val now = System.currentTimeMillis()
+                        if (st == "RINGING" && (exp <= 0L || now < exp)) {
+                            riderVehicleBadge.alpha = 1.0f
+                            showRiderMessageNotification(
+                                ctx,
+                                "Incoming Admin Call",
+                                "Admin is calling you • Tap to open Captain Smart Pro"
+                            )
+                            runOnUiThread {
+                                if (!isFinishing && !isDestroyed && isRiderDashboardVisible) {
+                                    open3dCallSessionDialog(
+                                        ctx = ctx,
+                                        titleText = "Incoming Admin Call",
+                                        subtitleText = "Admin is calling • Accept or Reject",
+                                        showAcceptReject = true,
+                                        isIncomingFromAdmin = true,
+                                        callNodePath = "captain_smart_pro/calls/rider_$riderId"
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    override fun onCancelled(error: DatabaseError) {}
+                })
+        } catch (_: Exception) {
         }
 
         fleetRow.addView(fleetLeft)
@@ -5875,6 +6788,13 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         onResumeRefreshCallback = null
         detachRiderSubscriptionWatcher()
         stopLocationLoop()
+        stopActiveMedia()
+        recordHandler.removeCallbacksAndMessages(null)
+        try {
+            activeRecorder?.stop()
+            activeRecorder?.release()
+        } catch (_: Exception) {
+        }
         try { speechRecognizer?.destroy() } catch (_: Exception) {}
         tts?.stop()
         tts?.shutdown()
