@@ -134,7 +134,7 @@ class MainActivity : Activity() {
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
-    private var selectedLang = "HI"
+    private var selectedLang = "EN"
     private var onNextTtsDone: (() -> Unit)? = null
 
     private var speechRecognizer: SpeechRecognizer? = null
@@ -382,7 +382,7 @@ class MainActivity : Activity() {
         startRiderMessageWatcher(ctx)
 
         val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
-        selectedLang = prefs.getString("app_lang", "HI") ?: "HI"
+        selectedLang = prefs.getString("app_lang", "EN") ?: "EN"
 
         tts = TextToSpeech(ctx) { status ->
             if (status == TextToSpeech.SUCCESS) {
@@ -2001,7 +2001,7 @@ class MainActivity : Activity() {
         AlertDialog.Builder(ctx)
             .setTitle(tr("🌐 Select Language", "🌐 भाषा चुनें", "🌐 ভাষা বাছনি কৰক"))
             .setSingleChoiceItems(options, currentIdx) { dialog, which ->
-                val chosen = codes.getOrElse(which) { "HI" }
+                val chosen = codes.getOrElse(which) { "EN" }
                 selectedLang = chosen
                 applyTtsLanguageAndSoftVoice()
                 ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
@@ -2990,10 +2990,22 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             }
         }
 
+        val referralHeaderTv = TextView(ctx).apply {
+            text = tr(
+                "🎁 Referral Code (Optional)",
+                "🎁 रेफरल कोड (वैकल्पिक)",
+                "🎁 ৰেফাৰেল কোড (ঐচ্ছিক)"
+            )
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(accentGold)
+            setPadding(0, 2, 0, 6)
+        }
+
         val referralEt = makeStyledInput(
             ctx,
             "",
-            tr("🎁 Referral Code (Optional - Referrer Mobile)", "🎁 रेफरल कोड (वैकल्पिक - रेफर करने वाले का मोबाइल)", "🎁 ৰেফাৰেল কোড (ঐচ্ছিক - ৰেফাৰ কৰোঁতাৰ নম্বৰ)")
+            tr("Enter Referral Code (Referrer Mobile)", "रेफरल कोड डालें (रेफर करने वाले का मोबाइल)", "ৰেফাৰেল কোড দিয়ক (ৰেফাৰ কৰোঁতাৰ নম্বৰ)")
         ).apply {
             inputType = InputType.TYPE_CLASS_PHONE
         }
@@ -3038,6 +3050,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         card.addView(photoPreview)
         card.addView(pickPhotoBtn)
         card.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, 10) })
+        card.addView(referralHeaderTv)
         card.addView(referralEt)
         card.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, 12) })
         card.addView(saveBtn)
