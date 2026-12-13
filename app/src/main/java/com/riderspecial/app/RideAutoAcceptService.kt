@@ -30,6 +30,7 @@ class RideAutoAcceptService : AccessibilityService() {
     private var serviceTtsReady = false
     private var lastClickTimestamp = 0L
     private var lastEventScanMs = 0L
+    private var lastAcceptedCountAtClick = -1
 
     private val scanHandler = Handler(Looper.getMainLooper())
     private val gestureExecutor = Executors.newSingleThreadExecutor()
@@ -63,18 +64,31 @@ class RideAutoAcceptService : AccessibilityService() {
 
     private fun collectRoots(): List<AccessibilityNodeInfo> {
         val list = mutableListOf<AccessibilityNodeInfo>()
-        rootInActiveWindow?.let { list.add(it) }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            try {
+        try {
+            rootInActiveWindow?.let { list.add(it) }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 windows?.forEach { w ->
                     w?.root?.let { r ->
-                        if (list.none { it == r }) list.add(r)
+                        if (list.none { it == r }) {
+                            list.add(r)
+                        } else {
+                            try { r.recycle() } catch (_: Exception) {}
+                        }
                     }
                 }
+            }
+        } catch (_: Exception) {
+        }
+        return list
+    }
+
+    private fun recycleRoots(roots: List<AccessibilityNodeInfo>) {
+        for (r in roots) {
+            try {
+                r.recycle()
             } catch (_: Exception) {
             }
         }
-        return list
     }
 
     private val scanLoopRunnable = object : Runnable {
@@ -89,11 +103,16 @@ class RideAutoAcceptService : AccessibilityService() {
             val speedMs = prefs.getLong("repeat_tap_interval_ms", 180L).coerceIn(150L, 2500L)
             val onlyRapido = prefs.getBoolean("only_ola_rapido_on", false)
 
-            for (root in collectRoots()) {
-                val pkg = root.packageName?.toString().orEmpty()
-                if (isAllowedPackage(pkg, onlyRapido)) {
-                    if (tryAcceptRideOnScreen(root, prefs)) break
+            val roots = collectRoots()
+            try {
+                for (root in roots) {
+                    val pkg = root.packageName?.toString().orEmpty()
+                    if (isAllowedPackage(pkg, onlyRapido)) {
+                        if (tryAcceptRideOnScreen(root, prefs)) break
+                    }
                 }
+            } finally {
+                recycleRoots(roots)
             }
 
             if (isAcceptAllowedNow(prefs)) {
@@ -130,28 +149,38 @@ class RideAutoAcceptService : AccessibilityService() {
             .putBoolean("acc_service_connected", true)
             .apply()
 
-        serviceTts = TextToSpeech(applicationContext) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                val prefs = getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
-                val lang = prefs.getString("app_lang", "HI") ?: "HI"
-                val loc = when (lang) {
-                    "EN" -> Locale.US
-                    "AS" -> Locale("as", "IN")
-                    else -> Locale("hi", "IN")
+        try {
+            serviceTts = TextToSpeech(applicationContext) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    val prefs = getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+                    val lang = prefs.getString("app_lang", "EN") ?: "EN"
+                    val loc = when (lang) {
+                        "HI" -> Locale("hi", "IN")
+                        "AS" -> Locale("as", "IN")
+                        else -> Locale.US
+                    }
+                    val res = serviceTts?.setLanguage(loc)
+                    if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                        serviceTts?.language = Locale.US
+                    }
+                    serviceTts?.setSpeechRate(0.95f)
+                    serviceTtsReady = true
                 }
-                val res = serviceTts?.setLanguage(loc)
-                if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    serviceTts?.language = Locale("hi", "IN")
-                }
-                serviceTts?.setSpeechRate(0.95f)
-                serviceTtsReady = true
             }
+        } catch (_: Exception) {
         }
         startScanLoopIfNeeded()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
+        val eventType = event.eventType
+        if (eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+        ) {
+            return
+        }
+
         val pkg = event.packageName?.toString() ?: return
         if (pkg == packageName) return
 
@@ -167,14 +196,19 @@ class RideAutoAcceptService : AccessibilityService() {
         if (!isAllowedPackage(pkg, onlyRapido)) return
 
         val now = System.currentTimeMillis()
-        if (now - lastEventScanMs < 110L) return
+        if (now - lastEventScanMs < 90L) return
         lastEventScanMs = now
 
-        for (root in collectRoots()) {
-            val rPkg = root.packageName?.toString().orEmpty()
-            if (isAllowedPackage(rPkg, onlyRapido)) {
-                if (tryAcceptRideOnScreen(root, prefs)) break
+        val roots = collectRoots()
+        try {
+            for (root in roots) {
+                val rPkg = root.packageName?.toString().orEmpty()
+                if (isAllowedPackage(rPkg, onlyRapido)) {
+                    if (tryAcceptRideOnScreen(root, prefs)) break
+                }
             }
+        } finally {
+            recycleRoots(roots)
         }
     }
 
@@ -245,7 +279,9 @@ class RideAutoAcceptService : AccessibilityService() {
         if (root == null || !isAcceptAllowedNow(prefs)) return false
 
         val now = System.currentTimeMillis()
-        if (now - lastClickTimestamp < 550L) return false
+        val currentCount = prefs.getInt("auto_accepted_count", 0)
+        val minGapMs = if (currentCount == lastAcceptedCountAtClick) 220L else 550L
+        if (now - lastClickTimestamp < minGapMs) return false
 
         val acceptNode = findAcceptNode(root, 0) ?: return false
         if (!matchesActiveRules(root, prefs)) return false
@@ -262,12 +298,13 @@ class RideAutoAcceptService : AccessibilityService() {
         val clicked = gestureSent || actionClicked
         if (clicked) {
             lastClickTimestamp = now
-            val prevCount = prefs.getInt("auto_accepted_count", 0)
-            prefs.edit().putInt("auto_accepted_count", prevCount + 1).apply()
+            lastAcceptedCountAtClick = currentCount
+            val nextCount = currentCount + 1
+            prefs.edit().putInt("auto_accepted_count", nextCount).apply()
 
             val soundOn = prefs.getBoolean("sound_tts_on", true)
             if (soundOn) {
-                announceOrderAccepted(prefs.getString("app_lang", "HI") ?: "HI")
+                announceOrderAccepted(prefs.getString("app_lang", "EN") ?: "EN")
             }
         }
         return clicked
@@ -290,9 +327,9 @@ class RideAutoAcceptService : AccessibilityService() {
     private fun announceOrderAccepted(lang: String) {
         if (!serviceTtsReady || serviceTts == null) return
         val msg = when (lang) {
-            "EN" -> "New order accepted"
+            "HI" -> "नया ऑर्डर एक्सेप्ट हो गया है"
             "AS" -> "নতুন অৰ্ডাৰ গ্ৰহণ কৰা হৈছে"
-            else -> "नया ऑर्डर एक्सेप्ट हो गया है"
+            else -> "New order accepted"
         }
         val params = Bundle().apply {
             putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, "auto_accept_voice")
@@ -340,20 +377,28 @@ class RideAutoAcceptService : AccessibilityService() {
         val rect = Rect()
         node.getBoundsInScreen(rect)
         if (rect.isEmpty) return false
-        if (rect.width() < 45 || rect.height() < 32) return false
+        if (rect.width() < 40 || rect.height() < 28) return false
         val cx = rect.exactCenterX()
         val cy = rect.exactCenterY()
         val path = Path().apply {
             moveTo(cx, cy)
             lineTo(cx, cy)
         }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, 18L)
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 16L)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
         return try {
-            dispatchGesture(gesture, object : GestureResultCallback() {
-                override fun onCompleted(gestureDescription: GestureDescription?) {}
-                override fun onCancelled(gestureDescription: GestureDescription?) {}
-            }, scanHandler)
+            var dispatched = false
+            gestureExecutor.execute {
+                try {
+                    dispatchGesture(gesture, object : GestureResultCallback() {
+                        override fun onCompleted(gestureDescription: GestureDescription?) {}
+                        override fun onCancelled(gestureDescription: GestureDescription?) {}
+                    }, scanHandler)
+                } catch (_: Exception) {
+                }
+            }
+            dispatched = true
+            dispatched
         } catch (_: Exception) {
             false
         }
