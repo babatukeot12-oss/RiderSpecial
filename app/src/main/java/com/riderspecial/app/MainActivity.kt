@@ -66,7 +66,6 @@ import com.google.firebase.database.FirebaseDatabase
 import com.google.firebase.database.ValueEventListener
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -217,6 +216,8 @@ class MainActivity : Activity() {
     private var activeRecorder: MediaRecorder? = null
     private var activeRecordFile: File? = null
     private val recordHandler = Handler(Looper.getMainLooper())
+    private val gpsUiHandler = Handler(Looper.getMainLooper())
+    private var activeGpsUiRunnable: Runnable? = null
 
     private val gpsListener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
@@ -286,6 +287,11 @@ class MainActivity : Activity() {
     private val accentTeal = Color.parseColor("#2B2107")
     private val textWhite = Color.parseColor("#FFFBEB")
     private val textMuted = Color.parseColor("#C7B47B")
+
+    private fun stopDashboardUiTicker() {
+        activeGpsUiRunnable?.let { gpsUiHandler.removeCallbacks(it) }
+        activeGpsUiRunnable = null
+    }
 
     private fun normalizeSecurityAnswer(input: String): String {
         return input.trim()
@@ -2661,6 +2667,7 @@ class MainActivity : Activity() {
     }
 
     private fun resetLocalLoginForFreshAccount(ctx: Context, hardwareId: String) {
+        stopDashboardUiTicker()
         stopLocationLoop()
         val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
         val prevRiderId = cleanRiderId(prefs.getString("rider_mobile_id", "") ?: "")
@@ -3210,6 +3217,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
     }
 
     private fun loadAndStart(ctx: Context, hardwareId: String) {
+        stopDashboardUiTicker()
         isRiderDashboardVisible = false
         syncTodayStatsInPrefs(ctx)
         val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
@@ -3899,6 +3907,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
     }
 
     private fun showAdminDashboardScreen(ctx: Context, defaultRiderId: String) {
+        stopDashboardUiTicker()
         isRiderDashboardVisible = false
         syncTodayStatsInPrefs(ctx)
         val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
@@ -5916,41 +5925,12 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
     }
 
     private fun showPaymentLockScreen(ctx: Context, riderId: String, riderName: String) {
+        stopDashboardUiTicker()
         isRiderDashboardVisible = false
-        val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
         var selectedPlanLabel = "1 Month"
         var selectedPlanAmount = plan1MonthPrice
 
         attachRiderSubscriptionWatcher(ctx, riderId, riderName)
-
-        try {
-            FirebaseDatabase.getInstance().reference
-                .child("captain_smart_pro")
-                .child("riders")
-                .child(riderId)
-                .addValueEventListener(object : ValueEventListener {
-                    override fun onDataChange(snap: DataSnapshot) {
-                        val dbUntil = snap.child("activeUntil").getValue(Long::class.java) ?: 0L
-                        val localUntil = prefs.getLong("active_until_$riderId", 0L)
-                        val mergedUntil = maxOf(dbUntil, localUntil)
-                        val now = System.currentTimeMillis()
-                        if (mergedUntil > now) {
-                            prefs.edit()
-                                .putLong("active_until_$riderId", mergedUntil)
-                                .putBoolean("sub_approved_$riderId", true)
-                                .apply()
-                            runOnUiThread {
-                                if (!isFinishing && !isDestroyed && !isRiderDashboardVisible) {
-                                    showRiderDashboard(ctx, riderId, riderName)
-                                }
-                            }
-                        }
-                    }
-
-                    override fun onCancelled(error: DatabaseError) {}
-                })
-        } catch (_: Exception) {
-        }
 
         val scroll = ScrollView(ctx).apply {
             setBackgroundColor(bgDark)
@@ -6194,6 +6174,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
     }
 
     private fun showRiderDashboard(ctx: Context, rawRiderId: String, riderName: String) {
+        stopDashboardUiTicker()
         isRiderDashboardVisible = true
         syncTodayStatsInPrefs(ctx)
         val riderId = cleanRiderId(rawRiderId)
@@ -6561,16 +6542,17 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             syncDashboardFromPrefs()
         }
 
-        val gpsUiHandler = Handler(Looper.getMainLooper())
         val gpsUiRunnable = object : Runnable {
             override fun run() {
+                if (!isRiderDashboardVisible || isFinishing || isDestroyed) return
                 gpsSyncTv.text = formatLastSyncAge(System.currentTimeMillis())
                 updateHealthBanner()
                 syncDashboardFromPrefs()
                 gpsUiHandler.postDelayed(this, 10_000L)
             }
         }
-        gpsUiHandler.post(gpsUiRunnable)
+        activeGpsUiRunnable = gpsUiRunnable
+        gpsUiHandler.postDelayed(gpsUiRunnable, 10_000L)
 
         fun makeInlineValueBox(defVal: String, hintVal: String, isDecimal: Boolean): EditText {
             return EditText(ctx).apply {
@@ -6834,7 +6816,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                         amountEt, swFareLimit, swAiHelp, swOnlyOlaRapido, swSoundTts, savePrefsAction
                     )
                     langLabel -> openLanguageSelectionDialog(ctx) {
-                        gpsUiHandler.removeCallbacks(gpsUiRunnable)
+                        stopDashboardUiTicker()
                         showRiderDashboard(ctx, riderId, riderName)
                     }
                     chatLabel -> openRiderLiveChatDialog(ctx, riderId, riderName)
@@ -7210,6 +7192,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
     }
 
     override fun onDestroy() {
+        stopDashboardUiTicker()
         isRiderDashboardVisible = false
         onResumeRefreshCallback = null
         detachRiderSubscriptionWatcher()
