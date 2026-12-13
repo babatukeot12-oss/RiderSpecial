@@ -144,27 +144,33 @@ class RideAutoAcceptService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-        getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean("acc_service_connected", true)
-            .apply()
+        try {
+            getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean("acc_service_connected", true)
+                .apply()
+        } catch (_: Exception) {
+        }
 
         try {
             serviceTts = TextToSpeech(applicationContext) { status ->
                 if (status == TextToSpeech.SUCCESS) {
-                    val prefs = getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
-                    val lang = prefs.getString("app_lang", "EN") ?: "EN"
-                    val loc = when (lang) {
-                        "HI" -> Locale("hi", "IN")
-                        "AS" -> Locale("as", "IN")
-                        else -> Locale.US
+                    try {
+                        val prefs = getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+                        val lang = prefs.getString("app_lang", "EN") ?: "EN"
+                        val loc = when (lang) {
+                            "HI" -> Locale("hi", "IN")
+                            "AS" -> Locale("as", "IN")
+                            else -> Locale.US
+                        }
+                        val res = serviceTts?.setLanguage(loc)
+                        if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                            serviceTts?.language = Locale.US
+                        }
+                        serviceTts?.setSpeechRate(0.95f)
+                        serviceTtsReady = true
+                    } catch (_: Exception) {
                     }
-                    val res = serviceTts?.setLanguage(loc)
-                    if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                        serviceTts?.language = Locale.US
-                    }
-                    serviceTts?.setSpeechRate(0.95f)
-                    serviceTtsReady = true
                 }
             }
         } catch (_: Exception) {
@@ -280,7 +286,7 @@ class RideAutoAcceptService : AccessibilityService() {
 
         val now = System.currentTimeMillis()
         val currentCount = prefs.getInt("auto_accepted_count", 0)
-        val minGapMs = if (currentCount == lastAcceptedCountAtClick) 220L else 550L
+        val minGapMs = if (currentCount == lastAcceptedCountAtClick) 200L else 550L
         if (now - lastClickTimestamp < minGapMs) return false
 
         val acceptNode = findAcceptNode(root, 0) ?: return false
@@ -334,7 +340,10 @@ class RideAutoAcceptService : AccessibilityService() {
         val params = Bundle().apply {
             putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, "auto_accept_voice")
         }
-        serviceTts?.speak(msg, TextToSpeech.QUEUE_FLUSH, params, "auto_accept_voice")
+        try {
+            serviceTts?.speak(msg, TextToSpeech.QUEUE_FLUSH, params, "auto_accept_voice")
+        } catch (_: Exception) {
+        }
     }
 
     private fun findAcceptNode(node: AccessibilityNodeInfo?, depth: Int): AccessibilityNodeInfo? {
@@ -387,7 +396,6 @@ class RideAutoAcceptService : AccessibilityService() {
         val stroke = GestureDescription.StrokeDescription(path, 0L, 16L)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
         return try {
-            var dispatched = false
             gestureExecutor.execute {
                 try {
                     dispatchGesture(gesture, object : GestureResultCallback() {
@@ -397,8 +405,7 @@ class RideAutoAcceptService : AccessibilityService() {
                 } catch (_: Exception) {
                 }
             }
-            dispatched = true
-            dispatched
+            true
         } catch (_: Exception) {
             false
         }
@@ -442,10 +449,13 @@ class RideAutoAcceptService : AccessibilityService() {
 
     override fun onUnbind(intent: Intent?): Boolean {
         stopScanLoop()
-        getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean("acc_service_connected", false)
-            .apply()
+        try {
+            getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean("acc_service_connected", false)
+                .apply()
+        } catch (_: Exception) {
+        }
         return super.onUnbind(intent)
     }
 
