@@ -1078,6 +1078,9 @@ class MainActivity : Activity() {
         startPaymentAlertWatcher(ctx)
 
         val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+        if (!prefs.contains("repeat_tap_interval_ms")) {
+            prefs.edit().putLong("repeat_tap_interval_ms", 180L).apply()
+        }
         selectedLang = prefs.getString("app_lang", "EN") ?: "EN"
         adminOnlineState = prefs.getBoolean("admin_online_state", true)
         adminCallAvailableState = prefs.getBoolean("admin_call_on", true)
@@ -6711,6 +6714,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 .putBoolean("only_ola_rapido_on", swOnlyOlaRapido.isChecked)
                 .putBoolean("sound_tts_on", swSoundTts.isChecked)
                 .putBoolean("parcel_mode_on", isParcelModeOn)
+                .putLong("repeat_tap_interval_ms", 180L)
                 .apply()
             speakText(ctx, swSoundTts.isChecked, tr("Rider preferences saved", "सेटिंग्स सेव हो गई हैं", "ৰাইডাৰ ছেটিংছ ছেভ কৰা হৈছে"))
             Toast.makeText(ctx, tr("Preferences Saved", "सेटिंग्स सेव हुईं", "ছেটিংছ ছেভ হ'ল"), Toast.LENGTH_SHORT).show()
