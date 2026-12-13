@@ -4,6 +4,8 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -117,6 +119,10 @@ class MainActivity : Activity() {
     private val currentAppVersionCode = 2
     private val adminPassport = "dinakeot1990"
     private var configurableTrialDays = 3L
+
+    private var referEarnEnabled = true
+    private var referrerBonusDays = 5L
+    private var newRiderBonusDays = 5L
 
     private var plan1MonthPrice = 49
     private var plan2MonthPrice = 70
@@ -288,6 +294,82 @@ class MainActivity : Activity() {
             val hours = totalMinutes / 60L
             val minutes = totalMinutes % 60L
             "${hours}h ${minutes}m"
+        }
+    }
+
+    private fun applyReferralBonusesOnSignup(
+        ctx: Context,
+        newRiderId: String,
+        rawReferralCode: String
+    ) {
+        val refCode = cleanRiderId(rawReferralCode)
+        if (!referEarnEnabled || refCode.length < 10 || refCode == newRiderId) return
+
+        val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+        val alreadyClaimedKey = "ref_claimed_$newRiderId"
+        if (prefs.getBoolean(alreadyClaimedKey, false)) return
+
+        val now = System.currentTimeMillis()
+        val newBonusMs = TimeUnit.DAYS.toMillis(newRiderBonusDays.coerceAtLeast(0L))
+        val refBonusMs = TimeUnit.DAYS.toMillis(referrerBonusDays.coerceAtLeast(0L))
+
+        val curNewUntil = maxOf(prefs.getLong("active_until_$newRiderId", 0L), now)
+        val updatedNewUntil = curNewUntil + newBonusMs
+        prefs.edit()
+            .putLong("active_until_$newRiderId", updatedNewUntil)
+            .putBoolean("sub_approved_$newRiderId", true)
+            .putBoolean(alreadyClaimedKey, true)
+            .putString("referred_by_$newRiderId", refCode)
+            .apply()
+
+        val curRefLocalUntil = maxOf(prefs.getLong("active_until_$refCode", 0L), now)
+        val updatedRefLocalUntil = curRefLocalUntil + refBonusMs
+        prefs.edit()
+            .putLong("active_until_$refCode", updatedRefLocalUntil)
+            .putBoolean("sub_approved_$refCode", true)
+            .apply()
+
+        try {
+            val root = FirebaseDatabase.getInstance().reference.child("captain_smart_pro")
+            root.child("riders").child(newRiderId).updateChildren(
+                mapOf(
+                    "activeUntil" to updatedNewUntil,
+                    "subscriptionApproved" to true,
+                    "referredBy" to refCode,
+                    "referralBonusApplied" to true,
+                    "updatedAt" to now
+                )
+            )
+
+            root.child("riders").child(refCode).get().addOnSuccessListener { refSnap ->
+                val dbRefUntil = refSnap.child("activeUntil").getValue(Long::class.java) ?: 0L
+                val baseRefUntil = maxOf(dbRefUntil, updatedRefLocalUntil, now)
+                val finalRefUntil = baseRefUntil + if (dbRefUntil > updatedRefLocalUntil) refBonusMs else 0L
+                val prevRefCount = refSnap.child("referralCount").getValue(Int::class.java) ?: 0
+                prefs.edit()
+                    .putLong("active_until_$refCode", finalRefUntil)
+                    .putBoolean("sub_approved_$refCode", true)
+                    .apply()
+                root.child("riders").child(refCode).updateChildren(
+                    mapOf(
+                        "activeUntil" to finalRefUntil,
+                        "subscriptionApproved" to true,
+                        "referralCount" to (prevRefCount + 1),
+                        "lastReferralAt" to now
+                    )
+                )
+            }
+
+            root.child("referrals").child(newRiderId).setValue(
+                mapOf(
+                    "newRiderId" to newRiderId,
+                    "referrerCode" to refCode,
+                    "newRiderBonusDays" to newRiderBonusDays,
+                    "referrerBonusDays" to referrerBonusDays,
+                    "time" to now
+                )
+            )
+        } catch (_: Exception) {
         }
     }
 
@@ -1534,6 +1616,279 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun shareReferralOnWhatsApp(ctx: Context, riderName: String, referralCode: String) {
+        val shareText = """
+🏍️ *Captain Smart Pro* में जुड़ें और बोनस दिन पाएं!
+🎁 New Account बनाते समय मेरा Referral Code डालें: *$referralCode*
+✅ कोड डालते ही आपको और मुझे दोनों को बोनस वैलिडिटी मिलेगी!
+📲 App: Captain Smart Pro
+        """.trimIndent()
+
+        val waIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, shareText)
+            setPackage("com.whatsapp")
+        }
+        try {
+            ctx.startActivity(waIntent)
+        } catch (_: Exception) {
+            try {
+                val fallback = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, shareText)
+                }
+                ctx.startActivity(Intent.createChooser(fallback, "Share Referral Code ($referralCode)"))
+            } catch (_: Exception) {
+                Toast.makeText(ctx, "Referral Code: $referralCode", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun open3dReferAndEarnDialog(ctx: Context, riderId: String, riderName: String) {
+        val refCode = cleanRiderId(riderId)
+        val scroll = ScrollView(ctx).apply {
+            setBackgroundColor(bgDark)
+            setPadding(16, 14, 16, 22)
+        }
+        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+
+        val heroCard = makeCard(ctx, cardElevated, accentGold).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        heroCard.addView(TextView(ctx).apply {
+            text = "🎁 REFER & EARN PROGRAM"
+            textSize = 18f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(accentGold)
+            gravity = Gravity.CENTER
+        })
+        heroCard.addView(TextView(ctx).apply {
+            text = "3 Easy Steps • Share Code & Get Bonus Days"
+            textSize = 12f
+            setTextColor(textWhite)
+            gravity = Gravity.CENTER
+            setPadding(0, 4, 0, 10)
+        })
+
+        val stepsRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        fun makeStepBox(stepNo: String, title: String, desc: String): LinearLayout {
+            return LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                background = make3dPill(cardDark, borderSlate, 12f)
+                setPadding(8, 10, 8, 10)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    rightMargin = if (stepNo != "3") 6 else 0
+                }
+                addView(TextView(ctx).apply {
+                    text = "STEP $stepNo"
+                    textSize = 10f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(accentGold)
+                    gravity = Gravity.CENTER
+                })
+                addView(TextView(ctx).apply {
+                    text = title
+                    textSize = 11f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(textWhite)
+                    gravity = Gravity.CENTER
+                    setPadding(0, 2, 0, 2)
+                })
+                addView(TextView(ctx).apply {
+                    text = desc
+                    textSize = 10f
+                    setTextColor(textMuted)
+                    gravity = Gravity.CENTER
+                })
+            }
+        }
+        stepsRow.addView(makeStepBox("1", "📱 Share Code", "Apna Mobile Number bhejo"))
+        stepsRow.addView(makeStepBox("2", "🆕 New Join", "New rider code daale"))
+        stepsRow.addView(makeStepBox("3", "🎉 Bonus", "Dono ko extra din"))
+        heroCard.addView(stepsRow)
+        col.addView(heroCard)
+
+        val bonusRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = 12 }
+        }
+        val youBonusCard = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = make3dPill(accentBlue, accentGold, 14f)
+            setPadding(10, 12, 10, 12)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                rightMargin = 6
+            }
+            addView(TextView(ctx).apply {
+                text = "🎁 Aapko Milega"
+                textSize = 12f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(textWhite)
+                gravity = Gravity.CENTER
+            })
+            addView(TextView(ctx).apply {
+                text = "+${referrerBonusDays} Days Bonus"
+                textSize = 15f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(accentGreenBright)
+                gravity = Gravity.CENTER
+                setPadding(0, 4, 0, 0)
+            })
+        }
+        val friendBonusCard = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = make3dPill(accentTeal, accentGold, 14f)
+            setPadding(10, 12, 10, 12)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                leftMargin = 6
+            }
+            addView(TextView(ctx).apply {
+                text = "🆕 New Rider Ko"
+                textSize = 12f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(textWhite)
+                gravity = Gravity.CENTER
+            })
+            addView(TextView(ctx).apply {
+                text = "+${newRiderBonusDays} Days Bonus"
+                textSize = 15f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(accentGold)
+                gravity = Gravity.CENTER
+                setPadding(0, 4, 0, 0)
+            })
+        }
+        bonusRow.addView(youBonusCard)
+        bonusRow.addView(friendBonusCard)
+        col.addView(bonusRow)
+
+        val codeCard = makeCard(ctx, cardDark, accentGold).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        codeCard.addView(TextView(ctx).apply {
+            text = "🔑 Aapka Referral Code (Mobile Number)"
+            textSize = 12f
+            setTextColor(textMuted)
+            gravity = Gravity.CENTER
+        })
+        codeCard.addView(TextView(ctx).apply {
+            text = refCode
+            textSize = 22f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(accentGreenBright)
+            gravity = Gravity.CENTER
+            setPadding(0, 6, 0, 10)
+        })
+
+        val actionBtns = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+        actionBtns.addView(makeStyledButton(ctx, "📋 COPY CODE", cardElevated).apply {
+            textSize = 12f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                rightMargin = 6
+            }
+            setOnClickListener {
+                try {
+                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("Referral Code", refCode))
+                } catch (_: Exception) {
+                }
+                Toast.makeText(ctx, "Copied Referral Code: $refCode", Toast.LENGTH_SHORT).show()
+            }
+        })
+        actionBtns.addView(makeStyledButton(ctx, "💬 WHATSAPP SHARE", accentGreen).apply {
+            textSize = 12f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                leftMargin = 6
+            }
+            setOnClickListener { shareReferralOnWhatsApp(ctx, riderName, refCode) }
+        })
+        codeCard.addView(actionBtns)
+        col.addView(codeCard)
+
+        scroll.addView(col)
+        AlertDialog.Builder(ctx)
+            .setView(scroll)
+            .setNegativeButton(tr("Close", "बंद करें", "বন্ধ কৰক"), null)
+            .show()
+    }
+
+    private fun openAdminReferEarnDialog(ctx: Context) {
+        val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+        val box = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(32, 24, 32, 20)
+        }
+        val enableSw = Switch(ctx).apply {
+            text = "Enable Refer & Earn Program"
+            isChecked = referEarnEnabled
+        }
+        val refDaysEt = EditText(ctx).apply {
+            hint = "Referrer Bonus Days (e.g. 5)"
+            setText(referrerBonusDays.toString())
+            inputType = InputType.TYPE_CLASS_NUMBER
+        }
+        val newDaysEt = EditText(ctx).apply {
+            hint = "New Rider Bonus Days (e.g. 5)"
+            setText(newRiderBonusDays.toString())
+            inputType = InputType.TYPE_CLASS_NUMBER
+        }
+
+        box.addView(enableSw)
+        box.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, 10) })
+        box.addView(TextView(ctx).apply { text = "Referrer Rider Bonus Days:" })
+        box.addView(refDaysEt)
+        box.addView(TextView(ctx).apply { text = "New Joining Rider Bonus Days:" })
+        box.addView(newDaysEt)
+
+        AlertDialog.Builder(ctx)
+            .setTitle("🎁 Refer & Earn Settings")
+            .setView(box)
+            .setPositiveButton("Save Refer Settings") { _, _ ->
+                referEarnEnabled = enableSw.isChecked
+                referrerBonusDays = (refDaysEt.text.toString().trim().toLongOrNull() ?: 5L).coerceAtLeast(0L)
+                newRiderBonusDays = (newDaysEt.text.toString().trim().toLongOrNull() ?: 5L).coerceAtLeast(0L)
+
+                prefs.edit()
+                    .putBoolean("ref_earn_enabled", referEarnEnabled)
+                    .putLong("ref_referrer_days", referrerBonusDays)
+                    .putLong("ref_new_rider_days", newRiderBonusDays)
+                    .apply()
+
+                try {
+                    FirebaseDatabase.getInstance().reference
+                        .child("captain_smart_pro")
+                        .child("config")
+                        .updateChildren(
+                            mapOf(
+                                "referEarnEnabled" to referEarnEnabled,
+                                "referrerBonusDays" to referrerBonusDays,
+                                "newRiderBonusDays" to newRiderBonusDays
+                            )
+                        )
+                } catch (_: Exception) {
+                }
+                Toast.makeText(
+                    ctx,
+                    "Refer & Earn Saved: Referrer +${referrerBonusDays}d, New Rider +${newRiderBonusDays}d",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
     private fun deleteRiderFromAdmin(ctx: Context, targetRiderId: String, onDone: () -> Unit) {
         val cleanId = cleanRiderId(targetRiderId)
         val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
@@ -2108,6 +2463,10 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         val nowMillis = System.currentTimeMillis()
 
         configurableTrialDays = prefs.getLong("trial_days_global", 3L).coerceAtLeast(0L)
+        referEarnEnabled = prefs.getBoolean("ref_earn_enabled", true)
+        referrerBonusDays = prefs.getLong("ref_referrer_days", 5L).coerceAtLeast(0L)
+        newRiderBonusDays = prefs.getLong("ref_new_rider_days", 5L).coerceAtLeast(0L)
+
         plan1MonthPrice = prefs.getInt("plan_1m_price", 49)
         plan2MonthPrice = prefs.getInt("plan_2m_price", 70)
         plan3MonthPrice = prefs.getInt("plan3m_price", 99)
@@ -2253,6 +2612,13 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     configurableTrialDays = dbTrial
                     prefs.edit().putLong("trial_days_global", configurableTrialDays).apply()
                 }
+                val dbRefEn = snap.child("referEarnEnabled").getValue(Boolean::class.java)
+                if (dbRefEn != null) referEarnEnabled = dbRefEn
+                val dbRefDays = snap.child("referrerBonusDays").getValue(Long::class.java)
+                if (dbRefDays != null && dbRefDays >= 0L) referrerBonusDays = dbRefDays
+                val dbNewDays = snap.child("newRiderBonusDays").getValue(Long::class.java)
+                if (dbNewDays != null && dbNewDays >= 0L) newRiderBonusDays = dbNewDays
+
                 plan1MonthPrice = snap.child("plan1m").getValue(Int::class.java) ?: plan1MonthPrice
                 plan2MonthPrice = snap.child("plan2m").getValue(Int::class.java) ?: plan2MonthPrice
                 plan3MonthPrice = snap.child("plan3m").getValue(Int::class.java) ?: plan3MonthPrice
@@ -2285,6 +2651,9 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 if (dbUpdDelay != null && dbUpdDelay >= 0L) updateDelayHours = dbUpdDelay
 
                 prefs.edit()
+                    .putBoolean("ref_earn_enabled", referEarnEnabled)
+                    .putLong("ref_referrer_days", referrerBonusDays)
+                    .putLong("ref_new_rider_days", newRiderBonusDays)
                     .putInt("plan_1m_price", plan1MonthPrice)
                     .putInt("plan_2m_price", plan2MonthPrice)
                     .putInt("plan_3m_price", plan3MonthPrice)
@@ -2621,6 +2990,14 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             }
         }
 
+        val referralEt = makeStyledInput(
+            ctx,
+            "",
+            tr("🎁 Referral Code (Optional - Referrer Mobile)", "🎁 रेफरल कोड (वैकल्पिक - रेफर करने वाले का मोबाइल)", "🎁 ৰেফাৰেল কোড (ঐচ্ছিক - ৰেফাৰ কৰোঁতাৰ নম্বৰ)")
+        ).apply {
+            inputType = InputType.TYPE_CLASS_PHONE
+        }
+
         val saveBtn = makeStyledButton(
             ctx,
             tr("▶️ START", "▶️ स्टार्ट करें", "▶️ আৰম্ভ কৰক"),
@@ -2630,6 +3007,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 val fullName = nameEt.text.toString().trim()
                 val mobileId = cleanRiderId(mobileEt.text.toString().trim())
                 val chosenVehicle = selectedVehicle
+                val enteredRefCode = referralEt.text.toString().trim()
                 if (fullName.isEmpty() || mobileId.length < 10) {
                     Toast.makeText(ctx, "Enter Full Name and valid Mobile Number", Toast.LENGTH_LONG).show()
                     return@setOnClickListener
@@ -2649,12 +3027,18 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     .putLong("hw_trial_start_$hardwareId", startTs)
                     .remove("blocked_$mobileId")
                     .apply()
+
+                if (enteredRefCode.isNotEmpty()) {
+                    applyReferralBonusesOnSignup(ctx, mobileId, enteredRefCode)
+                }
                 loadAndStart(ctx, hardwareId)
             }
         }
 
         card.addView(photoPreview)
         card.addView(pickPhotoBtn)
+        card.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, 10) })
+        card.addView(referralEt)
         card.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, 12) })
         card.addView(saveBtn)
         col.addView(card)
@@ -3056,6 +3440,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         }
 
         val mSub = "💳 Subscription (Days +/-)"
+        val mRefer = "🎁 Refer & Earn Settings"
         val mPlans = "🏷️ Plan Prices, Discounts & UPI"
         val mTrial = "⏳ Free Trial Days"
         val mAboutEdit = "✏️ Edit About Text"
@@ -3069,6 +3454,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         adminDotsBtn.setOnClickListener {
             val popup = PopupMenu(ctx, adminDotsBtn)
             popup.menu.add(mSub)
+            popup.menu.add(mRefer)
             popup.menu.add(mPlans)
             popup.menu.add(mTrial)
             popup.menu.add(mAboutEdit)
@@ -3081,6 +3467,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             popup.setOnMenuItemClickListener { item ->
                 when (item.title.toString()) {
                     mSub -> openSubscriptionManagerDialog(ctx, defaultRiderId)
+                    mRefer -> openAdminReferEarnDialog(ctx)
                     mPlans -> openPlanPricesDialog(ctx)
                     mTrial -> openTrialManagerDialog(ctx, defaultRiderId)
                     mAboutEdit -> openAdminAboutEditorDialog(ctx)
@@ -5046,6 +5433,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             } else {
                 tr("▶️ Activate Engine", "▶️ इंजन चालू करें", "▶️ ইঞ্জিন চালু কৰক")
             }
+            val referLabel = tr("🎁 Refer & Earn", "🎁 रेफर एंड अर्न", "🎁 ৰেফাৰ এণ্ড আৰ্ন")
             val subPlanLabel = tr("🏷️ Subscription Plan", "🏷️ सब्सक्रिप्शन प्लान", "🏷️ ছাবস্ক্ৰিপচন প্লেন")
             val accLabel = tr("♿ Downloaded Apps Accessibility", "♿ डाउनलोड ऐप एक्सेसिबिलिटी", "♿ ডাউনলোড এপ এক্সেচিবিলিটি")
             val batLabel = tr("🔋 Battery Settings", "🔋 बैटरी सेटिंग्स", "🔋 বেটাৰী ছেটিংছ")
@@ -5057,6 +5445,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             val newUpdateLabel = "🔄 App New Update"
 
             popup.menu.add(actLabel)
+            popup.menu.add(referLabel)
             popup.menu.add(subPlanLabel)
             popup.menu.add(accLabel)
             popup.menu.add(batLabel)
@@ -5084,6 +5473,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                             speakText(ctx, swSoundTts.isChecked, tr("Engine deactivated", "इंजन बंद हो गया है", "ইঞ্জিন বন্ধ হৈছে"))
                         }
                     }
+                    referLabel -> open3dReferAndEarnDialog(ctx, riderId, riderName)
                     subPlanLabel -> openRiderSubscriptionPlanDialog(ctx, riderId, riderName)
                     accLabel -> openAccessibilityScreen(ctx)
                     batLabel -> openBatterySettingsScreen(ctx)
