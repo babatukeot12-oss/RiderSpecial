@@ -48,7 +48,6 @@ import android.text.InputType
 import android.text.TextUtils
 import android.util.Base64
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
@@ -121,6 +120,16 @@ class MainActivity : Activity() {
         val riderName: String,
         val planLabel: String,
         val amountRs: Int,
+        val timeMs: Long
+    )
+
+    private data class RiderInboxAlert(
+        val keyId: String,
+        val riderId: String,
+        val sender: String,
+        val message: String,
+        val audioB64: String,
+        val photoB64: String,
         val timeMs: Long
     )
 
@@ -379,7 +388,7 @@ class MainActivity : Activity() {
                 start()
             }
             activeMediaPlayer = mp
-            Toast.makeText(ctx, "Playing audio message...", Toast.LENGTH_SHORT).show()
+            Toast.makeText(ctx, "Playing rider audio...", Toast.LENGTH_SHORT).show()
         } catch (_: Exception) {
             Toast.makeText(ctx, "Unable to play audio right now", Toast.LENGTH_SHORT).show()
         }
@@ -4048,6 +4057,21 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             allTimeLineTv.text = "All-Time Accepted Rides: $currentAllTimeRides   |   Total Earning: ₹$currentTotalEarnings"
         }
 
+        val inboxAlertCard = makeCard(ctx, Color.parseColor("#1D1807"), accentGold)
+        val inboxAlertTitleTv = TextView(ctx).apply {
+            text = "📩 Rider Audio & Message Alerts (Tap Play • Tap Clear to remove)"
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(accentGold)
+            setPadding(0, 0, 0, 6)
+        }
+        val inboxAlertListBox = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        inboxAlertCard.addView(inboxAlertTitleTv)
+        inboxAlertCard.addView(inboxAlertListBox)
+        col.addView(inboxAlertCard)
+
         val paymentAlertCard = makeCard(ctx, Color.parseColor("#1D1807"), accentGold)
         val paymentAlertTitleTv = TextView(ctx).apply {
             text = "🔔 Payment Alerts: Checking..."
@@ -4197,6 +4221,75 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             }
         }
 
+        fun refreshRiderInboxAlertsUi(alerts: List<RiderInboxAlert>) {
+            inboxAlertListBox.removeAllViews()
+            if (alerts.isEmpty()) {
+                inboxAlertTitleTv.text = "📩 Rider Audio & Message Alerts: None"
+                return
+            }
+            inboxAlertTitleTv.text = "📩 Rider Audio & Message Alerts (${alerts.size}):"
+            alerts.takeLast(12).reversed().forEach { item ->
+                val row = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = make3dPill(cardDark, borderSlate, 10f)
+                    setPadding(10, 8, 10, 8)
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = 6 }
+                }
+                val labelTv = TextView(ctx).apply {
+                    text = "${item.sender}: ${item.message.ifBlank { "Audio / Message" }}"
+                    textSize = 11f
+                    setTextColor(textWhite)
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        rightMargin = 6
+                    }
+                    setOnClickListener { openAdminRiderChatDialog(ctx, item.riderId) }
+                }
+                row.addView(labelTv)
+
+                if (item.audioB64.isNotBlank()) {
+                    val playBtn = Button(ctx).apply {
+                        text = "▶ Audio"
+                        textSize = 10f
+                        setTypeface(null, Typeface.BOLD)
+                        setTextColor(Color.BLACK)
+                        background = make3dPill(accentGold, Color.parseColor("#FEF08A"), 8f)
+                        setPadding(10, 4, 10, 4)
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply { rightMargin = 4 }
+                        setOnClickListener { playBase64AudioClip(ctx, item.audioB64) }
+                    }
+                    row.addView(playBtn)
+                }
+
+                val clearBtn = Button(ctx).apply {
+                    text = "❌"
+                    textSize = 10f
+                    setTextColor(textWhite)
+                    background = make3dPill(accentRed, borderSlate, 8f)
+                    setPadding(8, 4, 8, 4)
+                    setOnClickListener {
+                        try {
+                            FirebaseDatabase.getInstance().reference
+                                .child("captain_smart_pro")
+                                .child("chats")
+                                .child(item.riderId)
+                                .child(item.keyId)
+                                .removeValue()
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+                row.addView(clearBtn)
+                inboxAlertListBox.addView(row)
+            }
+        }
+
         try {
             val now = System.currentTimeMillis()
             var dbConfigRides = 0
@@ -4213,6 +4306,42 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     .apply()
                 refreshAdminSummaryText()
             }
+
+            FirebaseDatabase.getInstance().reference.child("captain_smart_pro").child("chats")
+                .addValueEventListener(object : ValueEventListener {
+                    override fun onDataChange(snapshot: DataSnapshot) {
+                        val collected = mutableListOf<RiderInboxAlert>()
+                        for (riderSnap in snapshot.children) {
+                            val rId = cleanRiderId(riderSnap.key ?: "")
+                            for (msgSnap in riderSnap.children) {
+                                val sender = msgSnap.child("sender").getValue(String::class.java) ?: "Rider"
+                                if (sender.startsWith("Admin", ignoreCase = true)) continue
+                                val msgKey = msgSnap.key ?: continue
+                                val msgText = msgSnap.child("message").getValue(String::class.java).orEmpty()
+                                val audioB64 = msgSnap.child("audioB64").getValue(String::class.java).orEmpty()
+                                val photoB64 = msgSnap.child("photoB64").getValue(String::class.java).orEmpty()
+                                val tMs = msgSnap.child("time").getValue(Long::class.java) ?: 0L
+                                if (msgText.isNotBlank() || audioB64.isNotBlank() || photoB64.isNotBlank()) {
+                                    collected.add(
+                                        RiderInboxAlert(
+                                            keyId = msgKey,
+                                            riderId = rId,
+                                            sender = sender,
+                                            message = if (audioB64.isNotBlank() && msgText.isBlank()) "Recording Audio" else msgText,
+                                            audioB64 = audioB64,
+                                            photoB64 = photoB64,
+                                            timeMs = tMs
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                        collected.sortBy { it.timeMs }
+                        refreshRiderInboxAlertsUi(collected)
+                    }
+
+                    override fun onCancelled(error: DatabaseError) {}
+                })
 
             FirebaseDatabase.getInstance().reference.child("captain_smart_pro").child("config").child("adminTotalEarnings")
                 .addValueEventListener(object : ValueEventListener {
