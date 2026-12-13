@@ -20,7 +20,7 @@ jobs:
           distribution: 'temurin'
 
       - name: Build Debug APK
-        run: gradle assembleDebug --no-daemon --refresh-dependencies
+        run: gradle assembleDebug --no-daemon
 
       - name: Upload Rider-Special-APK
         uses: actions/upload-artifact@v4
