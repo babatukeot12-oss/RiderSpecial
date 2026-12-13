@@ -198,6 +198,9 @@ class MainActivity : Activity() {
     private var onResumeRefreshCallback: (() -> Unit)? = null
     private var riderSubSyncRefPath: String? = null
     private var riderSubSyncListener: ValueEventListener? = null
+    private var riderCallSyncRefPath: String? = null
+    private var riderCallSyncListener: ValueEventListener? = null
+    private var lastHandledCallKey: String = ""
     private var isRiderDashboardVisible = false
 
     private var activeMediaPlayer: MediaPlayer? = null
@@ -413,6 +416,90 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun activateCallAudioRoute(ctx: Context, enableVoiceMode: Boolean) {
+        try {
+            val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            if (enableVoiceMode) {
+                am.mode = AudioManager.MODE_IN_COMMUNICATION
+                am.isSpeakerphoneOn = true
+                am.setStreamVolume(
+                    AudioManager.STREAM_VOICE_CALL,
+                    am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL),
+                    0
+                )
+                am.setStreamVolume(
+                    AudioManager.STREAM_MUSIC,
+                    am.getStreamMaxVolume(AudioManager.STREAM_MUSIC),
+                    0
+                )
+            } else {
+                am.mode = AudioManager.MODE_NORMAL
+                am.isSpeakerphoneOn = false
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun detachRiderCallWatcher() {
+        val prevPath = riderCallSyncRefPath
+        val prevListener = riderCallSyncListener
+        riderCallSyncRefPath = null
+        riderCallSyncListener = null
+        if (prevPath != null && prevListener != null) {
+            try {
+                FirebaseDatabase.getInstance().reference.child(prevPath).removeEventListener(prevListener)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun attachRiderCallWatcher(ctx: Context, riderId: String) {
+        val cleanId = cleanRiderId(riderId)
+        if (cleanId.isBlank()) return
+        val path = "captain_smart_pro/calls/rider_$cleanId"
+        if (riderCallSyncRefPath == path && riderCallSyncListener != null) return
+        detachRiderCallWatcher()
+
+        val listener = object : ValueEventListener {
+            override fun onDataChange(snap: DataSnapshot) {
+                val st = snap.child("status").getValue(String::class.java) ?: ""
+                val tMs = snap.child("time").getValue(Long::class.java) ?: 0L
+                val exp = snap.child("expiresAt").getValue(Long::class.java) ?: 0L
+                val now = System.currentTimeMillis()
+                val callEventId = "${st}_$tMs"
+                if (st == "RINGING" && (exp <= 0L || now < exp) && callEventId != lastHandledCallKey) {
+                    lastHandledCallKey = callEventId
+                    showRiderMessageNotification(
+                        ctx,
+                        "Incoming Admin Call",
+                        "Admin is calling you • Tap ACCEPT to talk"
+                    )
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            open3dCallSessionDialog(
+                                ctx = ctx,
+                                titleText = "Incoming Admin Call",
+                                subtitleText = "Admin is calling • Tap ACCEPT to talk",
+                                showAcceptReject = true,
+                                isIncomingFromAdmin = true,
+                                callNodePath = path
+                            )
+                        }
+                    }
+                }
+            }
+
+            override fun onCancelled(error: DatabaseError) {}
+        }
+
+        riderCallSyncRefPath = path
+        riderCallSyncListener = listener
+        try {
+            FirebaseDatabase.getInstance().reference.child(path).addValueEventListener(listener)
+        } catch (_: Exception) {
+        }
+    }
+
     private fun open3dCallSessionDialog(
         ctx: Context,
         titleText: String,
@@ -484,12 +571,7 @@ class MainActivity : Activity() {
             ) {
                 requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), reqAudioPerm)
             }
-            try {
-                val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                am?.mode = AudioManager.MODE_IN_COMMUNICATION
-                am?.isSpeakerphoneOn = true
-            } catch (_: Exception) {
-            }
+            activateCallAudioRoute(ctx, enableVoiceMode = true)
             if (!callNodePath.isNullOrBlank()) {
                 try {
                     FirebaseDatabase.getInstance().reference.child(callNodePath).updateChildren(
@@ -498,22 +580,19 @@ class MainActivity : Activity() {
                 } catch (_: Exception) {
                 }
             }
-            statusTv.text = if (isIncomingFromAdmin) {
-                "🔊 Connected • Live Voice Audio Active"
-            } else {
-                "🔊 Call Connected • Live Voice Session Active"
-            }
+            statusTv.text = "🔊 Call Connected • Speaker & Mic ON • Live Voice Active"
+            Toast.makeText(ctx, "Call received • Live audio ON", Toast.LENGTH_SHORT).show()
+            speakText(
+                ctx,
+                true,
+                tr("Call connected. You can speak now.", "कॉल रिसीव हो गई है, आप बोल सकते हैं।", "কল ৰিচিভ হৈছে, আপুনি কথা পাতিব পাৰে।")
+            )
             acceptBtn.visibility = View.GONE
             rejectBtn.text = "📵 END CALL"
         }
 
         rejectBtn.setOnClickListener {
-            try {
-                val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                am?.mode = AudioManager.MODE_NORMAL
-                am?.isSpeakerphoneOn = false
-            } catch (_: Exception) {
-            }
+            activateCallAudioRoute(ctx, enableVoiceMode = false)
             if (!callNodePath.isNullOrBlank()) {
                 try {
                     FirebaseDatabase.getInstance().reference.child(callNodePath).updateChildren(
@@ -539,11 +618,7 @@ class MainActivity : Activity() {
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 )
                 setOnClickListener {
-                    try {
-                        val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                        am?.mode = AudioManager.MODE_NORMAL
-                    } catch (_: Exception) {
-                    }
+                    activateCallAudioRoute(ctx, enableVoiceMode = false)
                     if (!callNodePath.isNullOrBlank()) {
                         try {
                             FirebaseDatabase.getInstance().reference.child(callNodePath).updateChildren(
@@ -3107,6 +3182,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         }
 
         val riderId = riderMobile
+        attachRiderCallWatcher(ctx, riderId)
         val isBlocked = prefs.getBoolean("blocked_$riderId", false)
         if (isBlocked) {
             showBlockedScreen(ctx, riderId, riderName)
@@ -5055,6 +5131,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         val riderId = cleanRiderId(rawRiderId)
         val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
         var attachPhotoB64 = ""
+        var recordingSeconds = 0
+        var isRecordingChatAudio = false
 
         val scroll = ScrollView(ctx)
         val box = LinearLayout(ctx).apply {
@@ -5069,6 +5147,138 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         val msgEt = EditText(ctx).apply {
             hint = tr("Type or speak message...", "संदेश लिखें या बोलें...", "বাৰ্তা লিখক বা কওক...")
         }
+        val audioRecStatusTv = TextView(ctx).apply {
+            text = tr(
+                "Hold '2-Min Audio' button to record (max 120s)",
+                "2 मिनट ऑडियो भेजने के लिए बटन दबाकर रखें (अधिकतम 120s)",
+                "২ মিনিটৰ অডিঅ' পঠিয়াবলৈ বুটাম ধৰি ৰাখক (সৰ্বাধিক ১২০ছেঃ)"
+            )
+            textSize = 11f
+            setTextColor(accentGold)
+            setPadding(0, 8, 0, 4)
+        }
+        val holdAudioBtn = makeStyledButton(
+            ctx,
+            tr("🎙️ HOLD 2-MIN AUDIO", "🎙️ 2 मिनट ऑडियो रिकॉर्ड करें", "🎙️ ২ মিনিট অডিঅ' ৰেকৰ্ড কৰক"),
+            accentBlue
+        ).apply {
+            textSize = 12f
+        }
+
+        val chatAudioTimerRunnable = object : Runnable {
+            override fun run() {
+                if (!isRecordingChatAudio) return
+                recordingSeconds++
+                audioRecStatusTv.text = "Recording... ${recordingSeconds}s / 120s"
+                if (recordingSeconds >= 120) {
+                    holdAudioBtn.dispatchTouchEvent(
+                        MotionEvent.obtain(
+                            System.currentTimeMillis(),
+                            System.currentTimeMillis(),
+                            MotionEvent.ACTION_UP,
+                            0f,
+                            0f,
+                            0
+                        )
+                    )
+                } else {
+                    recordHandler.postDelayed(this, 1000L)
+                }
+            }
+        }
+
+        holdAudioBtn.setOnTouchListener { _, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                        ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != 0
+                    ) {
+                        requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), reqAudioPerm)
+                        return@setOnTouchListener true
+                    }
+                    try {
+                        val outFile = File(ctx.cacheDir, "chat_voice_${riderId}_${System.currentTimeMillis()}.m4a")
+                        val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            MediaRecorder(ctx)
+                        } else {
+                            @Suppress("DEPRECATION")
+                            MediaRecorder()
+                        }.apply {
+                            setAudioSource(MediaRecorder.AudioSource.MIC)
+                            setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                            setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                            setMaxDuration(120_000)
+                            setOutputFile(outFile.absolutePath)
+                            prepare()
+                            start()
+                        }
+                        activeRecorder = recorder
+                        activeRecordFile = outFile
+                        recordingSeconds = 0
+                        isRecordingChatAudio = true
+                        recordHandler.removeCallbacks(chatAudioTimerRunnable)
+                        recordHandler.postDelayed(chatAudioTimerRunnable, 1000L)
+                    } catch (_: Exception) {
+                        Toast.makeText(ctx, "Unable to start audio recording", Toast.LENGTH_SHORT).show()
+                    }
+                    true
+                }
+
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (!isRecordingChatAudio) return@setOnTouchListener true
+                    isRecordingChatAudio = false
+                    recordHandler.removeCallbacks(chatAudioTimerRunnable)
+                    val fileToSend = activeRecordFile
+                    activeRecordFile = null
+                    try {
+                        activeRecorder?.stop()
+                        activeRecorder?.release()
+                    } catch (_: Exception) {
+                    }
+                    activeRecorder = null
+
+                    if (fileToSend != null && fileToSend.exists() && fileToSend.length() > 0L) {
+                        val durSec = recordingSeconds.coerceAtLeast(1)
+                        val now = System.currentTimeMillis()
+                        val b64 = Base64.encodeToString(fileToSend.readBytes(), Base64.NO_WRAP)
+                        fileToSend.delete()
+
+                        val line = "Voice message (${durSec}s)"
+                        val updated = (chatTv.text.toString() + "\n$riderName ($riderId): $line").trim()
+                        chatTv.text = updated
+                        prefs.edit().putString("local_chat_$riderId", updated).apply()
+
+                        try {
+                            val chatRef = FirebaseDatabase.getInstance().reference
+                                .child("captain_smart_pro")
+                                .child("chats")
+                                .child(riderId)
+                            val key = chatRef.push().key
+                            if (key != null) {
+                                chatRef.child(key).setValue(
+                                    mapOf(
+                                        "sender" to "$riderName ($riderId)",
+                                        "riderId" to riderId,
+                                        "message" to line,
+                                        "audioB64" to b64,
+                                        "photoB64" to "",
+                                        "time" to now,
+                                        "expiresAt" to (now + TimeUnit.HOURS.toMillis(24))
+                                    )
+                                )
+                            }
+                        } catch (_: Exception) {
+                        }
+                        audioRecStatusTv.text = "Sent ${durSec}s audio to Admin."
+                        Toast.makeText(ctx, "Audio recording sent to Admin", Toast.LENGTH_SHORT).show()
+                    }
+                    true
+                }
+
+                else -> false
+            }
+        }
+
         val photoPreview = ImageView(ctx).apply {
             layoutParams = LinearLayout.LayoutParams(180, 180).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
@@ -5125,6 +5335,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
         box.addView(chatTv)
         box.addView(msgEt)
+        box.addView(audioRecStatusTv)
+        box.addView(holdAudioBtn)
         box.addView(photoPreview)
         box.addView(pickPhotoBtn)
         box.addView(sendBtn)
@@ -5133,6 +5345,10 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         AlertDialog.Builder(ctx)
             .setTitle(tr("💬 Live Chat", "💬 लाइव चैट", "💬 লাইভ চেট"))
             .setView(scroll)
+            .setOnDismissListener {
+                isRecordingChatAudio = false
+                recordHandler.removeCallbacks(chatAudioTimerRunnable)
+            }
             .setNegativeButton(tr("Close", "बंद करें", "বন্ধ কৰক"), null)
             .show()
     }
@@ -5736,6 +5952,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         syncTodayStatsInPrefs(ctx)
         val riderId = cleanRiderId(rawRiderId)
         attachRiderSubscriptionWatcher(ctx, riderId, riderName)
+        attachRiderCallWatcher(ctx, riderId)
 
         val prefs = ctx.getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
         val pickupDef = prefs.getString("pickup_km", "1.0") ?: "1.0"
@@ -6384,43 +6601,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             popup.show()
         }
 
-        try {
-            FirebaseDatabase.getInstance().reference
-                .child("captain_smart_pro")
-                .child("calls")
-                .child("rider_$riderId")
-                .addValueEventListener(object : ValueEventListener {
-                    override fun onDataChange(snap: DataSnapshot) {
-                        val st = snap.child("status").getValue(String::class.java) ?: ""
-                        val exp = snap.child("expiresAt").getValue(Long::class.java) ?: 0L
-                        val now = System.currentTimeMillis()
-                        if (st == "RINGING" && (exp <= 0L || now < exp)) {
-                            riderVehicleBadge.alpha = 1.0f
-                            showRiderMessageNotification(
-                                ctx,
-                                "Incoming Admin Call",
-                                "Admin is calling you • Tap to open Captain Smart Pro"
-                            )
-                            runOnUiThread {
-                                if (!isFinishing && !isDestroyed && isRiderDashboardVisible) {
-                                    open3dCallSessionDialog(
-                                        ctx = ctx,
-                                        titleText = "Incoming Admin Call",
-                                        subtitleText = "Admin is calling • Accept or Reject",
-                                        showAcceptReject = true,
-                                        isIncomingFromAdmin = true,
-                                        callNodePath = "captain_smart_pro/calls/rider_$riderId"
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    override fun onCancelled(error: DatabaseError) {}
-                })
-        } catch (_: Exception) {
-        }
-
         fleetRow.addView(fleetLeft)
         fleetRow.addView(autoAcceptBtn)
         fleetCard.addView(fleetRow)
@@ -6787,6 +6967,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         isRiderDashboardVisible = false
         onResumeRefreshCallback = null
         detachRiderSubscriptionWatcher()
+        detachRiderCallWatcher()
         stopLocationLoop()
         stopActiveMedia()
         recordHandler.removeCallbacksAndMessages(null)
