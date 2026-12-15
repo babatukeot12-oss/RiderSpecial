@@ -35,10 +35,11 @@ class RideAutoAcceptService : AccessibilityService() {
     private val fastRetryRunnable = object : Runnable {
         override fun run() {
             val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val engineActive = prefs.getBoolean("engine_active", true)
             val autoAcceptEnabled = prefs.getBoolean("auto_accept_enabled", true)
             val retryMs = prefs.getLong("repeat_tap_interval_ms", 185L).coerceIn(180L, 260L)
 
-            if (autoAcceptEnabled) {
+            if (engineActive && autoAcceptEnabled) {
                 evaluateAndTapOrders(prefs)
                 handler.postDelayed(this, retryMs)
             }
@@ -51,6 +52,12 @@ class RideAutoAcceptService : AccessibilityService() {
         if (!prefs.contains("repeat_tap_interval_ms")) {
             prefs.edit().putLong("repeat_tap_interval_ms", 185L).apply()
         }
+        if (!prefs.contains("engine_active")) {
+            prefs.edit().putBoolean("engine_active", true).apply()
+        }
+        if (!prefs.contains("auto_accept_enabled")) {
+            prefs.edit().putBoolean("auto_accept_enabled", true).apply()
+        }
         cleanupExpiredHistory(prefs)
         handler.removeCallbacks(fastRetryRunnable)
         handler.post(fastRetryRunnable)
@@ -60,6 +67,7 @@ class RideAutoAcceptService : AccessibilityService() {
         if (event == null) return
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         cleanupExpiredHistory(prefs)
+        if (!prefs.getBoolean("engine_active", true)) return
         if (!prefs.getBoolean("auto_accept_enabled", true)) return
         evaluateAndTapOrders(prefs)
     }
@@ -77,10 +85,11 @@ class RideAutoAcceptService : AccessibilityService() {
         val root = rootInActiveWindow ?: return
         val ownPkg = packageName
 
+        val onlyRapido = prefs.getBoolean("filter_only_rapido", false)
         val minFareEnabled = prefs.getBoolean("filter_min_fare_enabled", false)
         val minFareValue = prefs.getString("min_fare_value", "0")?.toDoubleOrNull() ?: 0.0
 
-        val parcelEnabled = prefs.getBoolean("filter_parcel_enabled", false)
+        val parcelModeOn = prefs.getBoolean("parcel_mode_enabled", false)
         val parcelMinFare = prefs.getString("parcel_min_fare_value", minFareValue.toString())
             ?.toDoubleOrNull() ?: minFareValue
 
@@ -103,6 +112,9 @@ class RideAutoAcceptService : AccessibilityService() {
         for (node in allNodes) {
             val pkg = node.packageName?.toString() ?: ""
             if (pkg == ownPkg) continue
+            if (onlyRapido && pkg.isNotEmpty() && !pkg.lowercase(Locale.ROOT).contains("rapido")) {
+                continue
+            }
 
             val rect = Rect()
             node.getBoundsInScreen(rect)
@@ -133,7 +145,7 @@ class RideAutoAcceptService : AccessibilityService() {
             val dropKm = extractDropDistance(combinedText)
             val isParcel = combinedText.lowercase(Locale.ROOT).contains("parcel")
 
-            val passesParcel = !parcelEnabled || !isParcel || ((amount ?: 0.0) >= parcelMinFare)
+            val passesParcel = !parcelModeOn || !isParcel || ((amount ?: 0.0) >= parcelMinFare)
             val passesFare = !minFareEnabled || (amount != null && amount >= minFareValue)
             val passesPickup = !pickupEnabled || (pickupKm != null && pickupKm <= maxPickupKm)
             val passesDrop = !dropEnabled || (dropKm != null && dropKm <= maxDropKm)
@@ -193,7 +205,7 @@ class RideAutoAcceptService : AccessibilityService() {
         textBlocks: List<Pair<String, Rect>>,
         btnRect: Rect
     ): List<String> {
-        val verticalWindow = max(420, btnRect.height() * 6)
+        val verticalWindow = max(460, btnRect.height() * 7)
         val topLimit = btnRect.top - verticalWindow
         val bottomLimit = btnRect.bottom + verticalWindow
 
@@ -244,7 +256,7 @@ class RideAutoAcceptService : AccessibilityService() {
         order: CandidateOrder,
         timestampMs: Long
     ) {
-        val sig = "${order.amount ?: ""}|${order.rawText.take(80)}"
+        val sig = "${order.amount ?: ""}|${order.rawText.take(90)}"
         if (sig == lastLoggedSignature && (timestampMs - lastLoggedTime) < 2500L) {
             return
         }
