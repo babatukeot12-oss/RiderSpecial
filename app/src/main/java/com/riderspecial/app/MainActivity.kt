@@ -15,7 +15,6 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -226,7 +225,7 @@ class MainActivity : ComponentActivity() {
             contentContainer.addView(buildRiderTabBar3D())
             when (activeTab) {
                 "HISTORY" -> renderRiderHistory4h()
-                "MESSENGER" -> renderMessengerPanel(isAdmin = false)
+                "MESSENGER" -> contentContainer.addView(renderMessengerPanel(isAdmin = false))
                 "PLAN" -> renderRiderPlanPanel()
                 else -> renderRiderHome()
             }
@@ -465,7 +464,6 @@ class MainActivity : ComponentActivity() {
         adminStatusCard.addView(statusRow)
         contentContainer.addView(adminStatusCard)
 
-        // Total / Online / Offline Riders row
         val countsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -475,17 +473,23 @@ class MainActivity : ComponentActivity() {
         }
 
         countsRow.addView(make3DMetricBox("Total Riders", totalRiders.toString(), "#FACC15", "#191923").apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = 6 }
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = 6
+            }
         })
         countsRow.addView(make3DMetricBox("Online Riders", onlineRiders.toString(), "#4ADE80", "#12211A").apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginHorizontal = 4 }
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = 4
+                marginEnd = 4
+            }
         })
         countsRow.addView(make3DMetricBox("Offline Riders", offlineRiders.toString(), "#CBD5E1", "#1B1B24").apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = 6 }
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = 6
+            }
         })
         contentContainer.addView(countsRow)
 
-        // All-Time Earning & Today Earning (✓ card)
         val earningRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -524,7 +528,6 @@ class MainActivity : ComponentActivity() {
 
         contentContainer.addView(earningRow)
 
-        // Send Message to All Riders (without "(30m)", with Audio/Voice & Delete for all)
         val broadcastCard = make3DCard("#171722", "#D4AF37", radiusDp = 20f).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -616,7 +619,6 @@ class MainActivity : ComponentActivity() {
         broadcastCard.addView(btnRow1)
         broadcastCard.addView(pickAudioBtn)
 
-        // Active broadcasts list with Delete (removes for all riders)
         val broadcasts = getJsonArray(prefs, "admin_broadcasts")
         for (i in 0 until broadcasts.length()) {
             val item = broadcasts.optJSONObject(i) ?: continue
@@ -651,7 +653,6 @@ class MainActivity : ComponentActivity() {
 
         contentContainer.addView(broadcastCard)
 
-        // Messenger Inbox (12h retention + Admin delete syncs removal from rider Messenger)
         val messengerHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -716,7 +717,6 @@ class MainActivity : ComponentActivity() {
     private fun renderRiderHome() {
         val prefs = getSharedPreferences(RideAutoAcceptService.PREFS_NAME, Context.MODE_PRIVATE)
 
-        // Admin Broadcasts visible to ALL riders (even expired plan)
         val broadcasts = getJsonArray(prefs, "admin_broadcasts")
         if (broadcasts.length() > 0) {
             val bCard = make3DCard("#1A1526", "#A78BFA", radiusDp = 18f).apply {
@@ -1017,7 +1017,8 @@ class MainActivity : ComponentActivity() {
                 pickPhotoLauncher.launch("image/*")
             }.apply {
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginHorizontal = 4
+                    marginStart = 4
+                    marginEnd = 4
                 }
             }
 
