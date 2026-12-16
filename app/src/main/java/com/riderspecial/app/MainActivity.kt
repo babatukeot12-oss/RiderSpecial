@@ -1065,39 +1065,7 @@ class MainActivity : ComponentActivity() {
         } finally {
             mediaRecorder = null
             isRecordingVoice = false
-        }
-        if (autoFinish) {
-            Toast.makeText(this, "2-minute limit reached. Tap Send or Reject.", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun rejectRecordedAudio() {
-        stopVoiceRecording(autoFinish = false)
-        recordedAudioFile?.delete()
-        recordedAudioFile = null
-        recordTimerTextView?.text = "00:00 / 02:00"
-    }
-
-    private fun sendRecordedAudioToAdmin(note: String) {
-        val file = recordedAudioFile
-        if (file == null || !file.exists()) {
-            Toast.makeText(this, "Pehle audio record karein", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val bytes = file.readBytes()
-        val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
-        val now = System.currentTimeMillis()
-
-        val payload = mapOf(
-            "riderName" to riderName,
-            "riderMobile" to riderMobile,
-            "type" to "VOICE_2MIN",
-            "text" to note,
-            "audioBase64" to encoded,
-            "createdAt" to now,
-            "expiresAt" to (now + TWELVE_HOURS_MS)
-        )
-        db.reference.child("admin_inbox").push().setValue(payload)
+ld("admin_inbox").push().setValue(payload)
         rejectRecordedAudio()
         Toast.makeText(this, "2-min voice sent to Admin", Toast.LENGTH_SHORT).show()
     }
