@@ -6,6 +6,11 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.annotation.DrawableRes
 import java.util.Locale
+import java.util.concurrent.TimeUnit
+
+// Validity valid until December 31, 2099 (23:59:59 UTC)
+const val FLEET_VALIDITY_2099_MS: Long = 4102444799000L
+val RIDE_HISTORY_TTL_4H_MS: Long = TimeUnit.HOURS.toMillis(4)
 
 enum class VehicleType(
     val key: String,
@@ -52,10 +57,38 @@ data class RiderProfileData(
     val latitude: Double? = null,
     val longitude: Double? = null,
     val lastLocationUpdatedAt: Long = 0L,
-    val photoUrl: String? = null
+    val photoUrl: String? = null,
+    val validUntilMs: Long = FLEET_VALIDITY_2099_MS
 )
 
+data class AcceptedRideHistoryItem(
+    val id: String = "",
+    val pickupKm: String = "",
+    val pickupAddress: String = "",
+    val dropKm: String = "",
+    val dropAddress: String = "",
+    val fareRs: Int = 0,
+    val acceptedAtMs: Long = 0L,
+    val expiresAtMs: Long = 0L
+) {
+    fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean {
+        val exp = if (expiresAtMs > 0L) expiresAtMs else (acceptedAtMs + RIDE_HISTORY_TTL_4H_MS)
+        return acceptedAtMs <= 0L || nowMs >= exp
+    }
+}
+
 object RiderActionHelper {
+
+    fun isAppValidUntil2099(nowMs: Long = System.currentTimeMillis()): Boolean {
+        return nowMs <= FLEET_VALIDITY_2099_MS
+    }
+
+    fun pruneExpiredRides(
+        items: List<AcceptedRideHistoryItem>,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<AcceptedRideHistoryItem> {
+        return items.filterNot { it.isExpired(nowMs) }
+    }
 
     fun locationFreshnessText(lat: Double?, lng: Double?, isSharing: Boolean, updatedAt: Long): String {
         if (!isSharing || lat == null || lng == null || updatedAt <= 0L) {
