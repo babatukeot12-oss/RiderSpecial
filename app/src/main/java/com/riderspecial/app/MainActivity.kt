@@ -38,7 +38,6 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupMenu
@@ -58,13 +57,11 @@ import com.google.firebase.database.FirebaseDatabase
 import com.google.firebase.database.MutableData
 import com.google.firebase.database.Transaction
 import com.google.firebase.database.ValueEventListener
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.TimeUnit
 
 class MainActivity : ComponentActivity() {
 
@@ -289,7 +286,6 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun attachRealtimeSync() {
-        // Sync locked subscription/plan config from admin without overwriting when user saves
         db.reference.child("config").child("refer_settings")
             .addValueEventListener(object : ValueEventListener {
                 override fun onDataChange(snapshot: DataSnapshot) {
@@ -303,7 +299,6 @@ class MainActivity : ComponentActivity() {
                 override fun onCancelled(error: DatabaseError) {}
             })
 
-        // Sync rider subscription/trial validity & instant approval
         if (riderMobile.isNotBlank()) {
             db.reference.child("riders").child(riderMobile)
                 .addValueEventListener(object : ValueEventListener {
@@ -334,7 +329,6 @@ class MainActivity : ComponentActivity() {
                     override fun onCancelled(error: DatabaseError) {}
                 })
 
-            // Sync 12-hour ride history for today's accepted rides & today's earning
             val now = System.currentTimeMillis()
             db.reference.child("ride_history_12h").child(riderMobile)
                 .orderByChild("expiresAt")
@@ -361,7 +355,6 @@ class MainActivity : ComponentActivity() {
                     override fun onCancelled(error: DatabaseError) {}
                 })
 
-            // Listen for incoming live calls to rider
             db.reference.child("live_calls").child(riderMobile)
                 .addValueEventListener(object : ValueEventListener {
                     override fun onDataChange(snapshot: DataSnapshot) {
@@ -378,7 +371,6 @@ class MainActivity : ComponentActivity() {
                 })
         }
 
-        // Admin listeners for rider messages/audios/photos & payment requests
         db.reference.child("admin_inbox").limitToLast(20)
             .addChildEventListener(object : ChildEventListener {
                 override fun onChildAdded(snapshot: DataSnapshot, previousChildName: String?) {
@@ -434,7 +426,6 @@ class MainActivity : ComponentActivity() {
                 override fun onCancelled(error: DatabaseError) {}
             })
 
-        // Admin earnings & rides summary
         db.reference.child("stats")
             .addValueEventListener(object : ValueEventListener {
                 override fun onDataChange(snapshot: DataSnapshot) {
@@ -486,9 +477,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    // =========================================================================
-    // RIDER PANEL (4H History removed from home; 12H History in top-right 3-dot)
-    // =========================================================================
     private fun renderRiderPanel() {
         val scroll = ScrollView(this).apply {
             setBackgroundColor(Color.parseColor("#0B0A08"))
@@ -503,7 +491,6 @@ class MainActivity : ComponentActivity() {
             setPadding(dp(14), dp(14), dp(14), dp(28))
         }
 
-        // Top Header Bar
         val topRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -572,7 +559,6 @@ class MainActivity : ComponentActivity() {
         topRow.addView(rightCol)
         mainCol.addView(topRow)
 
-        // Box 2 & Box 3: Today Accept Ride & Today Earning
         val statsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -611,7 +597,6 @@ class MainActivity : ComponentActivity() {
         })
         mainCol.addView(statsRow)
 
-        // Utility row: Downloaded Apps & Display Over Apps (4H HISTORY button removed)
         val utilityRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -637,7 +622,6 @@ class MainActivity : ComponentActivity() {
         })
         mainCol.addView(utilityRow)
 
-        // Rider Help, HD Photo, 2-Min Live Voice Recording & Payment Request
         val helpCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(12), dp(12), dp(12))
@@ -692,7 +676,6 @@ class MainActivity : ComponentActivity() {
         helpCard.addView(callAdminBtn)
         mainCol.addView(helpCard)
 
-        // Refer & Earn 3D Trigger Card
         val referCard = makeDarkCardButton("🎁 3D REFER & EARN (Code: $riderMobile)").apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -702,7 +685,6 @@ class MainActivity : ComponentActivity() {
         }
         mainCol.addView(referCard)
 
-        // Ride Rules & Filters
         val rulesCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(12), dp(12), dp(12))
@@ -769,7 +751,6 @@ class MainActivity : ComponentActivity() {
 
     private fun showRiderThreeDotMenu(anchor: View) {
         val popup = PopupMenu(this, anchor)
-        // Crossed "All Riders Message" removed; 12-Hour History added here
         popup.menu.add(0, 1, 0, "🕒 History (12h Valid)")
         popup.menu.add(0, 2, 1, "🎁 3D Refer & Earn")
         popup.menu.add(0, 3, 2, "📞 Live Call Admin")
@@ -1176,9 +1157,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    // =========================================================================
-    // ADMIN PANEL
-    // =========================================================================
     private fun renderAdminPanel() {
         val scroll = ScrollView(this).apply {
             setBackgroundColor(Color.parseColor("#0B0A08"))
@@ -1214,7 +1192,6 @@ class MainActivity : ComponentActivity() {
         })
         col.addView(header)
 
-        // Alert banners for Rider Audio/Message/Photo & Payment Requests
         val audioBanner = TextView(this).apply {
             text = "Rider Audio & Message Alerts: None"
             setTextColor(Color.parseColor("#FDE68A"))
@@ -1243,7 +1220,6 @@ class MainActivity : ComponentActivity() {
         adminPaymentAlertBanner = payBanner
         col.addView(payBanner)
 
-        // Box 4: Today Earning & Total Earning & Total Rides
         val earnRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -1297,7 +1273,6 @@ class MainActivity : ComponentActivity() {
         adminTodayEarningText = todayEarnBanner
         col.addView(todayEarnBanner)
 
-        // Admin management buttons: Riders & Validity, Refer Bonus Days, Direct Rider Media & Call
         val adminToolsRow1 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -1332,7 +1307,6 @@ class MainActivity : ComponentActivity() {
         })
         col.addView(adminToolsRow2)
 
-        // Preserved Home Box: Send Message to All Riders
         val broadcastCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(12), dp(12), dp(12))
@@ -1698,9 +1672,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    // =========================================================================
-    // LIVE CALLING (Kiring-Kiring Ringing, Timer, Loudspeaker, Admin-Only Mute)
-    // =========================================================================
     private fun startCallToAdmin() {
         db.reference.child("live_calls").child(riderMobile).setValue(
             mapOf("status" to "RINGING", "caller" to "Rider ($riderName)", "at" to System.currentTimeMillis())
@@ -1770,7 +1741,6 @@ class MainActivity : ComponentActivity() {
         }
         box.addView(speakerBtn)
 
-        // Mute button ONLY in Admin panel; Rider panel does NOT have mute button
         if (allowMuteButton) {
             val muteBtn = makeDarkCardButton("🎙 Mute: OFF").apply {
                 layoutParams = LinearLayout.LayoutParams(
@@ -1900,9 +1870,6 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    // =========================================================================
-    // UI HELPERS
-    // =========================================================================
     private fun makeGoldButton(label: String, bgHex: String, textHex: String): Button {
         return Button(this).apply {
             text = label
