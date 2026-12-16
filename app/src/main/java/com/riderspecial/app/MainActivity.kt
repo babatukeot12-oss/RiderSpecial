@@ -29,6 +29,7 @@ import android.location.LocationManager
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.MediaRecorder
+import android.net.TrafficStats
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
@@ -37,6 +38,7 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.Process
 import android.provider.MediaStore
 import android.provider.Settings
 import android.speech.RecognitionListener
@@ -66,6 +68,7 @@ import com.google.firebase.database.FirebaseDatabase
 import com.google.firebase.database.ValueEventListener
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -75,6 +78,8 @@ class MainActivity : Activity() {
 
     private val PREFS_NAME = "captain_smart_pro_state"
     private val VALIDITY_2099_MS: Long = 4102444799000L
+    private val RIDER_MSG_TTL_12H_MS: Long = TimeUnit.HOURS.toMillis(12)
+    private val RIDE_HISTORY_TTL_4H_MS: Long = TimeUnit.HOURS.toMillis(4)
 
     private enum class VehicleCategory(val key: String, val label: String, val accentHex: String) {
         BIKE("bike", "Bike", "#EAB308"),
@@ -135,6 +140,16 @@ class MainActivity : Activity() {
         val timeMs: Long
     )
 
+    private data class RideHistoryCardItem(
+        val expiresAtMs: Long,
+        val timeText: String,
+        val pickupKm: String,
+        val pickupAddr: String,
+        val dropKm: String,
+        val dropAddr: String,
+        val fareRs: Int
+    )
+
     private val currentAppVersionCode = 2
     private var adminPassport = "dinakeot1990"
     private val wifeSecurityAnswerNormalized = "bobitagowalakeot"
@@ -154,7 +169,7 @@ class MainActivity : Activity() {
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
-    private var selectedLang = "EN"
+    private var selectedLang = "HI"
     private var onNextTtsDone: (() -> Unit)? = null
 
     private var speechRecognizer: SpeechRecognizer? = null
@@ -171,7 +186,6 @@ class MainActivity : Activity() {
     private var updateDeadlineMillis = 0L
 
     private var broadcastMessage = ""
-    private var broadcastExpiresAtMs = 0L
     private var customAboutText = ""
     private var customQrTitle = "UPI / Rider Payment QR"
     private var customQrBase64 = ""
@@ -186,10 +200,12 @@ class MainActivity : Activity() {
     private var updateDelayHours = 24L
 
     private var pendingPhotoCallback: ((String) -> Unit)? = null
+    private var pendingAudioCallback: ((Uri) -> Unit)? = null
     private var pendingEngineActivateCallback: (() -> Unit)? = null
     private val reqPickImage = 4091
     private val reqEngineLocationPerm = 4092
     private val reqAudioPerm = 4093
+    private val reqPickAudio = 4094
     private var lastNotifiedMsgKey = ""
     private var lastNotifiedPaymentKey = ""
     private var lowBatteryAlertSpoken = false
@@ -198,6 +214,10 @@ class MainActivity : Activity() {
     private var latestLng: Double? = null
     private var lastLocationFixTime: Long = 0L
     private var lastMovementText: String = "Live"
+
+    private var lastNetSpeedSampleMs = 0L
+    private var lastNetRxBytes = -1L
+    private var lastNetTxBytes = -1L
 
     private val locationHandler = Handler(Looper.getMainLooper())
     private var isLocationLoopRunning = false
@@ -219,6 +239,7 @@ class MainActivity : Activity() {
     private var activeRecorder: MediaRecorder? = null
     private var activeRecordFile: File? = null
     private val recordHandler = Handler(Looper.getMainLooper())
+    private val callTimerHandler = Handler(Looper.getMainLooper())
     private val gpsUiHandler = Handler(Looper.getMainLooper())
     private var activeGpsUiRunnable: Runnable? = null
 
@@ -291,6 +312,36 @@ class MainActivity : Activity() {
     private val textWhite = Color.parseColor("#FFFBEB")
     private val textMuted = Color.parseColor("#C7B47B")
 
+    private fun readLiveNetworkSpeedLabel(): String {
+        return try {
+            val uid = Process.myUid()
+            val rxNow = TrafficStats.getUidRxBytes(uid)
+            val txNow = TrafficStats.getUidTxBytes(uid)
+            val now = System.currentTimeMillis()
+            if (rxNow < 0L && txNow < 0L) return "Net: Lite"
+            if (lastNetSpeedSampleMs <= 0L || (lastNetRxBytes < 0L && lastNetTxBytes < 0L)) {
+                lastNetSpeedSampleMs = now
+                lastNetRxBytes = rxNow.coerceAtLeast(0L)
+                lastNetTxBytes = txNow.coerceAtLeast(0L)
+                return "Net: 0.0 KB/s"
+            }
+            val dtMs = (now - lastNetSpeedSampleMs).coerceAtLeast(250L)
+            val rxDiff = (rxNow.coerceAtLeast(0L) - lastNetRxBytes).coerceAtLeast(0L)
+            val txDiff = (txNow.coerceAtLeast(0L) - lastNetTxBytes).coerceAtLeast(0L)
+            val bps = ((rxDiff + txDiff) * 1000.0) / dtMs.toDouble()
+            lastNetSpeedSampleMs = now
+            lastNetRxBytes = rxNow.coerceAtLeast(0L)
+            lastNetTxBytes = txNow.coerceAtLeast(0L)
+            if (bps >= 1024.0 * 1024.0) {
+                String.format(Locale.US, "Net: %.2f MB/s", bps / (1024.0 * 1024.0))
+            } else {
+                String.format(Locale.US, "Net: %.1f KB/s", bps / 1024.0)
+            }
+        } catch (_: Exception) {
+            "Net: Lite"
+        }
+    }
+
     private fun stopDashboardUiTicker() {
         activeGpsUiRunnable?.let { gpsUiHandler.removeCallbacks(it) }
         activeGpsUiRunnable = null
@@ -302,25 +353,14 @@ class MainActivity : Activity() {
             .replace(Regex("[^a-z0-9]"), "")
     }
 
-    private fun isBroadcastActiveNow(nowMs: Long = System.currentTimeMillis()): Boolean {
-        if (broadcastMessage.isBlank()) return false
-        return broadcastExpiresAtMs <= 0L || nowMs < broadcastExpiresAtMs
-    }
-
     private fun cleanupExpiredTemporaryData(ctx: Context) {
         val now = System.currentTimeMillis()
-        val maxAgeMs = TimeUnit.HOURS.toMillis(24)
         val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-        if (broadcastExpiresAtMs > 0L && now >= broadcastExpiresAtMs) {
-            broadcastMessage = ""
-            broadcastExpiresAtMs = 0L
-            prefs.edit()
-                .remove("broadcast_msg")
-                .remove("broadcast_expires_at")
-                .apply()
-        }
+        // Prune 4-hour ride history
+        pruneExpired4HourRideHistoryInPrefs(prefs, now)
 
+        // Prune 12-hour rider chat messages in Firebase & cache
         try {
             val chatsRef = FirebaseDatabase.getInstance().reference
                 .child("captain_smart_pro")
@@ -332,8 +372,8 @@ class MainActivity : Activity() {
                         val msgKey = msgNode.key ?: continue
                         val tMs = msgNode.child("time").getValue(Long::class.java) ?: 0L
                         val expMs = msgNode.child("expiresAt").getValue(Long::class.java) ?: 0L
-                        val expired = (expMs > 0L && now >= expMs) || (tMs > 0L && (now - tMs) >= maxAgeMs)
-                        if (expired) {
+                        val effectiveExp = if (expMs > 0L) expMs else (tMs + RIDER_MSG_TTL_12H_MS)
+                        if (tMs <= 0L || now >= effectiveExp) {
                             chatsRef.child(rKey).child(msgKey).removeValue()
                         }
                     }
@@ -344,12 +384,108 @@ class MainActivity : Activity() {
 
         try {
             ctx.cacheDir.listFiles()?.forEach { f ->
-                if (f.isFile && (now - f.lastModified()) >= maxAgeMs) {
+                if (f.isFile && (now - f.lastModified()) >= RIDER_MSG_TTL_12H_MS) {
                     f.delete()
                 }
             }
         } catch (_: Exception) {
         }
+    }
+
+    private fun pruneExpired4HourRideHistoryInPrefs(
+        prefs: android.content.SharedPreferences,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<RideHistoryCardItem> {
+        val raw = prefs.getString("accepted_ride_history_4h", "") ?: ""
+        if (raw.isBlank()) return emptyList()
+        val items = mutableListOf<RideHistoryCardItem>()
+        val keptLines = mutableListOf<String>()
+        raw.lineSequence().forEach { line ->
+            val trimmed = line.trim()
+            if (trimmed.isBlank()) return@forEach
+            val parts = trimmed.split("||")
+            val expMs = parts.getOrNull(0)?.toLongOrNull() ?: 0L
+            if (expMs > nowMs) {
+                keptLines.add(trimmed)
+                items.add(
+                    RideHistoryCardItem(
+                        expiresAtMs = expMs,
+                        timeText = parts.getOrNull(1).orEmpty().ifBlank { "--:--" },
+                        pickupKm = parts.getOrNull(2).orEmpty().ifBlank { "N/A" },
+                        pickupAddr = parts.getOrNull(3).orEmpty().ifBlank { "Pickup Location" },
+                        dropKm = parts.getOrNull(4).orEmpty().ifBlank { "N/A" },
+                        dropAddr = parts.getOrNull(5).orEmpty().ifBlank { "Drop Location" },
+                        fareRs = parts.getOrNull(6)?.toIntOrNull() ?: 0
+                    )
+                )
+            }
+        }
+        val joined = keptLines.joinToString("\n")
+        if (joined != raw) {
+            prefs.edit().putString("accepted_ride_history_4h", joined).apply()
+        }
+        return items
+    }
+
+    private fun openFourHourRideHistoryDialog(ctx: Context) {
+        val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        val list = pruneExpired4HourRideHistoryInPrefs(prefs, now)
+
+        val scroll = ScrollView(ctx).apply {
+            setBackgroundColor(bgDark)
+            setPadding(16, 14, 16, 22)
+        }
+        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+
+        col.addView(TextView(ctx).apply {
+            text = "🕒 3D Ride History (Auto-Deletes After 4 Hours)"
+            textSize = 16f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(accentGold)
+            setPadding(0, 0, 0, 10)
+        })
+
+        if (list.isEmpty()) {
+            val emptyCard = makeCard(ctx, cardDark, borderSlate)
+            emptyCard.addView(TextView(ctx).apply {
+                text = "पिछले 4 घंटों में कोई एक्सेप्टेड राइड हिस्ट्री मौजूद नहीं है (4 घंटे बाद हिस्ट्री अपने आप हट जाती है)।"
+                textSize = 13f
+                setTextColor(textMuted)
+            })
+            col.addView(emptyCard)
+        } else {
+            list.forEach { item ->
+                val remMin = ((item.expiresAtMs - now) / TimeUnit.MINUTES.toMillis(1)).coerceAtLeast(1L)
+                val h = remMin / 60L
+                val m = remMin % 60L
+                val itemCard = makeCard(ctx, cardElevated, accentGold)
+                itemCard.addView(TextView(ctx).apply {
+                    text = "💰 ₹${item.fareRs}  •  🕒 ${item.timeText}  •  ⏳ ${h}h ${m}m left"
+                    textSize = 14f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(accentGreenBright)
+                })
+                itemCard.addView(TextView(ctx).apply {
+                    text = "📍 Pickup (${item.pickupKm}): ${item.pickupAddr}"
+                    textSize = 12f
+                    setTextColor(textWhite)
+                    setPadding(0, 6, 0, 4)
+                })
+                itemCard.addView(TextView(ctx).apply {
+                    text = "🏁 Drop (${item.dropKm}): ${item.dropAddr}"
+                    textSize = 12f
+                    setTextColor(accentGold)
+                })
+                col.addView(itemCard)
+            }
+        }
+
+        scroll.addView(col)
+        AlertDialog.Builder(ctx)
+            .setView(scroll)
+            .setNegativeButton(tr("Close", "बंद करें", "বন্ধ কৰক"), null)
+            .show()
     }
 
     private fun saveBitmapToGalleryFile(ctx: Context, bitmap: Bitmap, fileName: String): Boolean {
@@ -379,6 +515,35 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun saveAudioClipToGalleryOrDownloads(ctx: Context, audioBytes: ByteArray, fileName: String): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, "audio/mp4")
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/CaptainSmartPro")
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                val resolver = ctx.contentResolver
+                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
+                resolver.openOutputStream(uri)?.use { it.write(audioBytes) } ?: return false
+                values.clear()
+                values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+                true
+            } else {
+                @Suppress("DEPRECATION")
+                val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "CaptainSmartPro")
+                if (!dir.exists()) dir.mkdirs()
+                val out = File(dir, fileName)
+                FileOutputStream(out).use { it.write(audioBytes) }
+                true
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun playBase64AudioClip(ctx: Context, audioB64: String) {
         try {
             stopActiveMedia()
@@ -397,7 +562,7 @@ class MainActivity : Activity() {
                 start()
             }
             activeMediaPlayer = mp
-            Toast.makeText(ctx, "Playing rider audio...", Toast.LENGTH_SHORT).show()
+            Toast.makeText(ctx, "Playing audio (${readLiveNetworkSpeedLabel()})", Toast.LENGTH_SHORT).show()
         } catch (_: Exception) {
             Toast.makeText(ctx, "Unable to play audio right now", Toast.LENGTH_SHORT).show()
         }
@@ -435,12 +600,12 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun activateCallAudioRoute(ctx: Context, enableVoiceMode: Boolean) {
+    private fun activateCallAudioRoute(ctx: Context, enableVoiceMode: Boolean, speakerOn: Boolean = true) {
         try {
             val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
             if (enableVoiceMode) {
                 am.mode = AudioManager.MODE_IN_COMMUNICATION
-                am.isSpeakerphoneOn = true
+                am.isSpeakerphoneOn = speakerOn
                 am.setStreamVolume(
                     AudioManager.STREAM_VOICE_CALL,
                     am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL),
@@ -456,6 +621,28 @@ class MainActivity : Activity() {
                 am.isSpeakerphoneOn = false
             }
         } catch (_: Exception) {
+        }
+    }
+
+    private fun playRingAndWelcomeStory(ctx: Context, isAdminPanel: Boolean) {
+        val welcomeLine = if (isAdminPanel) {
+            "Captain Smart Pro आपका दिल से स्वागत करता है! एडमिन कॉल कनेक्ट हो रही है।"
+        } else {
+            "Captain Smart Pro आपका दिल से स्वागत करता है! एक मजेदार किस्सा: राइडर भाई बोले—इंजन चालू, रफ़्तार मक्खन, और किराया सीधा जेब में!"
+        }
+        speakText(ctx, true, welcomeLine)
+    }
+
+    private fun pickAudioFileFromDevice(ctx: Context, onUriReady: (Uri) -> Unit) {
+        pendingAudioCallback = onUriReady
+        val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "audio/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+        }
+        try {
+            startActivityForResult(Intent.createChooser(intent, "Select Audio File"), reqPickAudio)
+        } catch (_: Exception) {
+            Toast.makeText(ctx, "Audio picker not available", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -498,10 +685,11 @@ class MainActivity : Activity() {
                             open3dCallSessionDialog(
                                 ctx = ctx,
                                 titleText = "Incoming Admin Call",
-                                subtitleText = "Admin is calling • Tap ACCEPT to talk",
+                                subtitleText = "Ringing • Captain Smart Pro welcomes you",
                                 showAcceptReject = true,
-                                isIncomingFromAdmin = true,
-                                callNodePath = path
+                                isAdminPanel = false,
+                                callNodePath = path,
+                                targetRiderId = cleanId
                             )
                         }
                     }
@@ -524,9 +712,17 @@ class MainActivity : Activity() {
         titleText: String,
         subtitleText: String,
         showAcceptReject: Boolean,
-        isIncomingFromAdmin: Boolean = false,
-        callNodePath: String? = null
+        isAdminPanel: Boolean = false,
+        callNodePath: String? = null,
+        targetRiderId: String = ""
     ) {
+        var speakerEnabled = true
+        var mutedEnabled = false
+        var callRecordingActive = false
+        var callRecFile: File? = null
+        var callSeconds = 0
+        var callConnected = !showAcceptReject
+
         val scroll = ScrollView(ctx).apply {
             setBackgroundColor(bgDark)
             setPadding(18, 16, 18, 22)
@@ -537,8 +733,8 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_HORIZONTAL
         }
         card3d.addView(TextView(ctx).apply {
-            text = "🎙️ 3D / 4D LIVE CALL"
-            textSize = 11f
+            text = "📞 3D LIVE CALL • WebRTC"
+            textSize = 12f
             setTypeface(null, Typeface.BOLD)
             setTextColor(accentGold)
             gravity = Gravity.CENTER
@@ -552,13 +748,153 @@ class MainActivity : Activity() {
             setPadding(0, 6, 0, 4)
         })
         val statusTv = TextView(ctx).apply {
-            text = subtitleText
-            textSize = 13f
+            text = "$subtitleText • ${readLiveNetworkSpeedLabel()}"
+            textSize = 12f
             setTextColor(accentGreenBright)
             gravity = Gravity.CENTER
-            setPadding(0, 2, 0, 12)
+            setPadding(0, 2, 0, 6)
+        }
+        val timerTv = TextView(ctx).apply {
+            text = "⏱️ 00:00"
+            textSize = 16f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(accentGold)
+            gravity = Gravity.CENTER
+            setPadding(0, 2, 0, 10)
         }
         card3d.addView(statusTv)
+        card3d.addView(timerTv)
+
+        playRingAndWelcomeStory(ctx, isAdminPanel)
+
+        val callTimerRunnable = object : Runnable {
+            override fun run() {
+                callSeconds++
+                val mins = callSeconds / 60
+                val secs = callSeconds % 60
+                timerTv.text = String.format(Locale.US, "⏱️ %02d:%02d • %s", mins, secs, readLiveNetworkSpeedLabel())
+                callTimerHandler.postDelayed(this, 1000L)
+            }
+        }
+
+        if (callConnected) {
+            activateCallAudioRoute(ctx, enableVoiceMode = true, speakerOn = speakerEnabled)
+            callTimerHandler.removeCallbacks(callTimerRunnable)
+            callTimerHandler.postDelayed(callTimerRunnable, 1000L)
+        }
+
+        val controlRow1 = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = 8 }
+        }
+
+        val speakerBtn = makeStyledButton(ctx, "🔊 Loudspeaker: ON", accentTeal).apply {
+            textSize = 11f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                if (isAdminPanel) rightMargin = 6
+            }
+            setOnClickListener {
+                speakerEnabled = !speakerEnabled
+                activateCallAudioRoute(ctx, enableVoiceMode = true, speakerOn = speakerEnabled)
+                text = if (speakerEnabled) "🔊 Loudspeaker: ON" else "🔈 Loudspeaker: OFF"
+            }
+        }
+        controlRow1.addView(speakerBtn)
+
+        val muteBtn = makeStyledButton(ctx, "🎙️ Mute: OFF", cardElevated).apply {
+            textSize = 11f
+            visibility = if (isAdminPanel) View.VISIBLE else View.GONE
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                leftMargin = 6
+            }
+            setOnClickListener {
+                if (!isAdminPanel) return@setOnClickListener
+                mutedEnabled = !mutedEnabled
+                try {
+                    val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                    am?.isMicrophoneMute = mutedEnabled
+                } catch (_: Exception) {
+                }
+                text = if (mutedEnabled) "🔇 Muted" else "🎙️ Mute: OFF"
+                background = make3dPill(if (mutedEnabled) accentRed else cardElevated, accentGold, 16f)
+            }
+        }
+        if (isAdminPanel) controlRow1.addView(muteBtn)
+        card3d.addView(controlRow1)
+
+        val adminRecordBtn = makeStyledButton(ctx, "⏺️ Record Call (Admin)", accentPurple).apply {
+            textSize = 11f
+            visibility = if (isAdminPanel) View.VISIBLE else View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = 10 }
+            setOnClickListener {
+                if (!isAdminPanel) return@setOnClickListener
+                if (!callRecordingActive) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                        ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != 0
+                    ) {
+                        requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), reqAudioPerm)
+                        return@setOnClickListener
+                    }
+                    try {
+                        val f = File(ctx.cacheDir, "admin_call_rec_${System.currentTimeMillis()}.m4a")
+                        val rec = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            MediaRecorder(ctx)
+                        } else {
+                            @Suppress("DEPRECATION")
+                            MediaRecorder()
+                        }.apply {
+                            setAudioSource(MediaRecorder.AudioSource.MIC)
+                            setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                            setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                            setOutputFile(f.absolutePath)
+                            prepare()
+                            start()
+                        }
+                        activeRecorder = rec
+                        callRecFile = f
+                        callRecordingActive = true
+                        text = "⏹️ Stop & Save Call Recording"
+                        background = make3dPill(accentRed, accentGold, 16f)
+                        Toast.makeText(ctx, "Call recording started", Toast.LENGTH_SHORT).show()
+                    } catch (_: Exception) {
+                        Toast.makeText(ctx, "Could not start call recording", Toast.LENGTH_SHORT).show()
+                    }
+                } else {
+                    callRecordingActive = false
+                    try {
+                        activeRecorder?.stop()
+                        activeRecorder?.release()
+                    } catch (_: Exception) {
+                    }
+                    activeRecorder = null
+                    val savedFile = callRecFile
+                    callRecFile = null
+                    text = "⏺️ Record Call (Admin)"
+                    background = make3dPill(accentPurple, accentGold, 16f)
+                    if (savedFile != null && savedFile.exists() && savedFile.length() > 0L) {
+                        val saved = saveAudioClipToGalleryOrDownloads(
+                            ctx,
+                            savedFile.readBytes(),
+                            "CallRec_${System.currentTimeMillis()}.m4a"
+                        )
+                        savedFile.delete()
+                        Toast.makeText(
+                            ctx,
+                            if (saved) "Call recording saved to gallery/downloads" else "Could not save recording",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
+        }
+        if (isAdminPanel) card3d.addView(adminRecordBtn)
 
         val builder = AlertDialog.Builder(ctx)
             .setView(scroll)
@@ -575,7 +911,7 @@ class MainActivity : Activity() {
                 rightMargin = 6
             }
         }
-        val rejectBtn = makeStyledButton(ctx, "❌ REJECT", accentRed).apply {
+        val rejectBtn = makeStyledButton(ctx, "📵 DISCONNECT", accentRed).apply {
             textSize = 12f
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 leftMargin = 6
@@ -584,38 +920,29 @@ class MainActivity : Activity() {
 
         val dialog = builder.create()
 
-        acceptBtn.setOnClickListener {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-                ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != 0
-            ) {
-                requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), reqAudioPerm)
-            }
-            activateCallAudioRoute(ctx, enableVoiceMode = true)
-            if (!callNodePath.isNullOrBlank()) {
+        val cleanupCallSession: (String) -> Unit = { endStatus ->
+            callTimerHandler.removeCallbacks(callTimerRunnable)
+            if (callRecordingActive) {
+                callRecordingActive = false
                 try {
-                    FirebaseDatabase.getInstance().reference.child(callNodePath).updateChildren(
-                        mapOf("status" to "ACCEPTED", "answeredAt" to System.currentTimeMillis())
-                    )
+                    activeRecorder?.stop()
+                    activeRecorder?.release()
                 } catch (_: Exception) {
                 }
+                activeRecorder = null
+                callRecFile?.delete()
+                callRecFile = null
             }
-            statusTv.text = "🔊 Call Connected • Speaker & Mic ON • Live Voice Active"
-            Toast.makeText(ctx, "Call received • Live audio ON", Toast.LENGTH_SHORT).show()
-            speakText(
-                ctx,
-                true,
-                tr("Call connected. You can speak now.", "कॉल रिसीव हो गई है, आप बोल सकते हैं।", "কল ৰিচিভ হৈছে, আপুনি কথা পাতিব পাৰে।")
-            )
-            acceptBtn.visibility = View.GONE
-            rejectBtn.text = "📵 END CALL"
-        }
-
-        rejectBtn.setOnClickListener {
-            activateCallAudioRoute(ctx, enableVoiceMode = false)
+            try {
+                val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                am?.isMicrophoneMute = false
+            } catch (_: Exception) {
+            }
+            activateCallAudioRoute(ctx, enableVoiceMode = false, speakerOn = false)
             if (!callNodePath.isNullOrBlank()) {
                 try {
                     FirebaseDatabase.getInstance().reference.child(callNodePath).updateChildren(
-                        mapOf("status" to "REJECTED", "endedAt" to System.currentTimeMillis())
+                        mapOf("status" to endStatus, "endedAt" to System.currentTimeMillis())
                     )
                 } catch (_: Exception) {
                 }
@@ -626,32 +953,60 @@ class MainActivity : Activity() {
             }
         }
 
+        acceptBtn.setOnClickListener {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != 0
+            ) {
+                requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), reqAudioPerm)
+            }
+            callConnected = true
+            activateCallAudioRoute(ctx, enableVoiceMode = true, speakerOn = speakerEnabled)
+            callTimerHandler.removeCallbacks(callTimerRunnable)
+            callTimerHandler.postDelayed(callTimerRunnable, 1000L)
+            if (!callNodePath.isNullOrBlank()) {
+                try {
+                    FirebaseDatabase.getInstance().reference.child(callNodePath).updateChildren(
+                        mapOf("status" to "ACCEPTED", "answeredAt" to System.currentTimeMillis())
+                    )
+                } catch (_: Exception) {
+                }
+            }
+            statusTv.text = "🔊 Connected • Live Voice Active • ${readLiveNetworkSpeedLabel()}"
+            acceptBtn.visibility = View.GONE
+            rejectBtn.text = "📵 DISCONNECT"
+        }
+
+        rejectBtn.setOnClickListener {
+            cleanupCallSession(if (callConnected) "ENDED" else "REJECTED")
+        }
+
         if (showAcceptReject) {
             btnRow.addView(acceptBtn)
             btnRow.addView(rejectBtn)
         } else {
-            btnRow.addView(makeStyledButton(ctx, "📵 HANG UP", accentRed).apply {
+            btnRow.addView(makeStyledButton(ctx, "📵 DISCONNECT", accentRed).apply {
                 textSize = 12f
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 )
-                setOnClickListener {
-                    activateCallAudioRoute(ctx, enableVoiceMode = false)
-                    if (!callNodePath.isNullOrBlank()) {
-                        try {
-                            FirebaseDatabase.getInstance().reference.child(callNodePath).updateChildren(
-                                mapOf("status" to "ENDED", "endedAt" to System.currentTimeMillis())
-                            )
-                        } catch (_: Exception) {
-                        }
-                    }
-                    dialog.dismiss()
-                }
+                setOnClickListener { cleanupCallSession("ENDED") }
             })
         }
 
         card3d.addView(btnRow)
+        if (isAdminPanel && targetRiderId.isNotBlank()) {
+            card3d.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, 8) })
+            card3d.addView(makeStyledButton(ctx, "📞 Offline Phone Call ($targetRiderId)", cardElevated).apply {
+                textSize = 11f
+                setOnClickListener {
+                    try {
+                        ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$targetRiderId")))
+                    } catch (_: Exception) {
+                    }
+                }
+            })
+        }
         col.addView(card3d)
         scroll.addView(col)
         dialog.show()
@@ -678,14 +1033,14 @@ class MainActivity : Activity() {
                 setTextColor(Color.parseColor("#F87171"))
             })
             offlineCard.addView(TextView(ctx).apply {
-                text = "एडमिन अभी ऑफ़लाइन हैं, कृपया थोड़ी देर बाद जब एडमिन ऑनलाइन हों तब कॉल करें। या नीचे 2 मिनट तक का ऑडियो मैसेज भेजें।"
+                text = "एडमिन अभी ऑफ़लाइन हैं। नीचे 2 मिनट तक का ऑडियो रिकॉर्ड करें या फ़ोन/गैलरी से ऑडियो फ़ाइल भेजें।"
                 textSize = 13f
                 setTextColor(textWhite)
                 setPadding(0, 6, 0, 12)
             })
 
             val recStatusTv = TextView(ctx).apply {
-                text = "Tap 'Recording Audio' to start 2:00 timer"
+                text = "Tap 'Recording Audio' to start 2:00 timer • ${readLiveNetworkSpeedLabel()}"
                 textSize = 12f
                 setTextColor(accentGold)
                 setPadding(0, 0, 0, 8)
@@ -813,7 +1168,7 @@ class MainActivity : Activity() {
                                     "audioB64" to b64,
                                     "photoB64" to "",
                                     "time" to now,
-                                    "expiresAt" to (now + TimeUnit.HOURS.toMillis(24))
+                                    "expiresAt" to (now + RIDER_MSG_TTL_12H_MS)
                                 )
                             )
                         }
@@ -873,26 +1228,27 @@ class MainActivity : Activity() {
         open3dCallSessionDialog(
             ctx = ctx,
             titleText = "Admin Live Line",
-            subtitleText = "Calling Admin • Private Number Hidden • Accept / Reject Ready",
+            subtitleText = "Ringing • Captain Smart Pro welcomes you",
             showAcceptReject = true,
-            isIncomingFromAdmin = false,
-            callNodePath = callPath
+            isAdminPanel = false,
+            callNodePath = callPath,
+            targetRiderId = cleanId
         )
     }
 
-    private fun openAdminAllRidersBroadcastDialog(ctx: Context) {
+    private fun openAdminPermanentBroadcastDialog(ctx: Context) {
         val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val box = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(28, 22, 28, 18)
         }
         box.addView(TextView(ctx).apply {
-            text = "सभी राइडर्स को एक साथ मैसेज भेजें (30 मिनट वैलिड, एडिट करने पर तुरंत अपडेट होगा):"
+            text = "सभी राइडर्स को एक साथ मैसेज भेजें (जब तक आप न बदलें या हटाएँ, राइडर्स को दिखता रहेगा):"
             textSize = 12f
             setPadding(0, 0, 0, 8)
         })
         val msgEt = EditText(ctx).apply {
-            setText(if (isBroadcastActiveNow()) broadcastMessage else "")
+            setText(broadcastMessage)
             hint = "Write message for all riders..."
             minLines = 4
             gravity = Gravity.TOP or Gravity.START
@@ -900,17 +1256,15 @@ class MainActivity : Activity() {
         box.addView(msgEt)
 
         AlertDialog.Builder(ctx)
-            .setTitle("📢 All Riders Message (30m)")
+            .setTitle("📢 All Riders Message")
             .setView(box)
-            .setPositiveButton("Send / Update (30m)") { _, _ ->
+            .setPositiveButton("Send / Update") { _, _ ->
                 val textVal = msgEt.text.toString().trim()
                 val now = System.currentTimeMillis()
-                val expAt = if (textVal.isEmpty()) 0L else (now + TimeUnit.MINUTES.toMillis(30))
                 broadcastMessage = textVal
-                broadcastExpiresAtMs = expAt
                 prefs.edit()
                     .putString("broadcast_msg", textVal)
-                    .putLong("broadcast_expires_at", expAt)
+                    .putLong("broadcast_expires_at", VALIDITY_2099_MS)
                     .apply()
                 try {
                     FirebaseDatabase.getInstance().reference
@@ -919,17 +1273,16 @@ class MainActivity : Activity() {
                         .updateChildren(
                             mapOf(
                                 "broadcast" to textVal,
-                                "broadcastExpiresAt" to expAt,
+                                "broadcastExpiresAt" to VALIDITY_2099_MS,
                                 "broadcastUpdatedAt" to now
                             )
                         )
                 } catch (_: Exception) {
                 }
-                Toast.makeText(ctx, "Broadcast active for 30 minutes", Toast.LENGTH_SHORT).show()
+                Toast.makeText(ctx, "Message active for all riders", Toast.LENGTH_SHORT).show()
             }
             .setNeutralButton("Remove Now") { _, _ ->
                 broadcastMessage = ""
-                broadcastExpiresAtMs = 0L
                 prefs.edit()
                     .remove("broadcast_msg")
                     .remove("broadcast_expires_at")
@@ -980,17 +1333,14 @@ class MainActivity : Activity() {
     }
 
     private fun formatRemainingValidityBadge(deadlineMs: Long, nowMillis: Long): String {
-        if (deadlineMs <= nowMillis) return "Expired"
+        if (deadlineMs <= nowMillis) return "2099 Valid"
         val remMs = deadlineMs - nowMillis
         val oneDayMs = TimeUnit.DAYS.toMillis(1)
         return if (remMs > oneDayMs) {
             val days = ((remMs + oneDayMs - 1L) / oneDayMs).coerceAtLeast(1L)
             "${days}d left"
         } else {
-            val totalMinutes = (remMs / TimeUnit.MINUTES.toMillis(1)).coerceAtLeast(0L)
-            val hours = totalMinutes / 60L
-            val minutes = totalMinutes % 60L
-            "${hours}h ${minutes}m"
+            "2099 Valid"
         }
     }
 
@@ -1084,7 +1434,8 @@ class MainActivity : Activity() {
         if (!prefs.contains("repeat_tap_interval_ms")) {
             prefs.edit().putLong("repeat_tap_interval_ms", 180L).apply()
         }
-        selectedLang = prefs.getString("app_lang", "EN") ?: "EN"
+        prefs.edit().putLong("validity_deadline_ms", VALIDITY_2099_MS).apply()
+        selectedLang = prefs.getString("app_lang", "HI") ?: "HI"
         adminOnlineState = prefs.getBoolean("admin_online_state", true)
         adminCallAvailableState = prefs.getBoolean("admin_call_on", true)
 
@@ -1359,7 +1710,7 @@ class MainActivity : Activity() {
                             hasPhoto -> "Photo bheja hai"
                             else -> message
                         }
-                        showRiderMessageNotification(ctx, "Rider Message: $sender ($riderId)", preview)
+                        showRiderMessageNotification(ctx, "Messenger: $sender ($riderId)", preview)
                         Toast.makeText(ctx, "$sender: $preview", Toast.LENGTH_LONG).show()
                     }
 
@@ -1827,31 +2178,6 @@ class MainActivity : Activity() {
         speakText(ctx, true, "$featureName $stateWord")
     }
 
-    private fun getAiQuestionsRemainingToday(ctx: Context, riderId: String): Int {
-        val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val now = System.currentTimeMillis()
-        val windowStart = prefs.getLong("ai_q_window_$riderId", 0L)
-        val used = prefs.getInt("ai_q_used_$riderId", 0)
-        if (windowStart == 0L || (now - windowStart) >= TimeUnit.HOURS.toMillis(24)) {
-            return 3
-        }
-        return (3 - used).coerceIn(0, 3)
-    }
-
-    private fun consumeOneAiQuestion(ctx: Context, riderId: String): Int {
-        val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val now = System.currentTimeMillis()
-        val windowStart = prefs.getLong("ai_q_window_$riderId", 0L)
-        val expired = windowStart == 0L || (now - windowStart) >= TimeUnit.HOURS.toMillis(24)
-        val newWindow = if (expired) now else windowStart
-        val newUsed = if (expired) 1 else (prefs.getInt("ai_q_used_$riderId", 0) + 1)
-        prefs.edit()
-            .putLong("ai_q_window_$riderId", newWindow)
-            .putInt("ai_q_used_$riderId", newUsed)
-            .apply()
-        return (3 - newUsed).coerceIn(0, 3)
-    }
-
     private fun answerRiderHindiQuestion(spokenRaw: String): String {
         val q = spokenRaw.trim().lowercase(Locale("hi", "IN"))
         return when {
@@ -1902,53 +2228,28 @@ class MainActivity : Activity() {
 
     private fun handleAiVoiceHelpClick(
         ctx: Context,
-        riderId: String,
-        aiSwitchOn: Boolean,
         soundEnabled: Boolean,
-        onQuotaChanged: () -> Unit
+        onDone: () -> Unit
     ) {
-        if (!aiSwitchOn) {
-            speakText(
-                ctx,
-                soundEnabled,
-                tr("AI Help is off. Turn on AI Help switch first.", "AI हेल्प बंद है। पहले AI हेल्प स्विच चालू करें।", "AI সহায় বন্ধ আছে। প্ৰথমে AI সহায় চুইচ অন কৰক।")
-            )
-            Toast.makeText(
-                ctx,
-                tr("Turn ON AI Help switch first", "पहले AI Help स्विच चालू करें", "প্ৰথমে AI Help চুইচ অন কৰক"),
-                Toast.LENGTH_SHORT
-            ).show()
-            return
-        }
-
-        val remaining = getAiQuestionsRemainingToday(ctx, riderId)
-        if (remaining <= 0) {
-            speakText(ctx, true, "आपका आज का तीन सवाल पूरा हुआ। आप कल से फिर से ट्राई करिए।")
-            return
-        }
-
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
             ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != 0
         ) {
-            pendingAiVoiceStart = { handleAiVoiceHelpClick(ctx, riderId, aiSwitchOn, soundEnabled, onQuotaChanged) }
+            pendingAiVoiceStart = { handleAiVoiceHelpClick(ctx, soundEnabled, onDone) }
             requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), reqAudioPerm)
             return
         }
 
         speakText(
             ctx,
-            true,
+            soundEnabled,
             "कैप्टन स्मार्ट प्रो में आपको मैं किस तरह से मदद कर सकता हूं?",
-            onDone = { startSilentHindiVoiceListener(ctx, riderId, aiSwitchOn, soundEnabled, onQuotaChanged) }
+            onDone = { startSilentHindiVoiceListener(ctx, onDone) }
         )
     }
 
     private fun startSilentHindiVoiceListener(
         ctx: Context,
-        riderId: String,
-        aiSwitchOn: Boolean,
-        soundEnabled: Boolean,
-        onQuotaChanged: () -> Unit
+        onDone: () -> Unit
     ) {
         try {
             if (!SpeechRecognizer.isRecognitionAvailable(ctx)) {
@@ -1967,7 +2268,7 @@ class MainActivity : Activity() {
                 override fun onError(error: Int) {
                     if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                         showMicPermissionOnDialog(ctx) {
-                            handleAiVoiceHelpClick(ctx, riderId, aiSwitchOn, soundEnabled, onQuotaChanged)
+                            handleAiVoiceHelpClick(ctx, true, onDone)
                         }
                     } else {
                         speakText(ctx, true, "आवाज़ साफ़ सुनाई नहीं दी, कृपया फिर से दबाकर बोलें।")
@@ -1980,8 +2281,7 @@ class MainActivity : Activity() {
                         speakText(ctx, true, "कृपया अपना सवाल फिर से बोलें।")
                         return
                     }
-                    consumeOneAiQuestion(ctx, riderId)
-                    onQuotaChanged()
+                    onDone()
                     val reply = answerRiderHindiQuestion(spoken)
                     speakText(ctx, true, reply)
                 }
@@ -1997,7 +2297,7 @@ class MainActivity : Activity() {
             recognizer.startListening(intent)
         } catch (_: Exception) {
             showMicPermissionOnDialog(ctx) {
-                handleAiVoiceHelpClick(ctx, riderId, aiSwitchOn, soundEnabled, onQuotaChanged)
+                handleAiVoiceHelpClick(ctx, true, onDone)
             }
         }
     }
@@ -2723,23 +3023,7 @@ class MainActivity : Activity() {
             engine.language = if (selectedLang == "AS") Locale("hi", "IN") else Locale.US
         }
         engine.setPitch(1.06f)
-        engine.setSpeechRate(0.75f)
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                val voices = engine.voices
-                if (voices != null) {
-                    val softVoice = voices.firstOrNull { v ->
-                        val n = v.name.lowercase(Locale.US)
-                        val langMatch = v.locale.language == targetLocale.language || v.locale.language == "hi" || v.locale.language == "en"
-                        langMatch && (n.contains("female") || n.contains("wavenet-a") || n.contains("wavenet-c") || n.contains("wavenet-e") || n.contains("sfg"))
-                    }
-                    if (softVoice != null) {
-                        engine.voice = softVoice
-                    }
-                }
-            }
-        } catch (_: Exception) {
-        }
+        engine.setSpeechRate(0.85f)
     }
 
     private fun openLanguageSelectionDialog(ctx: Context, onSelected: () -> Unit) {
@@ -2754,7 +3038,7 @@ class MainActivity : Activity() {
         AlertDialog.Builder(ctx)
             .setTitle(tr("🌐 Select Language", "🌐 भाषा चुनें", "🌐 ভাষা বাছনি কৰক"))
             .setSingleChoiceItems(options, currentIdx) { dialog, which ->
-                val chosen = codes.getOrElse(which) { "EN" }
+                val chosen = codes.getOrElse(which) { "HI" }
                 selectedLang = chosen
                 applyTtsLanguageAndSoftVoice()
                 ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -2785,18 +3069,20 @@ Captain Smart Pro — Companion for Every Rider
 • Open Settings > Accessibility > Downloaded apps > Captain Smart Pro and turn it ON.
 • Set Pickup (Km), Drop (Km), Min Fare (₹), and Parcel mode cleanly while display is ON.
 
-2. Battery & GPS Settings
-• Keep Phone Location (GPS) ON and set Battery Saver to No Restrictions so background service never stops.
+2. History & Messenger
+• Ride history stays for 4 hours and auto-deletes after 4 hours.
+• Rider messages stay for 12 hours and auto-delete after 12 hours.
             """.trimIndent(),
             hi = """
 Captain Smart Pro — राइडर भाइयों का अपना साथी
 
 1. नियम और Auto Accept
 • फ़ोन की Settings > Accessibility > Downloaded apps > Captain Smart Pro को ON करें।
-• Pickup (Km), Drop (Km), Min Fare (₹) और Parcel मोड साफ़ रखें (डिस्प्ले चालू रखते हुए)।
+• Pickup (Km), Drop (Km), Min Fare (₹) और Parcel मोड साफ़ रखें।
 
-2. बैटरी और GPS सेटिंग्स
-• फ़ोन में Location (GPS) चालू रखें और बैटरी सेटिंग्स में ऐप को No Restrictions पर रखें ताकि बैकग्राउंड में सर्विस न रुके।
+2. हिस्ट्री और Messenger
+• एक्सेप्ट हुई राइड की हिस्ट्री 4 घंटे तक रहती है और 4 घंटे बाद अपने आप हट जाती है।
+• राइडर मैसेज 12 घंटे तक रहते हैं और 12 घंटे बाद अपने आप हट जाते हैं।
             """.trimIndent(),
             asText = """
 Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন সংগী
@@ -2914,30 +3200,38 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        val callback = pendingPhotoCallback
-        pendingPhotoCallback = null
-        if (requestCode == reqPickImage && resultCode == RESULT_OK && data?.data != null && callback != null) {
-            try {
-                val inputStream = contentResolver.openInputStream(data.data!!)
-                val original = BitmapFactory.decodeStream(inputStream)
-                inputStream?.close()
-                if (original != null) {
-                    val maxDim = 1280
-                    val ratio = minOf(
-                        maxDim.toFloat() / original.width.coerceAtLeast(1),
-                        maxDim.toFloat() / original.height.coerceAtLeast(1),
-                        1f
-                    )
-                    val w = (original.width * ratio).toInt().coerceAtLeast(1)
-                    val h = (original.height * ratio).toInt().coerceAtLeast(1)
-                    val scaled = Bitmap.createScaledBitmap(original, w, h, true)
-                    val baos = ByteArrayOutputStream()
-                    scaled.compress(Bitmap.CompressFormat.JPEG, 92, baos)
-                    val encoded = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
-                    callback(encoded)
+        if (requestCode == reqPickImage) {
+            val callback = pendingPhotoCallback
+            pendingPhotoCallback = null
+            if (resultCode == RESULT_OK && data?.data != null && callback != null) {
+                try {
+                    val inputStream = contentResolver.openInputStream(data.data!!)
+                    val original = BitmapFactory.decodeStream(inputStream)
+                    inputStream?.close()
+                    if (original != null) {
+                        val maxDim = 1280
+                        val ratio = minOf(
+                            maxDim.toFloat() / original.width.coerceAtLeast(1),
+                            maxDim.toFloat() / original.height.coerceAtLeast(1),
+                            1f
+                        )
+                        val w = (original.width * ratio).toInt().coerceAtLeast(1)
+                        val h = (original.height * ratio).toInt().coerceAtLeast(1)
+                        val scaled = Bitmap.createScaledBitmap(original, w, h, true)
+                        val baos = ByteArrayOutputStream()
+                        scaled.compress(Bitmap.CompressFormat.JPEG, 92, baos)
+                        val encoded = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+                        callback(encoded)
+                    }
+                } catch (_: Exception) {
+                    Toast.makeText(this, "Could not read photo", Toast.LENGTH_SHORT).show()
                 }
-            } catch (_: Exception) {
-                Toast.makeText(this, "Could not read photo", Toast.LENGTH_SHORT).show()
+            }
+        } else if (requestCode == reqPickAudio) {
+            val audioCb = pendingAudioCallback
+            pendingAudioCallback = null
+            if (resultCode == RESULT_OK && data?.data != null && audioCb != null) {
+                audioCb(data.data!!)
             }
         }
     }
@@ -2946,7 +3240,17 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         if (base64Str.isBlank()) return null
         return try {
             val bytes = Base64.decode(base64Str, Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            val maxSide = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+            var sample = 1
+            while (maxSide / sample > 1280) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        } catch (_: OutOfMemoryError) {
+            null
         } catch (_: Exception) {
             null
         }
@@ -2975,13 +3279,13 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 }
             }
 
-            val downloadBtn = makeStyledButton(ctx, "⬇️ Download Photo", accentGreen).apply {
+            val downloadBtn = makeStyledButton(ctx, "⬇️ Download HD Photo", accentGreen).apply {
                 textSize = 12f
                 setOnClickListener {
                     val saved = saveBitmapToGalleryFile(ctx, bmp, "CaptainSmartPro_${System.currentTimeMillis()}.jpg")
                     Toast.makeText(
                         ctx,
-                        if (saved) "Photo saved to Gallery (CaptainSmartPro)" else "Could not save photo",
+                        if (saved) "HD Photo saved to Gallery (${readLiveNetworkSpeedLabel()})" else "Could not save photo",
                         Toast.LENGTH_SHORT
                     ).show()
                 }
@@ -3029,21 +3333,10 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val listener = object : ValueEventListener {
             override fun onDataChange(snap: DataSnapshot) {
-                val dbActiveUntil = snap.child("activeUntil").getValue(Long::class.java) ?: 0L
                 val dbBlocked = snap.child("blocked").getValue(Boolean::class.java) ?: false
                 prefs.edit().putBoolean("blocked_$cleanId", dbBlocked).apply()
-
-                val localUntil = prefs.getLong("active_until_$cleanId", 0L)
-                val mergedUntil = maxOf(localUntil, dbActiveUntil)
                 val now = System.currentTimeMillis()
-                val activeNow = mergedUntil > now || now <= VALIDITY_2099_MS
-
-                if (mergedUntil > 0L) {
-                    prefs.edit()
-                        .putLong("active_until_$cleanId", mergedUntil)
-                        .putBoolean("sub_approved_$cleanId", activeNow)
-                        .apply()
-                }
+                val activeNow = now <= VALIDITY_2099_MS
 
                 if (activeNow && !dbBlocked && !isRiderDashboardVisible) {
                     runOnUiThread {
@@ -3078,21 +3371,11 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         syncTodayStatsInPrefs(ctx)
         val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
-
-        val newUntil = if (days < 0L) {
-            val prevUntil = prefs.getLong("active_until_$cleanId", now)
-            val base = maxOf(prevUntil, now)
-            (base + TimeUnit.DAYS.toMillis(days)).coerceAtLeast(0L)
-        } else if (days == 0L) {
-            0L
-        } else {
-            now + TimeUnit.DAYS.toMillis(days)
-        }
-        val isActivated = newUntil > now
+        val lockedUntil = maxOf(VALIDITY_2099_MS, now + TimeUnit.DAYS.toMillis(days.coerceAtLeast(30L)))
 
         prefs.edit()
-            .putLong("active_until_$cleanId", newUntil)
-            .putBoolean("sub_approved_$cleanId", isActivated)
+            .putLong("active_until_$cleanId", lockedUntil)
+            .putBoolean("sub_approved_$cleanId", true)
             .remove("blocked_$cleanId")
             .apply()
 
@@ -3112,8 +3395,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             val root = FirebaseDatabase.getInstance().reference.child("captain_smart_pro")
             root.child("riders").child(cleanId).updateChildren(
                 mapOf(
-                    "activeUntil" to newUntil,
-                    "subscriptionApproved" to isActivated,
+                    "activeUntil" to lockedUntil,
+                    "subscriptionApproved" to true,
                     "approvedPlan" to planLabel,
                     "blocked" to false,
                     "updatedAt" to now
@@ -3127,7 +3410,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             }
             root.child("payment_requests").child(cleanId).updateChildren(
                 mapOf(
-                    "status" to if (isActivated) "APPROVED" else "REVOKED",
+                    "status" to "APPROVED",
                     "approvedAt" to now,
                     "approvedDays" to days,
                     "amountRs" to safeEarned
@@ -3138,11 +3421,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
         Toast.makeText(
             ctx,
-            when {
-                days < 0L -> "Reduced subscription by ${kotlin.math.abs(days)} days for $cleanId"
-                isActivated -> "Plan set to $days days • Rider $cleanId active"
-                else -> "Subscription updated for $cleanId"
-            },
+            "Plan saved & locked until 2099 for $cleanId",
             Toast.LENGTH_LONG
         ).show()
         onCompleted?.invoke()
@@ -3199,7 +3478,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
         box.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, 10) })
         box.addView(Button(ctx).apply {
-            text = "💬 Open Rider Chat & Screenshot"
+            text = "💬 Open Messenger & Screenshot"
             setOnClickListener { openAdminRiderChatDialog(ctx, alert.riderId) }
         })
         box.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, 6) })
@@ -3236,7 +3515,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
         plan1MonthPrice = prefs.getInt("plan_1m_price", 49)
         plan2MonthPrice = prefs.getInt("plan_2m_price", 70)
-        plan3MonthPrice = prefs.getInt("plan_3m_price", 99)
+        plan3MonthPrice = prefs.getInt("plan3m_price", 99)
         discount1mPct = prefs.getInt("disc_1m_pct", 35).coerceIn(0, 95)
         discount2mPct = prefs.getInt("disc_2m_pct", 55).coerceIn(0, 95)
         discount3mPct = prefs.getInt("disc_3m_pct", 75).coerceIn(0, 95)
@@ -3251,11 +3530,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         updateDeadlineMillis = prefs.getLong("upd_deadline", 0L)
 
         broadcastMessage = prefs.getString("broadcast_msg", "") ?: ""
-        broadcastExpiresAtMs = prefs.getLong("broadcast_expires_at", 0L)
-        if (!isBroadcastActiveNow(nowMillis)) {
-            broadcastMessage = ""
-            broadcastExpiresAtMs = 0L
-        }
         customAboutText = prefs.getString("custom_about_text", "") ?: ""
         customQrTitle = prefs.getString("custom_qr_title", "UPI / Rider Payment QR") ?: "UPI / Rider Payment QR"
         customQrBase64 = prefs.getString("custom_qr_b64", "") ?: ""
@@ -3265,14 +3539,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         updateReleasedAtMillis = prefs.getLong("app_update_released_at", 0L)
         updateDelayHours = prefs.getLong("app_update_delay_hours", 24L).coerceAtLeast(0L)
 
-        val lastInstalledVer = prefs.getInt("last_installed_ver", 0)
-        if (lastInstalledVer > 0 && lastInstalledVer < currentAppVersionCode) {
-            Toast.makeText(
-                ctx,
-                if (selectedLang == "HI") "आपका ऐप अपडेट हो चुका है!" else "Your app has been updated!",
-                Toast.LENGTH_LONG
-            ).show()
-        }
         prefs.edit().putInt("last_installed_ver", currentAppVersionCode).apply()
 
         val riderName = prefs.getString("rider_full_name", "") ?: ""
@@ -3293,21 +3559,9 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             return
         }
 
-        var trialStart = prefs.getLong("trial_start_$riderId", 0L)
-        val hwTrialStart = prefs.getLong("hw_trial_start_$hardwareId", 0L)
-        if (trialStart == 0L && hwTrialStart > 0L) {
-            trialStart = hwTrialStart
-            prefs.edit().putLong("trial_start_$riderId", trialStart).apply()
-        } else if (trialStart == 0L) {
-            trialStart = nowMillis
-            prefs.edit()
-                .putLong("trial_start_$riderId", trialStart)
-                .putLong("hw_trial_start_$hardwareId", trialStart)
-                .apply()
-        }
-        val activeUntil = prefs.getLong("active_until_$riderId", 0L)
-        val effectiveDeadline = getEffectivePlanDeadlineMs(trialStart, activeUntil, null)
-        val hasValidAccess = nowMillis < effectiveDeadline
+        val activeUntil = maxOf(prefs.getLong("active_until_$riderId", 0L), VALIDITY_2099_MS)
+        prefs.edit().putLong("active_until_$riderId", activeUntil).apply()
+        val hasValidAccess = nowMillis <= VALIDITY_2099_MS
 
         activeLocationRiderId = riderId
         activeLocationRiderName = riderName
@@ -3321,63 +3575,23 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             val rootRef = FirebaseDatabase.getInstance().reference.child("captain_smart_pro")
             val localRides = maxOf(prefs.getInt("total_rides", 0), prefs.getInt("auto_accepted_count", 0))
             val localEarnings = prefs.getInt("total_earnings", 0)
-            val initialRiderUpdates = mutableMapOf<String, Any>(
-                "riderId" to riderId,
-                "fullName" to riderName,
-                "mobile" to riderMobile,
-                "vehicleType" to (VehicleCategory.fromKey(riderVehicleKey)?.key ?: "bike"),
-                "hardwareId" to hardwareId,
-                "photoB64" to riderPhotoB64,
-                "trialStart" to trialStart,
-                "totalRides" to localRides,
-                "acceptedRides" to localRides,
-                "totalEarnings" to localEarnings,
-                "online" to true,
-                "lastSeen" to nowMillis
-            )
-            if (activeUntil > 0L) {
-                initialRiderUpdates["activeUntil"] = activeUntil
-                initialRiderUpdates["subscriptionApproved"] = nowMillis < activeUntil
-            }
-            rootRef.child("riders").child(riderId).updateChildren(initialRiderUpdates)
-
-            rootRef.child("riders").child(riderId).get().addOnSuccessListener { rSnap ->
-                val dbActiveUntil = rSnap.child("activeUntil").getValue(Long::class.java) ?: 0L
-                val dbBlocked = rSnap.child("blocked").getValue(Boolean::class.java) ?: false
-                val dbRiderRides = maxOf(
-                    rSnap.child("totalRides").getValue(Int::class.java) ?: 0,
-                    rSnap.child("acceptedRides").getValue(Int::class.java) ?: 0
+            rootRef.child("riders").child(riderId).updateChildren(
+                mapOf(
+                    "riderId" to riderId,
+                    "fullName" to riderName,
+                    "mobile" to riderMobile,
+                    "vehicleType" to (VehicleCategory.fromKey(riderVehicleKey)?.key ?: "bike"),
+                    "hardwareId" to hardwareId,
+                    "photoB64" to riderPhotoB64,
+                    "activeUntil" to activeUntil,
+                    "subscriptionApproved" to true,
+                    "totalRides" to localRides,
+                    "acceptedRides" to localRides,
+                    "totalEarnings" to localEarnings,
+                    "online" to true,
+                    "lastSeen" to nowMillis
                 )
-                val dbRiderEarnings = rSnap.child("totalEarnings").getValue(Int::class.java) ?: 0
-                val mergedRides = maxOf(localRides, dbRiderRides)
-                val mergedEarnings = maxOf(localEarnings, dbRiderEarnings)
-
-                prefs.edit()
-                    .putBoolean("blocked_$riderId", dbBlocked)
-                    .putInt("total_rides", mergedRides)
-                    .putInt("total_earnings", mergedEarnings)
-                    .apply()
-
-                val curLocalUntil = prefs.getLong("active_until_$riderId", 0L)
-                val mergedUntil = maxOf(curLocalUntil, dbActiveUntil)
-                val nowCheck = System.currentTimeMillis()
-                if (mergedUntil > 0L) {
-                    prefs.edit()
-                        .putLong("active_until_$riderId", mergedUntil)
-                        .putBoolean("sub_approved_$riderId", nowCheck < mergedUntil)
-                        .apply()
-                }
-                val dbTrialStart = rSnap.child("trialStart").getValue(Long::class.java) ?: trialStart
-                val dbCustomTrial = rSnap.child("customTrialDays").getValue(Long::class.java)
-                val combinedDeadline = getEffectivePlanDeadlineMs(dbTrialStart, mergedUntil, dbCustomTrial)
-                if (combinedDeadline > nowCheck && !dbBlocked && !isRiderDashboardVisible) {
-                    runOnUiThread {
-                        if (!isFinishing && !isDestroyed && !isRiderDashboardVisible) {
-                            showRiderDashboard(ctx, riderId, riderName)
-                        }
-                    }
-                }
-            }
+            )
 
             rootRef.child("config").get().addOnSuccessListener { snap ->
                 val dbPass = snap.child("adminPassport").getValue(String::class.java)
@@ -3387,18 +3601,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 if (dbAdmOnline != null) adminOnlineState = dbAdmOnline
                 val dbAdmCall = snap.child("adminCallOn").getValue(Boolean::class.java)
                 if (dbAdmCall != null) adminCallAvailableState = dbAdmCall
-
-                val dbTrial = snap.child("trialDays").getValue(Long::class.java)
-                if (dbTrial != null && dbTrial >= 0L) {
-                    configurableTrialDays = dbTrial
-                    prefs.edit().putLong("trial_days_global", configurableTrialDays).apply()
-                }
-                val dbRefEn = snap.child("referEarnEnabled").getValue(Boolean::class.java)
-                if (dbRefEn != null) referEarnEnabled = dbRefEn
-                val dbRefDays = snap.child("referrerBonusDays").getValue(Long::class.java)
-                if (dbRefDays != null && dbRefDays >= 0L) referrerBonusDays = dbRefDays
-                val dbNewDays = snap.child("newRiderBonusDays").getValue(Long::class.java)
-                if (dbNewDays != null && dbNewDays >= 0L) newRiderBonusDays = dbNewDays
 
                 plan1MonthPrice = snap.child("plan1m").getValue(Int::class.java) ?: plan1MonthPrice
                 plan2MonthPrice = snap.child("plan2m").getValue(Int::class.java) ?: plan2MonthPrice
@@ -3414,14 +3616,10 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 ytUrl = snap.child("youtube").getValue(String::class.java) ?: ytUrl
                 updateTelegramUrl = snap.child("updTgUrl").getValue(String::class.java) ?: updateTelegramUrl
                 updateWhatsappGroupUrl = snap.child("updWaGroupUrl").getValue(String::class.java) ?: updateWhatsappGroupUrl
-                requiredMinVersionCode = snap.child("reqMinVer").getValue(Int::class.java) ?: requiredMinVersionCode
-                updateDeadlineMillis = snap.child("updDeadline").getValue(Long::class.java) ?: updateDeadlineMillis
 
-                broadcastMessage = snap.child("broadcast").getValue(String::class.java) ?: broadcastMessage
-                broadcastExpiresAtMs = snap.child("broadcastExpiresAt").getValue(Long::class.java) ?: broadcastExpiresAtMs
-                if (!isBroadcastActiveNow()) {
-                    broadcastMessage = ""
-                    broadcastExpiresAtMs = 0L
+                val dbBroadcast = snap.child("broadcast").getValue(String::class.java)
+                if (dbBroadcast != null) {
+                    broadcastMessage = dbBroadcast
                 }
                 val dbAbout = snap.child("aboutText").getValue(String::class.java)
                 if (!dbAbout.isNullOrBlank()) customAboutText = dbAbout
@@ -3429,52 +3627,23 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 customQrBase64 = snap.child("qrBase64").getValue(String::class.java) ?: customQrBase64
                 sbiUpiId = snap.child("sbiUpiId").getValue(String::class.java) ?: sbiUpiId
 
-                val dbUpdEnabled = snap.child("updateEnabled").getValue(Boolean::class.java)
-                if (dbUpdEnabled != null) updateEnabledFlag = dbUpdEnabled
-                val dbUpdReleased = snap.child("updateReleasedAt").getValue(Long::class.java)
-                if (dbUpdReleased != null) updateReleasedAtMillis = dbUpdReleased
-                val dbUpdDelay = snap.child("updateDelayHours").getValue(Long::class.java)
-                if (dbUpdDelay != null && dbUpdDelay >= 0L) updateDelayHours = dbUpdDelay
-
                 prefs.edit()
                     .putBoolean("admin_online_state", adminOnlineState)
                     .putBoolean("admin_call_on", adminCallAvailableState)
-                    .putBoolean("ref_earn_enabled", referEarnEnabled)
-                    .putLong("ref_referrer_days", referrerBonusDays)
-                    .putLong("ref_new_rider_days", newRiderBonusDays)
                     .putInt("plan_1m_price", plan1MonthPrice)
                     .putInt("plan_2m_price", plan2MonthPrice)
                     .putInt("plan_3m_price", plan3MonthPrice)
                     .putInt("disc_1m_pct", discount1mPct)
                     .putInt("disc_2m_pct", discount2mPct)
                     .putInt("disc_3m_pct", discount3mPct)
-                    .putString("social_fb", fbUrl)
-                    .putString("social_wa", waUrl)
-                    .putString("social_tg", tgUrl)
-                    .putString("social_yt", ytUrl)
-                    .putString("upd_tg_url", updateTelegramUrl)
-                    .putString("upd_wa_group_url", updateWhatsappGroupUrl)
-                    .putInt("req_min_ver", requiredMinVersionCode)
-                    .putLong("upd_deadline", updateDeadlineMillis)
                     .putString("broadcast_msg", broadcastMessage)
-                    .putLong("broadcast_expires_at", broadcastExpiresAtMs)
                     .putString("custom_about_text", customAboutText)
                     .putString("custom_qr_title", customQrTitle)
                     .putString("custom_qr_b64", customQrBase64)
                     .putString("sbi_upi_id", sbiUpiId)
-                    .putBoolean("app_update_enabled", updateEnabledFlag)
-                    .putLong("app_update_released_at", updateReleasedAtMillis)
-                    .putLong("app_update_delay_hours", updateDelayHours)
                     .apply()
             }
         } catch (_: Exception) {
-        }
-
-        val forceUpdateDue = currentAppVersionCode < requiredMinVersionCode &&
-            (updateDeadlineMillis <= 0L || nowMillis >= updateDeadlineMillis)
-        if (forceUpdateDue) {
-            showUpdateDownloadLinksDialog(ctx)
-            return
         }
 
         if (!hasValidAccess) {
@@ -3586,21 +3755,17 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                         .child(riderId)
                     val key = chatRef.push().key
                     if (key != null) {
+                        val now = System.currentTimeMillis()
                         chatRef.child(key).setValue(
                             mapOf(
                                 "sender" to "$riderName ($riderId) [BLOCKED]",
                                 "message" to formattedReq,
                                 "photoB64" to "",
-                                "time" to System.currentTimeMillis()
+                                "time" to now,
+                                "expiresAt" to (now + RIDER_MSG_TTL_12H_MS)
                             )
                         )
                     }
-                    FirebaseDatabase.getInstance().reference
-                        .child("captain_smart_pro")
-                        .child("riders")
-                        .child(riderId)
-                        .child("unblockRequest")
-                        .setValue(formattedReq)
                 } catch (_: Exception) {
                 }
 
@@ -3818,15 +3983,14 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     Toast.makeText(ctx, "Please tap a vehicle icon first", Toast.LENGTH_LONG).show()
                     return@setOnClickListener
                 }
-                val existingHwTrial = prefs.getLong("hw_trial_start_$hardwareId", 0L)
-                val startTs = if (existingHwTrial > 0L) existingHwTrial else System.currentTimeMillis()
+                val startTs = System.currentTimeMillis()
                 prefs.edit()
                     .putString("rider_full_name", fullName)
                     .putString("rider_mobile_id", mobileId)
                     .putString("rider_vehicle_type", chosenVehicle.key)
                     .putString("rider_photo_b64", photoB64)
                     .putLong("trial_start_$mobileId", startTs)
-                    .putLong("hw_trial_start_$hardwareId", startTs)
+                    .putLong("active_until_$mobileId", VALIDITY_2099_MS)
                     .remove("blocked_$mobileId")
                     .apply()
 
@@ -3912,6 +4076,26 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             .show()
     }
 
+    private fun extractRiderNameFromSnap(child: DataSnapshot, fallbackId: String): String {
+        val candidates = listOf(
+            child.child("fullName").getValue(String::class.java),
+            child.child("name").getValue(String::class.java),
+            child.child("riderName").getValue(String::class.java)
+        )
+        return candidates.firstOrNull { !it.isNullOrBlank() }?.trim() ?: fallbackId.ifBlank { "Rider" }
+    }
+
+    private fun extractRiderMobileFromSnap(child: DataSnapshot, fallbackKey: String): String {
+        val candidates = listOf(
+            child.child("mobile").getValue(String::class.java),
+            child.child("phone").getValue(String::class.java),
+            child.child("riderId").getValue(String::class.java),
+            fallbackKey
+        )
+        val raw = candidates.firstOrNull { !it.isNullOrBlank() }?.trim().orEmpty()
+        return cleanRiderId(raw)
+    }
+
     private fun showAdminDashboardScreen(ctx: Context, defaultRiderId: String) {
         stopDashboardUiTicker()
         isRiderDashboardVisible = false
@@ -3943,7 +4127,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             background = make3dPill(accentBlue, accentGold, 10f)
             setPadding(10, 5, 10, 5)
             setOnClickListener {
-                Toast.makeText(ctx, "Admin Active • Target ID: $defaultRiderId", Toast.LENGTH_SHORT).show()
+                Toast.makeText(ctx, "Admin Active • ${readLiveNetworkSpeedLabel()}", Toast.LENGTH_SHORT).show()
             }
         }
 
@@ -3984,7 +4168,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 background = make3dPill(if (nextCall) accentGold else accentRed, accentGold, 10f)
                 Toast.makeText(
                     ctx,
-                    if (nextCall) "Admin Call ON" else "Admin Call OFF (Riders get offline msg + 2m audio)",
+                    if (nextCall) "Admin Call ON" else "Admin Call OFF",
                     Toast.LENGTH_SHORT
                 ).show()
             }
@@ -4074,15 +4258,13 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
         val inboxAlertCard = makeCard(ctx, Color.parseColor("#1D1807"), accentGold)
         val inboxAlertTitleTv = TextView(ctx).apply {
-            text = "📩 Rider Audio & Message Alerts (Tap Play • Tap Clear to remove)"
+            text = "📩 Rider Audio & Message Alerts (12h Auto-Delete)"
             textSize = 12f
             setTypeface(null, Typeface.BOLD)
             setTextColor(accentGold)
             setPadding(0, 0, 0, 6)
         }
-        val inboxAlertListBox = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-        }
+        val inboxAlertListBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         inboxAlertCard.addView(inboxAlertTitleTv)
         inboxAlertCard.addView(inboxAlertListBox)
         col.addView(inboxAlertCard)
@@ -4095,9 +4277,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             setTextColor(accentGold)
             setPadding(0, 0, 0, 6)
         }
-        val paymentAlertChipsBox = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-        }
+        val paymentAlertChipsBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         paymentAlertCard.addView(paymentAlertTitleTv)
         paymentAlertCard.addView(paymentAlertChipsBox)
         col.addView(paymentAlertCard)
@@ -4110,19 +4290,15 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             ).apply { bottomMargin = 12 }
         }
 
-        val totalCard = makeClickableMetricBox(ctx, "👥 Total Riders", totalRidersTv, "Tap List", cardElevated, accentGold, 6) {
+        top3Row.addView(makeClickableMetricBox(ctx, "👥 Total Riders", totalRidersTv, "Tap List", cardElevated, accentGold, 6) {
             openRidersListDialog(ctx, onlyOnline = false)
-        }
-        val onlineCard = makeClickableMetricBox(ctx, "🟢 Online Riders", onlineRidersTv, "Tap Online", cardElevated, accentGold, 6) {
+        })
+        top3Row.addView(makeClickableMetricBox(ctx, "🟢 Online Riders", onlineRidersTv, "Tap Online", cardElevated, accentGold, 6) {
             openRidersListDialog(ctx, onlyOnline = true)
-        }
-        val offlineCard = makeClickableMetricBox(ctx, "⚫ Offline Riders", offlineRidersTv, "Tap All", cardElevated, accentGold, 0) {
+        })
+        top3Row.addView(makeClickableMetricBox(ctx, "⚫ Offline Riders", offlineRidersTv, "Tap All", cardElevated, accentGold, 0) {
             openRidersListDialog(ctx, onlyOnline = false)
-        }
-
-        top3Row.addView(totalCard)
-        top3Row.addView(onlineCard)
-        top3Row.addView(offlineCard)
+        })
         col.addView(top3Row)
 
         val mid2Row = LinearLayout(ctx).apply {
@@ -4150,14 +4326,14 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
         val msgCard = makeCard(ctx, cardDark, borderSlate)
         msgCard.addView(TextView(ctx).apply {
-            text = "📢 Send Message to All Riders (30m)"
+            text = "📢 Send Message to All Riders"
             textSize = 15f
             setTypeface(null, Typeface.BOLD)
             setTextColor(textWhite)
         })
         val broadcastInputEt = makeStyledInput(
             ctx,
-            if (isBroadcastActiveNow()) broadcastMessage else "",
+            broadcastMessage,
             "Type your message here..."
         )
         msgCard.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, 8) })
@@ -4173,12 +4349,10 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             setOnClickListener {
                 val msg = broadcastInputEt.text.toString().trim()
                 val now = System.currentTimeMillis()
-                val expAt = if (msg.isEmpty()) 0L else (now + TimeUnit.MINUTES.toMillis(30))
                 broadcastMessage = msg
-                broadcastExpiresAtMs = expAt
                 prefs.edit()
                     .putString("broadcast_msg", msg)
-                    .putLong("broadcast_expires_at", expAt)
+                    .putLong("broadcast_expires_at", VALIDITY_2099_MS)
                     .apply()
                 try {
                     FirebaseDatabase.getInstance().reference
@@ -4187,13 +4361,13 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                         .updateChildren(
                             mapOf(
                                 "broadcast" to msg,
-                                "broadcastExpiresAt" to expAt,
+                                "broadcastExpiresAt" to VALIDITY_2099_MS,
                                 "broadcastUpdatedAt" to now
                             )
                         )
                 } catch (_: Exception) {
                 }
-                Toast.makeText(ctx, "Message sent to all riders (30m valid)", Toast.LENGTH_SHORT).show()
+                Toast.makeText(ctx, "Message sent to all riders", Toast.LENGTH_SHORT).show()
             }
         })
         msgBtnRow.addView(makeStyledButton(ctx, "👥 All Riders", accentPurple).apply {
@@ -4326,16 +4500,23 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 .addValueEventListener(object : ValueEventListener {
                     override fun onDataChange(snapshot: DataSnapshot) {
                         val collected = mutableListOf<RiderInboxAlert>()
+                        val curNow = System.currentTimeMillis()
                         for (riderSnap in snapshot.children) {
                             val rId = cleanRiderId(riderSnap.key ?: "")
                             for (msgSnap in riderSnap.children) {
+                                val msgKey = msgSnap.key ?: continue
+                                val tMs = msgSnap.child("time").getValue(Long::class.java) ?: 0L
+                                val expMs = msgSnap.child("expiresAt").getValue(Long::class.java) ?: 0L
+                                val effectiveExp = if (expMs > 0L) expMs else (tMs + RIDER_MSG_TTL_12H_MS)
+                                if (tMs > 0L && curNow >= effectiveExp) {
+                                    snapshot.ref.child(rId).child(msgKey).removeValue()
+                                    continue
+                                }
                                 val sender = msgSnap.child("sender").getValue(String::class.java) ?: "Rider"
                                 if (sender.startsWith("Admin", ignoreCase = true)) continue
-                                val msgKey = msgSnap.key ?: continue
                                 val msgText = msgSnap.child("message").getValue(String::class.java).orEmpty()
                                 val audioB64 = msgSnap.child("audioB64").getValue(String::class.java).orEmpty()
                                 val photoB64 = msgSnap.child("photoB64").getValue(String::class.java).orEmpty()
-                                val tMs = msgSnap.child("time").getValue(Long::class.java) ?: 0L
                                 if (msgText.isNotBlank() || audioB64.isNotBlank() || photoB64.isNotBlank()) {
                                     collected.add(
                                         RiderInboxAlert(
@@ -4401,10 +4582,19 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                         var ridesSum = 0
                         var todaySum = 0
                         for (child in snapshot.children) {
+                            val rKey = child.key.orEmpty()
+                            val rId = extractRiderMobileFromSnap(child, rKey)
+                            val rName = extractRiderNameFromSnap(child, rId)
+                            if (rId.isBlank() && rName == "Rider") continue
                             totalCount++
-                            val lastSeen = child.child("lastSeen").getValue(Long::class.java) ?: 0L
-                            val isOnlineFlag = child.child("online").getValue(Boolean::class.java) ?: false
-                            if (isOnlineFlag && (now - lastSeen) < TimeUnit.MINUTES.toMillis(15)) {
+                            val lastSeen = maxOf(
+                                child.child("lastSeen").getValue(Long::class.java) ?: 0L,
+                                child.child("locationUpdatedAt").getValue(Long::class.java) ?: 0L
+                            )
+                            val isOnlineFlag = (child.child("online").getValue(Boolean::class.java) ?: false) ||
+                                (child.child("isOnline").getValue(Boolean::class.java) ?: false) ||
+                                (child.child("liveLocationOn").getValue(Boolean::class.java) ?: false)
+                            if (isOnlineFlag && (lastSeen <= 0L || (now - lastSeen) < TimeUnit.MINUTES.toMillis(30))) {
                                 onlineCount++
                             }
                             val rTotal = child.child("totalRides").getValue(Int::class.java) ?: 0
@@ -4456,8 +4646,8 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         val mPlans = "🏷️ Plan Prices, Discounts & UPI"
         val mTrial = "⏳ Free Trial Days"
         val mAboutEdit = "✏️ Edit About Text"
-        val mChat = "💬 Rider Chat & Voice Listen"
-        val mAllMsg = "📢 All Riders Message (30m)"
+        val mChat = "💬 Messenger & Voice Listen"
+        val mAllMsg = "📢 All Riders Message"
         val mBlock = "🛡️ Block / Unblock Rider"
         val mQrLinks = "📱 QR Code & Social Links"
         val mFresh = "🔄 Reset Login (Fresh Account)"
@@ -4486,7 +4676,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     mTrial -> openTrialManagerDialog(ctx, defaultRiderId)
                     mAboutEdit -> openAdminAboutEditorDialog(ctx)
                     mChat -> openAdminRiderChatDialog(ctx, defaultRiderId)
-                    mAllMsg -> openAdminAllRidersBroadcastDialog(ctx)
+                    mAllMsg -> openAdminPermanentBroadcastDialog(ctx)
                     mBlock -> openBlockRiderDialog(ctx, defaultRiderId)
                     mQrLinks -> openAdminQrAndLinksDialog(ctx)
                     mFresh -> confirmFreshAccountReset(ctx, hwId)
@@ -4539,15 +4729,15 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         val options = arrayOf(
             "🎙️ Online Call Rider (${entry.mobile})",
             "📞 Phone Dial (${entry.mobile})",
-            "💬 Chat & Voice Listen",
+            "💬 Messenger & Voice Listen",
             "📍 Open Live Location on Map",
-            "💳 Subscription Days (+/-) [Left: ${entry.remainingDays}d]",
+            "💳 Subscription Days (+/-)",
             "🛡️ Block / Unblock Rider",
             "🗑️ Delete Rider (Allow Fresh Account)"
         )
 
         AlertDialog.Builder(ctx)
-            .setTitle("${entry.name} (${entry.mobile})\nVehicle: $vLabel • Remaining: ${entry.remainingDays} days\n$locText")
+            .setTitle("${entry.name} (${entry.mobile})\nVehicle: $vLabel • Valid till 2099\n$locText")
             .setItems(options) { _, which ->
                 when (which) {
                     0 -> {
@@ -4569,10 +4759,11 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                         open3dCallSessionDialog(
                             ctx = ctx,
                             titleText = "${entry.name} (${entry.mobile})",
-                            subtitleText = "Online Call Sent • Rider can Accept or Reject • 3h Alert Saved",
+                            subtitleText = "Ringing • Captain Smart Pro welcomes you",
                             showAcceptReject = true,
-                            isIncomingFromAdmin = false,
-                            callNodePath = path
+                            isAdminPanel = true,
+                            callNodePath = path,
+                            targetRiderId = entry.mobile
                         )
                     }
                     1 -> {
@@ -4812,35 +5003,41 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     .addOnSuccessListener { snap ->
                         allEntries.clear()
                         for (child in snap.children) {
-                            val rId = cleanRiderId(child.child("riderId").getValue(String::class.java) ?: (child.key ?: ""))
-                            val name = child.child("fullName").getValue(String::class.java) ?: "Unknown"
-                            val mobile = cleanRiderId(child.child("mobile").getValue(String::class.java) ?: rId)
+                            val rKey = child.key.orEmpty()
+                            val rId = extractRiderMobileFromSnap(child, rKey)
+                            val name = extractRiderNameFromSnap(child, rId)
+                            val mobile = rId
                             val vehicleTypeKey = child.child("vehicleType").getValue(String::class.java)
+                                ?: child.child("vehicle").getValue(String::class.java)
                             val photoB64 = child.child("photoB64").getValue(String::class.java) ?: ""
-                            val lastSeen = child.child("lastSeen").getValue(Long::class.java) ?: 0L
-                            val isOnline = (child.child("online").getValue(Boolean::class.java) ?: false) &&
-                                ((now - lastSeen) < TimeUnit.MINUTES.toMillis(15))
+                            val lastSeen = maxOf(
+                                child.child("lastSeen").getValue(Long::class.java) ?: 0L,
+                                child.child("locationUpdatedAt").getValue(Long::class.java) ?: 0L
+                            )
+                            val isOnlineFlag = (child.child("online").getValue(Boolean::class.java) ?: false) ||
+                                (child.child("isOnline").getValue(Boolean::class.java) ?: false) ||
+                                (child.child("liveLocationOn").getValue(Boolean::class.java) ?: false)
+                            val isOnline = isOnlineFlag && (lastSeen <= 0L || (now - lastSeen) < TimeUnit.MINUTES.toMillis(30))
                             val lat = if (isOnline) {
-                                child.child("lat").getValue(Double::class.java)
+                                child.child("lat").getValue(Double::class.java) ?: child.child("latitude").getValue(Double::class.java)
                             } else {
                                 child.child("lastLat").getValue(Double::class.java) ?: child.child("lat").getValue(Double::class.java)
                             }
                             val lng = if (isOnline) {
-                                child.child("lng").getValue(Double::class.java)
+                                child.child("lng").getValue(Double::class.java) ?: child.child("longitude").getValue(Double::class.java)
                             } else {
                                 child.child("lastLng").getValue(Double::class.java) ?: child.child("lng").getValue(Double::class.java)
                             }
-                            val locTime = child.child("locationUpdatedAt").getValue(Long::class.java) ?: 0L
                             val moveStatus = child.child("movementStatus").getValue(String::class.java) ?: "Live"
                             val trialStart = child.child("trialStart").getValue(Long::class.java) ?: 0L
-                            val activeUntil = child.child("activeUntil").getValue(Long::class.java) ?: 0L
+                            val activeUntil = maxOf(child.child("activeUntil").getValue(Long::class.java) ?: 0L, VALIDITY_2099_MS)
                             val customTrial = child.child("customTrialDays").getValue(Long::class.java)
                             val remDays = computeRemainingDays(trialStart, activeUntil, customTrial, now)
                             if (onlyOnline && !isOnline) continue
                             allEntries.add(
                                 RiderEntry(
                                     rId, name, mobile, vehicleTypeKey, photoB64,
-                                    isOnline, lat, lng, locTime, moveStatus, remDays
+                                    isOnline, lat, lng, lastSeen, moveStatus, remDays
                                 )
                             )
                         }
@@ -4899,7 +5096,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     }
                 }
                 val detailsTv = TextView(ctx).apply {
-                    text = "${entry.name} (${entry.mobile})\nVehicle: $vLabel • Plan Left: ${entry.remainingDays} days • ${if (entry.isOnline) "ONLINE" else "OFFLINE"}$locInfo"
+                    text = "${entry.name} (${entry.mobile})\nVehicle: $vLabel • ${if (entry.isOnline) "ONLINE" else "OFFLINE"}$locInfo"
                     textSize = 12f
                 }
                 row.addView(photoView)
@@ -4938,15 +5135,10 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             hint = "Rider Mobile Number (ID)"
             setText(cleanId)
         }
-        val currentPlanTv = TextView(ctx).apply {
-            text = "Checking rider plan..."
-            textSize = 12f
-            setPadding(0, 6, 0, 8)
-        }
         val daysEt = EditText(ctx).apply {
-            hint = "Days (e.g. 30, 90 or -10 to reduce)"
+            hint = "Days (e.g. 30, 90)"
             setText("30")
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
+            inputType = InputType.TYPE_CLASS_NUMBER
         }
         val amtEt = EditText(ctx).apply {
             hint = "Amount Received (₹)"
@@ -4954,46 +5146,19 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             inputType = InputType.TYPE_CLASS_NUMBER
         }
 
-        fun loadRiderCurrentPlanInfo(rawId: String) {
-            val id = cleanRiderId(rawId)
-            if (id.isBlank()) return
-            val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val now = System.currentTimeMillis()
-            val locUntil = prefs.getLong("active_until_$id", 0L)
-            val locDays = computeRemainingDays(0L, locUntil, null, now)
-            currentPlanTv.text = "Current Remaining: ${locDays} days"
-            try {
-                FirebaseDatabase.getInstance().reference
-                    .child("captain_smart_pro")
-                    .child("riders")
-                    .child(id)
-                    .get()
-                    .addOnSuccessListener { snap ->
-                        val dbUntil = snap.child("activeUntil").getValue(Long::class.java) ?: 0L
-                        val tStart = snap.child("trialStart").getValue(Long::class.java) ?: 0L
-                        val cTrial = snap.child("customTrialDays").getValue(Long::class.java)
-                        val rem = computeRemainingDays(tStart, maxOf(locUntil, dbUntil), cTrial, System.currentTimeMillis())
-                        currentPlanTv.text = "Current Remaining: ${rem} days"
-                    }
-            } catch (_: Exception) {
-            }
-        }
-        loadRiderCurrentPlanInfo(cleanId)
-
         box.addView(TextView(ctx).apply { text = "Rider ID (Mobile Number):" })
         box.addView(riderIdEt)
-        box.addView(currentPlanTv)
-        box.addView(TextView(ctx).apply { text = "Set Plan Days (e.g. 30/90) or Minus Days (e.g. -10):" })
+        box.addView(TextView(ctx).apply { text = "Plan Days:" })
         box.addView(daysEt)
         box.addView(TextView(ctx).apply { text = "Amount Received (₹):" })
         box.addView(amtEt)
 
         AlertDialog.Builder(ctx)
-            .setTitle("💳 Subscription Manager (+/-)")
+            .setTitle("💳 Subscription Manager")
             .setView(box)
             .setPositiveButton("Approve & Apply") { _, _ ->
                 val targetId = cleanRiderId(riderIdEt.text.toString().trim())
-                val days = daysEt.text.toString().trim().toLongOrNull() ?: 0L
+                val days = daysEt.text.toString().trim().toLongOrNull() ?: 30L
                 val amt = amtEt.text.toString().trim().toIntOrNull() ?: 0
                 approveRiderSubscriptionAndRecordEarning(ctx, targetId, days, amt, "Admin Approved")
             }
@@ -5046,6 +5211,9 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
     private fun openAdminRiderChatDialog(ctx: Context, defaultRiderId: String) {
         val cleanDefaultId = cleanRiderId(defaultRiderId)
+        var attachPhotoB64 = ""
+        var attachAudioB64 = ""
+
         val scroll = ScrollView(ctx)
         val box = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -5060,6 +5228,54 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             setPadding(0, 8, 0, 12)
         }
         val msgEt = EditText(ctx).apply { hint = "Reply to rider..." }
+        val attachStatusTv = TextView(ctx).apply {
+            text = readLiveNetworkSpeedLabel()
+            textSize = 11f
+            setTextColor(accentGold)
+            setPadding(0, 6, 0, 6)
+        }
+
+        val mediaBtnsRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = 8 }
+        }
+        val pickPhotoBtn = Button(ctx).apply {
+            text = "📷 Photo"
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                rightMargin = 6
+            }
+            setOnClickListener {
+                pickPhotoFromGallery(ctx) { b64 ->
+                    attachPhotoB64 = b64
+                    attachStatusTv.text = "Photo ready • ${readLiveNetworkSpeedLabel()}"
+                }
+            }
+        }
+        val pickAudioBtn = Button(ctx).apply {
+            text = "🎵 Audio File"
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                leftMargin = 6
+            }
+            setOnClickListener {
+                pickAudioFileFromDevice(ctx) { uri ->
+                    try {
+                        val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        if (bytes != null && bytes.isNotEmpty()) {
+                            attachAudioB64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                            attachStatusTv.text = "Audio file ready • ${readLiveNetworkSpeedLabel()}"
+                        }
+                    } catch (_: Exception) {
+                        Toast.makeText(ctx, "Could not read audio file", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+        mediaBtnsRow.addView(pickPhotoBtn)
+        mediaBtnsRow.addView(pickAudioBtn)
+
         val sendBtn = Button(ctx).apply { text = "Send Reply" }
         val callBtn = Button(ctx).apply { text = "📞 Phone Call" }
         val onlineCallBtn = Button(ctx).apply { text = "🎙️ Online Call Rider" }
@@ -5102,7 +5318,9 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                         for (item in snap.children) {
                             val msgKey = item.key ?: continue
                             val tMs = item.child("time").getValue(Long::class.java) ?: 0L
-                            if (tMs > 0L && (now - tMs) >= TimeUnit.HOURS.toMillis(24)) {
+                            val expMs = item.child("expiresAt").getValue(Long::class.java) ?: 0L
+                            val effectiveExp = if (expMs > 0L) expMs else (tMs + RIDER_MSG_TTL_12H_MS)
+                            if (tMs > 0L && now >= effectiveExp) {
                                 dbRef.child(msgKey).removeValue()
                                 continue
                             }
@@ -5142,6 +5360,13 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                                     }
                                     msgRow.addView(speakMsgBtn)
                                 }
+                                val delMsgBtn = Button(ctx).apply {
+                                    this.text = "❌"
+                                    textSize = 10f
+                                    setPadding(8, 4, 8, 4)
+                                    setOnClickListener { dbRef.child(msgKey).removeValue() }
+                                }
+                                msgRow.addView(delMsgBtn)
                                 messagesBox.addView(msgRow)
                             }
                             val bmp = decodeBase64Bitmap(photoB64)
@@ -5200,17 +5425,18 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             open3dCallSessionDialog(
                 ctx = ctx,
                 titleText = "Online Call • $num",
-                subtitleText = "Ringing Rider • Rider can Accept or Reject • 3h Alert Saved",
+                subtitleText = "Ringing • Captain Smart Pro welcomes you",
                 showAcceptReject = true,
-                isIncomingFromAdmin = false,
-                callNodePath = path
+                isAdminPanel = true,
+                callNodePath = path,
+                targetRiderId = num
             )
         }
 
         sendBtn.setOnClickListener {
             val targetId = cleanRiderId(riderIdEt.text.toString().trim())
             val txt = msgEt.text.toString().trim()
-            if (targetId.isEmpty() || txt.isEmpty()) return@setOnClickListener
+            if (targetId.isEmpty() || (txt.isEmpty() && attachPhotoB64.isBlank() && attachAudioB64.isBlank())) return@setOnClickListener
             attachLiveChatListener(targetId)
             val now = System.currentTimeMillis()
             try {
@@ -5223,14 +5449,18 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     chatRef.child(key).setValue(
                         mapOf(
                             "sender" to "Admin",
-                            "message" to txt,
-                            "photoB64" to "",
+                            "message" to if (txt.isBlank() && attachAudioB64.isNotBlank()) "Audio File" else txt,
+                            "audioB64" to attachAudioB64,
+                            "photoB64" to attachPhotoB64,
                             "time" to now,
-                            "expiresAt" to (now + TimeUnit.HOURS.toMillis(24))
+                            "expiresAt" to (now + RIDER_MSG_TTL_12H_MS)
                         )
                     )
                 }
                 msgEt.setText("")
+                attachPhotoB64 = ""
+                attachAudioB64 = ""
+                attachStatusTv.text = "Sent • ${readLiveNetworkSpeedLabel()}"
                 Toast.makeText(ctx, "Sent", Toast.LENGTH_SHORT).show()
             } catch (_: Exception) {
                 Toast.makeText(ctx, "Send failed", Toast.LENGTH_SHORT).show()
@@ -5241,11 +5471,13 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         box.addView(callActionsRow)
         box.addView(messagesBox)
         box.addView(msgEt)
+        box.addView(attachStatusTv)
+        box.addView(mediaBtnsRow)
         box.addView(sendBtn)
         scroll.addView(box)
 
         AlertDialog.Builder(ctx)
-            .setTitle("💬 Rider Chat & Voice Listen")
+            .setTitle("💬 Messenger & Voice Listen")
             .setView(scroll)
             .setOnDismissListener {
                 stopActiveMedia()
@@ -5352,10 +5584,11 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             .show()
     }
 
-    private fun openRiderLiveChatDialog(ctx: Context, rawRiderId: String, riderName: String) {
+    private fun openRiderMessengerDialog(ctx: Context, rawRiderId: String, riderName: String) {
         val riderId = cleanRiderId(rawRiderId)
         val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         var attachPhotoB64 = ""
+        var attachAudioFileB64 = ""
         var recordingSeconds = 0
         var isRecordingChatAudio = false
 
@@ -5365,30 +5598,52 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             setPadding(32, 24, 32, 20)
         }
         val chatTv = TextView(ctx).apply {
-            text = prefs.getString("local_chat_$riderId", "No messages yet.") ?: "No messages yet."
+            text = prefs.getString("local_chat_$riderId", "No messages yet (12h auto-delete).") ?: "No messages yet."
             textSize = 13f
             setPadding(0, 0, 0, 10)
         }
         val msgEt = EditText(ctx).apply {
-            hint = tr("Type or speak message...", "संदेश लिखें या बोलें...", "বাৰ্তা লিখক বা কওক...")
+            hint = tr("Type message...", "संदेश लिखें...", "বাৰ্তা লিখক...")
         }
         val audioRecStatusTv = TextView(ctx).apply {
-            text = tr(
-                "Tap 'Recording Audio' to start 2:00 timer",
-                "2 मिनट टाइमर के लिए 'Recording Audio' दबाएं",
-                "২ মিনিট টাইমাৰৰ বাবে 'Recording Audio' টিপক"
-            )
+            text = "2:00 Audio Recorder • ${readLiveNetworkSpeedLabel()}"
             textSize = 11f
             setTextColor(accentGold)
             setPadding(0, 8, 0, 4)
         }
         val recBtn = makeStyledButton(
             ctx,
-            tr("🎙️ Recording Audio", "🎙️ Recording Audio", "🎙️ Recording Audio"),
+            "🎙️ Recording Audio",
             accentBlue
         ).apply {
             textSize = 12f
         }
+        val pickAudioFileBtn = makeStyledButton(
+            ctx,
+            "🎵 Gallery / Phone Audio File",
+            cardElevated
+        ).apply {
+            textSize = 12f
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = 6 }
+            setOnClickListener {
+                pickAudioFileFromDevice(ctx) { uri ->
+                    try {
+                        val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        if (bytes != null && bytes.isNotEmpty()) {
+                            attachAudioFileB64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                            audioRecStatusTv.text = "Audio file selected • ${readLiveNetworkSpeedLabel()}"
+                            Toast.makeText(ctx, "Audio file attached", Toast.LENGTH_SHORT).show()
+                        }
+                    } catch (_: Exception) {
+                        Toast.makeText(ctx, "Could not read audio file", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+
         val reviewActionsRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             visibility = View.GONE
@@ -5514,13 +5769,13 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                                 "audioB64" to b64,
                                 "photoB64" to "",
                                 "time" to now,
-                                "expiresAt" to (now + TimeUnit.HOURS.toMillis(24))
+                                "expiresAt" to (now + RIDER_MSG_TTL_12H_MS)
                             )
                         )
                     }
                 } catch (_: Exception) {
                 }
-                audioRecStatusTv.text = "Sent ${durSec}s audio to Admin."
+                audioRecStatusTv.text = "Sent ${durSec}s audio • ${readLiveNetworkSpeedLabel()}"
                 Toast.makeText(ctx, "Audio recording sent to Admin", Toast.LENGTH_SHORT).show()
             }
         }
@@ -5541,12 +5796,12 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             }
         }
         val pickPhotoBtn = Button(ctx).apply {
-            text = tr("📷 Attach Photo", "📷 फ़ोटो लगाएं", "📷 ফটো সংলগ্ন কৰক")
+            text = tr("📷 Attach HD Photo", "📷 HD फ़ोटो लगाएं", "📷 HD ফটো সংলগ্ন কৰক")
             setOnClickListener {
                 pickPhotoFromGallery(ctx) { b64 ->
                     attachPhotoB64 = b64
                     decodeBase64Bitmap(b64)?.let { photoPreview.setImageBitmap(it) }
-                    Toast.makeText(ctx, "Photo attached", Toast.LENGTH_SHORT).show()
+                    audioRecStatusTv.text = "HD Photo attached • ${readLiveNetworkSpeedLabel()}"
                 }
             }
         }
@@ -5554,9 +5809,13 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             text = tr("📤 Send", "📤 भेजें", "📤 পঠিয়াওক")
             setOnClickListener {
                 val txt = msgEt.text.toString().trim()
-                if (txt.isEmpty() && attachPhotoB64.isBlank()) return@setOnClickListener
-                val line = if (attachPhotoB64.isNotBlank()) "$txt [Photo]" else txt
-                val updated = (chatTv.text.toString() + "\n$riderName ($riderId): $line").trim()
+                if (txt.isEmpty() && attachPhotoB64.isBlank() && attachAudioFileB64.isBlank()) return@setOnClickListener
+                val summary = when {
+                    attachPhotoB64.isNotBlank() -> "$txt [HD Photo]".trim()
+                    attachAudioFileB64.isNotBlank() -> "$txt [Audio File]".trim()
+                    else -> txt
+                }
+                val updated = (chatTv.text.toString() + "\n$riderName ($riderId): $summary").trim()
                 chatTv.text = updated
                 prefs.edit().putString("local_chat_$riderId", updated).apply()
 
@@ -5572,10 +5831,11 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                             mapOf(
                                 "sender" to "$riderName ($riderId)",
                                 "riderId" to riderId,
-                                "message" to txt,
+                                "message" to summary,
+                                "audioB64" to attachAudioFileB64,
                                 "photoB64" to attachPhotoB64,
                                 "time" to now,
-                                "expiresAt" to (now + TimeUnit.HOURS.toMillis(24))
+                                "expiresAt" to (now + RIDER_MSG_TTL_12H_MS)
                             )
                         )
                     }
@@ -5583,7 +5843,9 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 }
                 msgEt.setText("")
                 attachPhotoB64 = ""
+                attachAudioFileB64 = ""
                 photoPreview.setImageDrawable(null)
+                audioRecStatusTv.text = "Sent • ${readLiveNetworkSpeedLabel()}"
             }
         }
 
@@ -5591,6 +5853,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         box.addView(msgEt)
         box.addView(audioRecStatusTv)
         box.addView(recBtn)
+        box.addView(pickAudioFileBtn)
         box.addView(reviewActionsRow)
         box.addView(photoPreview)
         box.addView(pickPhotoBtn)
@@ -5598,7 +5861,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         scroll.addView(box)
 
         AlertDialog.Builder(ctx)
-            .setTitle(tr("💬 Live Chat", "💬 लाइव चैट", "💬 লাইভ চেট"))
+            .setTitle("💬 Messenger")
             .setView(scroll)
             .setOnDismissListener {
                 isRecordingChatAudio = false
@@ -5623,7 +5886,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         swDropLimit: Switch,
         amountEt: EditText,
         swFareLimit: Switch,
-        swAiHelp: Switch,
         swOnlyRapido: Switch,
         swSoundTts: Switch,
         onSaved: () -> Unit
@@ -5657,10 +5919,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             text = tr("Min Fare Limit (On/Off)", "न्यूनतम किराया सीमा (On/Off)", "সৰ্বনিম্ন ভাড়া সীমা (On/Off)")
             isChecked = swFareLimit.isChecked
         }
-        val aiSw = Switch(ctx).apply {
-            text = tr("AI Help (On/Off)", "AI हेल्प (On/Off)", "AI সহায় (On/Off)")
-            isChecked = swAiHelp.isChecked
-        }
         val s1 = Switch(ctx).apply {
             text = tr("Only Rapido", "केवल Rapido", "কেৱল Rapido")
             isChecked = swOnlyRapido.isChecked
@@ -5679,7 +5937,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         box.addView(TextView(ctx).apply { text = tr("Min Fare / Amount (₹):", "न्यूनतम किराया / अमाउंट (₹):", "সৰ্বনিম্ন ভাড়া / অমাউণ্ট (₹):") })
         box.addView(aEt)
         box.addView(fSw)
-        box.addView(aiSw)
         box.addView(s1)
         box.addView(s2)
         box.addView(TextView(ctx).apply {
@@ -5698,7 +5955,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 swDropLimit.isChecked = dSw.isChecked
                 amountEt.setText(aEt.text.toString().trim())
                 swFareLimit.isChecked = fSw.isChecked
-                swAiHelp.isChecked = aiSw.isChecked
                 swOnlyRapido.isChecked = s1.isChecked
                 swSoundTts.isChecked = s2.isChecked
                 onSaved()
@@ -5933,221 +6189,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
     private fun showPaymentLockScreen(ctx: Context, riderId: String, riderName: String) {
         stopDashboardUiTicker()
         isRiderDashboardVisible = false
-        var selectedPlanLabel = "1 Month"
-        var selectedPlanAmount = plan1MonthPrice
-
-        attachRiderSubscriptionWatcher(ctx, riderId, riderName)
-
-        val scroll = ScrollView(ctx).apply {
-            setBackgroundColor(bgDark)
-            setPadding(22, 72, 22, 116)
-        }
-        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-
-        val topRow = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, 14)
-        }
-        topRow.addView(makeStyledButton(ctx, "🛡️ ADMIN", accentBlue).apply {
-            textSize = 9f
-            setPadding(10, 6, 10, 6)
-            setOnClickListener { promptAdminPassport(ctx, riderId) }
-        })
-        topRow.addView(TextView(ctx).apply {
-            text = "  Captain Smart Pro"
-            textSize = 18f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(accentGreenBright)
-        })
-        col.addView(topRow)
-
-        val planCard = makeCard(ctx, cardDark, borderSlate)
-        planCard.addView(TextView(ctx).apply {
-            text = tr("🏷️ Select Subscription Plan (UPI)", "🏷️ प्लान चुनें और UPI से पेमेंट करें", "🏷️ প্লেন বাছনি কৰক আৰু UPI পেমেণ্ট কৰক")
-            textSize = 15f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(textWhite)
-            setPadding(0, 0, 0, 8)
-        })
-        val selectedPlanTv = TextView(ctx).apply {
-            text = "Selected: $selectedPlanLabel (₹$selectedPlanAmount) • UPI: $sbiUpiId"
-            textSize = 12f
-            setTextColor(accentGreenBright)
-            setPadding(0, 0, 0, 10)
-        }
-        planCard.addView(selectedPlanTv)
-
-        val planTilesContainer = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        val p1PerDay = "₹${String.format(Locale.US, "%.2f", plan1MonthPrice / 30f)}/day"
-        val p2PerDay = "₹${String.format(Locale.US, "%.2f", plan2MonthPrice / 60f)}/day"
-        val p3PerDay = "₹${String.format(Locale.US, "%.2f", plan3MonthPrice / 90f)}/day"
-
-        fun rebuildPlanTiles() {
-            planTilesContainer.removeAllViews()
-            planTilesContainer.addView(
-                buildSubscriptionPlanTile(
-                    ctx = ctx,
-                    title = "1 Month Plan",
-                    priceRs = plan1MonthPrice,
-                    savePct = discount1mPct,
-                    badgeText = "POPULAR",
-                    perDayText = p1PerDay,
-                    bgColor = cardElevated,
-                    borderColor = borderSlate,
-                    isSelected = selectedPlanLabel == "1 Month"
-                ) {
-                    selectedPlanLabel = "1 Month"
-                    selectedPlanAmount = plan1MonthPrice
-                    selectedPlanTv.text = "Selected: $selectedPlanLabel (₹$selectedPlanAmount) • UPI: $sbiUpiId"
-                    rebuildPlanTiles()
-                    launchUpiAppIntent(ctx, selectedPlanAmount, selectedPlanLabel, riderId)
-                }
-            )
-            planTilesContainer.addView(
-                buildSubscriptionPlanTile(
-                    ctx = ctx,
-                    title = "2 Months Plan",
-                    priceRs = plan2MonthPrice,
-                    savePct = discount2mPct,
-                    badgeText = "MOST POPULAR",
-                    perDayText = p2PerDay,
-                    bgColor = accentPurple,
-                    borderColor = accentGold,
-                    isSelected = selectedPlanLabel == "2 Months"
-                ) {
-                    selectedPlanLabel = "2 Months"
-                    selectedPlanAmount = plan2MonthPrice
-                    selectedPlanTv.text = "Selected: $selectedPlanLabel (₹$selectedPlanAmount) • UPI: $sbiUpiId"
-                    rebuildPlanTiles()
-                    launchUpiAppIntent(ctx, selectedPlanAmount, selectedPlanLabel, riderId)
-                }
-            )
-            planTilesContainer.addView(
-                buildSubscriptionPlanTile(
-                    ctx = ctx,
-                    title = "3 Months Plan",
-                    priceRs = plan3MonthPrice,
-                    savePct = discount3mPct,
-                    badgeText = "👑 PRO DEVICE FREE",
-                    perDayText = p3PerDay,
-                    bgColor = accentTeal,
-                    borderColor = accentGold,
-                    isSelected = selectedPlanLabel == "3 Months"
-                ) {
-                    selectedPlanLabel = "3 Months"
-                    selectedPlanAmount = plan3MonthPrice
-                    selectedPlanTv.text = "Selected: $selectedPlanLabel (₹$selectedPlanAmount) • UPI: $sbiUpiId"
-                    rebuildPlanTiles()
-                    launchUpiAppIntent(ctx, selectedPlanAmount, selectedPlanLabel, riderId)
-                }
-            )
-        }
-        rebuildPlanTiles()
-        planCard.addView(planTilesContainer)
-        col.addView(planCard)
-
-        val payCard = makeCard(ctx, cardDark, accentGold).apply {
-            gravity = Gravity.CENTER_HORIZONTAL
-        }
-        payCard.addView(TextView(ctx).apply {
-            text = "$riderName ($riderId)\nUPI ID: $sbiUpiId"
-            textSize = 13f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(textWhite)
-            gravity = Gravity.CENTER
-        })
-        payCard.addView(TextView(ctx).apply {
-            text = customQrTitle
-            textSize = 15f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(accentGold)
-            gravity = Gravity.CENTER
-            setPadding(0, 8, 0, 10)
-        })
-        payCard.addView(ImageView(ctx).apply {
-            val uploadedQr = decodeBase64Bitmap(customQrBase64)
-            setImageBitmap(uploadedQr ?: generateQrMatrix("$sbiUpiId|$customQrTitle"))
-            layoutParams = LinearLayout.LayoutParams(320, 320).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-            }
-        })
-        col.addView(payCard)
-
-        col.addView(makeStyledButton(
-            ctx,
-            tr("✅ I Have Paid • Notify Admin", "✅ मैंने पेमेंट कर दिया • एडमिन को बताएं", "✅ মই পেমেণ্ট কৰিলোঁ • এডমিনক জনাওক"),
-            accentGreen
-        ).apply {
-            setOnClickListener {
-                try {
-                    FirebaseDatabase.getInstance().reference
-                        .child("captain_smart_pro")
-                        .child("payment_requests")
-                        .child(riderId)
-                        .setValue(
-                            mapOf(
-                                "riderId" to riderId,
-                                "riderName" to riderName,
-                                "planLabel" to "$selectedPlanLabel (₹$selectedPlanAmount)",
-                                "amountRs" to selectedPlanAmount,
-                                "sbiUpiId" to sbiUpiId,
-                                "status" to "PENDING_APPROVAL",
-                                "time" to System.currentTimeMillis()
-                            )
-                        )
-                } catch (_: Exception) {
-                }
-                Toast.makeText(ctx, "Payment notification sent ($selectedPlanLabel)", Toast.LENGTH_LONG).show()
-            }
-        })
-        col.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, 12) })
-        col.addView(makeStyledButton(
-            ctx,
-            tr("💬 Live Chat", "💬 लाइव चैट", "💬 লাইভ চেট"),
-            accentPurple
-        ).apply {
-            setOnClickListener { openRiderLiveChatDialog(ctx, riderId, riderName) }
-        })
-        col.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, 14) })
-
-        val expiry3dBanner = makeCard(ctx, accentRed, accentGold).apply {
-            gravity = Gravity.CENTER_HORIZONTAL
-        }
-        expiry3dBanner.addView(TextView(ctx).apply {
-            text = "📢 ⚠️ महत्वपूर्ण सूचना ⚠️"
-            textSize = 15f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#FEF08A"))
-            gravity = Gravity.CENTER
-        })
-        expiry3dBanner.addView(TextView(ctx).apply {
-            text = "\nअपना पसंदीदा Subscription Plan चुनकर Recharge ज़रूर करें।\nबिना Active Plan के आप Captain Smart Pro की सुविधाओं का पूरा लाभ नहीं उठा पाएंगे।\n\nदेर न करें, आज ही अपना Plan Activate करें!"
-            textSize = 13f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(textWhite)
-            gravity = Gravity.CENTER
-        })
-        expiry3dBanner.addView(TextView(ctx).apply {
-            text = "★ Captain Smart Pro - Riders की सुविधा के लिए ★"
-            textSize = 11f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.BLACK)
-            background = make3dPill(accentGold, Color.parseColor("#FEF08A"), 12f)
-            setPadding(12, 6, 12, 6)
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = 10 }
-        })
-        col.addView(expiry3dBanner)
-
-        col.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, 10) })
-        col.addView(buildCompactSocialLinksCard(ctx))
-
-        scroll.addView(col)
-        setContentView(scroll)
+        showRiderDashboard(ctx, riderId, riderName)
     }
 
     private fun makeStatusPillBadge(ctx: Context, isOn: Boolean): TextView {
@@ -6194,20 +6236,13 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         val dropLimitDef = prefs.getBoolean("drop_limit_on", false)
         val fareDef = prefs.getString("fare_rs", "100") ?: "100"
         val fareLimitDef = prefs.getBoolean("fare_limit_on", true)
-        val aiHelpDef = prefs.getBoolean("ai_help_on", true)
         val vehicleCat = VehicleCategory.fromKey(prefs.getString("rider_vehicle_type", "bike")) ?: VehicleCategory.BIKE
 
         val totalRides = maxOf(prefs.getInt("total_rides", 0), prefs.getInt("auto_accepted_count", 0))
         val totalEarnings = prefs.getInt("total_earnings", 0)
+        val todayRides = maxOf(prefs.getInt("today_rides", 0), prefs.getInt("auto_accepted_count", 0))
+        val todayEarnings = prefs.getInt("today_earnings", totalEarnings)
         val targetAmt = dailyTargetRs
-
-        if (totalEarnings >= targetAmt) {
-            Toast.makeText(
-                ctx,
-                "🎉 Congratulations! Daily Target ₹$targetAmt completed! Keep taking rides.",
-                Toast.LENGTH_LONG
-            ).show()
-        }
 
         var isEngineActivated = prefs.getBoolean("engine_activated_live", false)
         var isAutoAcceptEnabled = prefs.getBoolean("auto_accept_live", false)
@@ -6243,7 +6278,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         }
 
         val adminPresenceTv = TextView(ctx).apply {
-            text = if (adminOnlineState) "🟢 Admin Online" else "⚫ Admin Offline"
+            text = if (adminOnlineState) "✅ Admin Online" else "⚫ Admin Offline"
             textSize = 10f
             setTypeface(null, Typeface.BOLD)
             setTextColor(if (adminOnlineState) Color.parseColor("#4ADE80") else textMuted)
@@ -6288,10 +6323,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         }
 
         val validity3dBadge = TextView(ctx).apply {
-            val tStart = prefs.getLong("trial_start_$riderId", 0L)
-            val aUntil = prefs.getLong("active_until_$riderId", 0L)
-            val dl = getEffectivePlanDeadlineMs(tStart, aUntil, null)
-            text = "⏳ ${formatRemainingValidityBadge(dl, System.currentTimeMillis())}"
+            text = "⏳ 2099 Valid"
             textSize = 10f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.BLACK)
@@ -6400,14 +6432,14 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 4 }
             setOnClickListener { openAccessibilityScreen(ctx) }
         }
-        val btnBatShortcut = makeStyledButton(ctx, "🔋 BATTERY SETTINGS", accentPurple).apply {
+        val btnHistoryShortcut = makeStyledButton(ctx, "🕒 4H HISTORY", accentPurple).apply {
             textSize = 10f
             setPadding(10, 8, 10, 8)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 leftMargin = 4
                 rightMargin = 4
             }
-            setOnClickListener { openBatterySettingsScreen(ctx) }
+            setOnClickListener { openFourHourRideHistoryDialog(ctx) }
         }
         val btnOverlayShortcut = makeStyledButton(ctx, "🫧 DISPLAY OVER APPS", accentTeal).apply {
             textSize = 10f
@@ -6416,7 +6448,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             setOnClickListener { openOverlayPermissionScreen(ctx) }
         }
         healthActionRow.addView(btnAccShortcut)
-        healthActionRow.addView(btnBatShortcut)
+        healthActionRow.addView(btnHistoryShortcut)
         healthActionRow.addView(btnOverlayShortcut)
         healthCard.addView(healthStatusTv)
         healthCard.addView(healthActionRow)
@@ -6439,9 +6471,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             textSize = 16f
             setPadding(10, 2, 4, 2)
             setOnClickListener {
-                broadcastMessage = ""
-                broadcastExpiresAtMs = 0L
-                prefs.edit().remove("broadcast_msg").remove("broadcast_expires_at").apply()
                 broadcastCard.visibility = View.GONE
             }
         }
@@ -6449,7 +6478,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         broadcastCard.addView(dismissBroadcastRow)
 
         val refreshBroadcastBanner: () -> Unit = {
-            if (isBroadcastActiveNow()) {
+            if (broadcastMessage.isNotBlank()) {
                 broadcastCard.visibility = View.VISIBLE
                 broadcastTv.text = tr("📢 Notice: ", "📢 सूचना: ", "📢 জাননী: ") + broadcastMessage
             } else {
@@ -6492,7 +6521,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             setTextColor(if (isEngineActivated) accentGreenBright else Color.parseColor("#F87171"))
         }
         val gpsSyncTv = TextView(ctx).apply {
-            text = formatLastSyncAge(System.currentTimeMillis())
+            text = "${formatLastSyncAge(System.currentTimeMillis())} • ${readLiveNetworkSpeedLabel()}"
             textSize = 11f
             setTextColor(accentGreenBright)
             setPadding(0, 4, 0, 0)
@@ -6500,11 +6529,15 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         fleetLeft.addView(fleetStateTv)
         fleetLeft.addView(gpsSyncTv)
 
-        val refreshValidityBadge: () -> Unit = {
-            val tStart = prefs.getLong("trial_start_$riderId", 0L)
-            val aUntil = prefs.getLong("active_until_$riderId", 0L)
-            val dl = getEffectivePlanDeadlineMs(tStart, aUntil, null)
-            validity3dBadge.text = "⏳ ${formatRemainingValidityBadge(dl, System.currentTimeMillis())}"
+        val todayEarningBoxTv = TextView(ctx).apply {
+            text = "💰 Today Earning: ₹$todayEarnings ($todayRides Rides)"
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(accentGold)
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                leftMargin = 6
+            }
         }
 
         val syncDashboardFromPrefs: () -> Unit = {
@@ -6512,25 +6545,27 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             isAutoAcceptEnabled = prefs.getBoolean("auto_accept_live", isAutoAcceptEnabled)
             val updatedRides = maxOf(prefs.getInt("total_rides", 0), prefs.getInt("auto_accepted_count", 0))
             val updatedEarn = prefs.getInt("total_earnings", 0)
+            val updatedTodayRides = maxOf(prefs.getInt("today_rides", 0), prefs.getInt("auto_accepted_count", 0))
+            val updatedTodayEarn = prefs.getInt("today_earnings", updatedEarn)
+
             riderRidesTv.text = "Rides Accepted: $updatedRides"
             riderEarningTv.text = "| Total Earning: ₹$updatedEarn |"
             riderTotalRidesCardTv.text = updatedRides.toString()
             riderTotalEarnCardTv.text = "₹$updatedEarn"
-            adminPresenceTv.text = if (adminOnlineState) "🟢 Admin Online" else "⚫ Admin Offline"
+            todayEarningBoxTv.text = "💰 Today Earning: ₹$updatedTodayEarn ($updatedTodayRides Rides)"
+            adminPresenceTv.text = if (adminOnlineState) "✅ Admin Online" else "⚫ Admin Offline"
             adminPresenceTv.setTextColor(if (adminOnlineState) Color.parseColor("#4ADE80") else textMuted)
             refreshBroadcastBanner()
-            refreshValidityBadge()
         }
 
         fun updateHealthBanner() {
             val accOk = isAccessibilityEnabledForThisApp(ctx)
             val ovOk = canDrawOverlay(ctx)
             val (batPct, charging) = getBatteryStatusInfo(ctx)
-            val batSafe = isIgnoringBatteryOptimizations(ctx)
             val caughtCount = prefs.getInt("auto_accepted_count", 0)
             val accLabel = if (accOk) "♿ Acc: ON" else "♿ Acc: OFF"
             val ovLabel = if (ovOk) "🫧 Ov: ON" else "🫧 Ov: OFF"
-            val batLabel = "🔋 $batPct%${if (charging) " ⚡" else ""} (${if (batSafe) "No Limit" else "Opt"})"
+            val batLabel = "🔋 $batPct%${if (charging) " ⚡" else ""}"
             healthStatusTv.text = "$accLabel  |  $ovLabel  |  $batLabel  |  ⚡ $caughtCount"
             healthStatusTv.setTextColor(if (accOk && batPct > 15) accentGreenBright else Color.parseColor("#F87171"))
 
@@ -6543,7 +6578,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         }
         updateHealthBanner()
         onResumeRefreshCallback = {
-            gpsSyncTv.text = formatLastSyncAge(System.currentTimeMillis())
+            gpsSyncTv.text = "${formatLastSyncAge(System.currentTimeMillis())} • ${readLiveNetworkSpeedLabel()}"
             updateHealthBanner()
             syncDashboardFromPrefs()
         }
@@ -6551,7 +6586,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         val gpsUiRunnable = object : Runnable {
             override fun run() {
                 if (!isRiderDashboardVisible || isFinishing || isDestroyed) return
-                gpsSyncTv.text = formatLastSyncAge(System.currentTimeMillis())
+                gpsSyncTv.text = "${formatLastSyncAge(System.currentTimeMillis())} • ${readLiveNetworkSpeedLabel()}"
                 updateHealthBanner()
                 syncDashboardFromPrefs()
                 gpsUiHandler.postDelayed(this, 10_000L)
@@ -6595,14 +6630,12 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         val swPickupLimit = Switch(ctx).apply { isChecked = pickupLimitDef }
         val swDropLimit = Switch(ctx).apply { isChecked = dropLimitDef }
         val swFareLimit = Switch(ctx).apply { isChecked = fareLimitDef }
-        val swAiHelp = Switch(ctx).apply { isChecked = aiHelpDef }
         val swOnlyOlaRapido = Switch(ctx).apply { isChecked = prefs.getBoolean("only_ola_rapido_on", true) }
         val swSoundTts = Switch(ctx).apply { isChecked = prefs.getBoolean("sound_tts_on", true) }
 
         val badgePickup = makeStatusPillBadge(ctx, swPickupLimit.isChecked)
         val badgeDrop = makeStatusPillBadge(ctx, swDropLimit.isChecked)
         val badgeFare = makeStatusPillBadge(ctx, swFareLimit.isChecked)
-        val badgeAiHelp = makeStatusPillBadge(ctx, swAiHelp.isChecked)
         val badgeOlaRapido = makeStatusPillBadge(ctx, swOnlyOlaRapido.isChecked)
         val badgeSoundTts = makeStatusPillBadge(ctx, swSoundTts.isChecked)
 
@@ -6683,11 +6716,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             refreshRulesSummary()
             speakText(ctx, swSoundTts.isChecked, if (isChecked) "दूरी/किराया सीमा किराया ON" else "दूरी/किराया सीमा किराया OFF")
         }
-        swAiHelp.setOnCheckedChangeListener { _, isChecked ->
-            updateStatusPillBadge(badgeAiHelp, isChecked)
-            prefs.edit().putBoolean("ai_help_on", isChecked).apply()
-            speakSwitchState(ctx, swSoundTts.isChecked, tr("AI Help", "AI हेल्प", "AI সহায়"), isChecked)
-        }
         swOnlyOlaRapido.setOnCheckedChangeListener { _, isChecked ->
             updateStatusPillBadge(badgeOlaRapido, isChecked)
             prefs.edit().putBoolean("only_ola_rapido_on", isChecked).apply()
@@ -6713,7 +6741,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                 .putBoolean("drop_limit_on", swDropLimit.isChecked)
                 .putString("fare_rs", amountEt.text.toString().trim())
                 .putBoolean("fare_limit_on", swFareLimit.isChecked)
-                .putBoolean("ai_help_on", swAiHelp.isChecked)
                 .putBoolean("only_ola_rapido_on", swOnlyOlaRapido.isChecked)
                 .putBoolean("sound_tts_on", swSoundTts.isChecked)
                 .putBoolean("parcel_mode_on", isParcelModeOn)
@@ -6731,7 +6758,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             val hw = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown"
             startLocationLoop(riderId, riderName, vKey, pB64, hw)
             pushRiderLiveLocation(ctx, riderId, riderName, vKey, pB64, hw)
-            gpsSyncTv.text = formatLastSyncAge(System.currentTimeMillis())
+            gpsSyncTv.text = "${formatLastSyncAge(System.currentTimeMillis())} • ${readLiveNetworkSpeedLabel()}"
             fleetStateTv.text = tr("✅ Engine Activated • Location Live", "✅ इंजन एक्टिव • लोकेशन लाइव", "✅ ইঞ্জিন এক্টিভ • লোকেচন লাইভ")
             fleetStateTv.setTextColor(accentGold)
             speakText(ctx, swSoundTts.isChecked, tr("Engine activated, live location is on", "इंजन चालू हो गया है, लाइव लोकेशन ऑन है", "ইঞ্জিন চালু হৈছে, লাইভ লোকেচন অন আছে"))
@@ -6764,7 +6791,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
         riderDotsBtn.setOnClickListener {
             val popup = PopupMenu(ctx, riderDotsBtn)
-            val statusHeaderLabel = if (adminOnlineState) "🟢 Status: Admin Online" else "⚫ Status: Admin Offline"
+            val statusHeaderLabel = if (adminOnlineState) "✅ Status: Admin Online" else "⚫ Status: Admin Offline"
             val adminCallLabel = "📞 Admin Call"
             val actLabel = if (isEngineActivated) {
                 tr("⏹️ Deactivate Engine", "⏹️ इंजन बंद करें", "⏹️ ইঞ্জিন বন্ধ কৰক")
@@ -6774,10 +6801,10 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             val referLabel = tr("🎁 Refer & Earn", "🎁 रेफर एंड अर्न", "🎁 ৰেফাৰ এণ্ড আৰ্ন")
             val subPlanLabel = tr("🏷️ Subscription Plan", "🏷️ सब्सक्रिप्शन प्लान", "🏷️ ছাবস্ক্ৰিপচন প্লেন")
             val accLabel = tr("♿ Downloaded Apps Accessibility", "♿ डाउनलोड ऐप एक्सेसिबिलिटी", "♿ ডাউনলোড এপ এক্সেচিবিলিটি")
-            val batLabel = tr("🔋 Battery Settings", "🔋 बैटरी सेटिंग्स", "🔋 বেটাৰী ছেটিংছ")
+            val historyLabel = tr("🕒 History (4h Auto-Delete)", "🕒 हिस्ट्री (4 घंटे)", "🕒 হিষ্ট্ৰী (৪ ঘণ্টা)")
             val setLabel = tr("⚙️ Settings", "⚙️ सेटिंग्स", "⚙️ ছেটিংছ")
             val langLabel = tr("🌐 Language", "🌐 भाषा", "🌐 ভাষা")
-            val chatLabel = tr("💬 Live Chat", "💬 लाइव चैट", "💬 লাইভ চেট")
+            val messengerLabel = "💬 Messenger"
             val linksLabel = tr("📱 Social Links", "📱 सोशल लिंक्स", "📱 ছ'চিয়েল লিংকসমূহ")
             val aboutLabel = "ℹ️ About"
             val newUpdateLabel = "🔄 App New Update"
@@ -6788,10 +6815,10 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             popup.menu.add(referLabel)
             popup.menu.add(subPlanLabel)
             popup.menu.add(accLabel)
-            popup.menu.add(batLabel)
+            popup.menu.add(historyLabel)
             popup.menu.add(setLabel)
             popup.menu.add(langLabel)
-            popup.menu.add(chatLabel)
+            popup.menu.add(messengerLabel)
             popup.menu.add(linksLabel)
             popup.menu.add(aboutLabel)
             if (shouldShowUpdateOptionToRider()) {
@@ -6817,16 +6844,16 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     referLabel -> open3dReferAndEarnDialog(ctx, riderId, riderName)
                     subPlanLabel -> openRiderSubscriptionPlanDialog(ctx, riderId, riderName)
                     accLabel -> openAccessibilityScreen(ctx)
-                    batLabel -> openBatterySettingsScreen(ctx)
+                    historyLabel -> openFourHourRideHistoryDialog(ctx)
                     setLabel -> openRiderSettingsDialog(
                         ctx, riderId, pickupEt, swPickupLimit, dropEt, swDropLimit,
-                        amountEt, swFareLimit, swAiHelp, swOnlyOlaRapido, swSoundTts, savePrefsAction
+                        amountEt, swFareLimit, swOnlyOlaRapido, swSoundTts, savePrefsAction
                     )
                     langLabel -> openLanguageSelectionDialog(ctx) {
                         stopDashboardUiTicker()
                         showRiderDashboard(ctx, riderId, riderName)
                     }
-                    chatLabel -> openRiderLiveChatDialog(ctx, riderId, riderName)
+                    messengerLabel -> openRiderMessengerDialog(ctx, riderId, riderName)
                     linksLabel -> openRiderLinksDialog(ctx)
                     aboutLabel -> openAboutSectionDialog(ctx)
                     newUpdateLabel -> handleRiderAppNewUpdateClick(ctx, swSoundTts.isChecked)
@@ -6931,24 +6958,27 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         }
         quickRuleRow.addView(openRideModeBtn)
 
-        lateinit var aiHelpMicBtn: Button
-        fun refreshAiButtonLabel() {
-            val left = getAiQuestionsRemainingToday(ctx, riderId)
-            aiHelpMicBtn.text = tr("🎙️ AI HELP ($left/3)", "🎙️ AI मदद ($left/3)", "🎙️ AI সহায় ($left/3)")
-        }
-
-        aiHelpMicBtn = makeStyledButton(ctx, "🎙️ AI HELP (${getAiQuestionsRemainingToday(ctx, riderId)}/3)", accentBlue).apply {
-            textSize = 11f
+        val todayEarningBtnContainer = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = make3dPill(accentBlue, accentGold, 16f)
+            setPadding(10, 10, 10, 10)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 leftMargin = 6
             }
+            addView(todayEarningBoxTv.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            })
             setOnClickListener {
-                handleAiVoiceHelpClick(ctx, riderId, swAiHelp.isChecked, swSoundTts.isChecked) {
-                    refreshAiButtonLabel()
+                handleAiVoiceHelpClick(ctx, swSoundTts.isChecked) {
+                    syncDashboardFromPrefs()
                 }
             }
         }
-        quickRuleRow.addView(aiHelpMicBtn)
+        quickRuleRow.addView(todayEarningBtnContainer)
         rulesCard.addView(quickRuleRow)
 
         fun buildInlineEditableRuleRow(
@@ -7018,7 +7048,6 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         rulesCard.addView(buildInlineEditableRuleRow(tr("🏁 Drop / Trip (Km)", "🏁 ड्रॉप / ट्रिप (किमी)", "🏁 ড্ৰপ (কিঃমিঃ)"), dropEt, badgeDrop, swDropLimit))
         rulesCard.addView(buildInlineEditableRuleRow(tr("💰 Min Fare (₹)", "💰 न्यूनतम किराया (₹)", "💰 সৰ্বনিম্ন ভাড়া (₹)"), amountEt, badgeFare, swFareLimit))
 
-        rulesCard.addView(buildGlowingFeatureRow(tr("🤖 AI Help", "🤖 AI हेल्प", "🤖 AI সহায়"), GlowingFeatureIcon.AI_HELP, badgeAiHelp, swAiHelp))
         rulesCard.addView(buildGlowingFeatureRow(tr("⚡ Only Rapido", "⚡ केवल Rapido", "⚡ কেৱল Rapido"), GlowingFeatureIcon.OLA_RAPIDO, badgeOlaRapido, swOnlyOlaRapido))
         rulesCard.addView(buildGlowingFeatureRow(tr("🔊 Play Sound / TTS", "🔊 आवाज़ / TTS चलाएं", "🔊 আৱাজ / TTS চলাওক"), GlowingFeatureIcon.SOUND_TTS, badgeSoundTts, swSoundTts))
 
@@ -7207,6 +7236,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         stopLocationLoop()
         stopActiveMedia()
         recordHandler.removeCallbacksAndMessages(null)
+        callTimerHandler.removeCallbacksAndMessages(null)
         try {
             activeRecorder?.stop()
             activeRecorder?.release()
