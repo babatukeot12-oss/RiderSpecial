@@ -5,8 +5,10 @@ import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.TrafficStats
 import android.os.Build
 import android.os.Environment
+import android.os.Process
 import android.provider.MediaStore
 import android.view.LayoutInflater
 import android.view.View
@@ -15,7 +17,97 @@ import android.widget.EditText
 import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
+import java.io.ByteArrayOutputStream
 import java.io.OutputStream
+import java.util.Locale
+
+object FleetNetworkAndMediaHelper {
+
+    // Validity valid until December 31, 2099 (23:59:59 UTC)
+    const val VALIDITY_DEADLINE_MS: Long = 4102444799000L
+
+    private var lastSampleTimeMs = 0L
+    private var lastUidRxBytes = -1L
+    private var lastUidTxBytes = -1L
+
+    fun isWithinValidity2099(nowMs: Long = System.currentTimeMillis()): Boolean {
+        return nowMs <= VALIDITY_DEADLINE_MS
+    }
+
+    fun currentNetSpeedLabel(ctx: Context): String {
+        return try {
+            val uid = Process.myUid()
+            val rxNow = TrafficStats.getUidRxBytes(uid)
+            val txNow = TrafficStats.getUidTxBytes(uid)
+            val now = System.currentTimeMillis()
+
+            if (rxNow < 0L && txNow < 0L) {
+                return "Net: Low-Data Ready"
+            }
+
+            if (lastSampleTimeMs <= 0L || (lastUidRxBytes < 0L && lastUidTxBytes < 0L)) {
+                lastSampleTimeMs = now
+                lastUidRxBytes = rxNow.coerceAtLeast(0L)
+                lastUidTxBytes = txNow.coerceAtLeast(0L)
+                return "Net: 0.0 KB/s (Lite)"
+            }
+
+            val elapsedMs = (now - lastSampleTimeMs).coerceAtLeast(250L)
+            val rxDelta = (rxNow.coerceAtLeast(0L) - lastUidRxBytes).coerceAtLeast(0L)
+            val txDelta = (txNow.coerceAtLeast(0L) - lastUidTxBytes).coerceAtLeast(0L)
+            val totalBytesPerSec = ((rxDelta + txDelta) * 1000.0) / elapsedMs.toDouble()
+
+            lastSampleTimeMs = now
+            lastUidRxBytes = rxNow.coerceAtLeast(0L)
+            lastUidTxBytes = txNow.coerceAtLeast(0L)
+
+            formatSpeedBytesPerSec(totalBytesPerSec)
+        } catch (_: Exception) {
+            ctx.hashCode()
+            "Net: Low-Data Ready"
+        }
+    }
+
+    fun formatSpeedBytesPerSec(bytesPerSec: Double): String {
+        val safeBps = bytesPerSec.coerceAtLeast(0.0)
+        return if (safeBps >= 1024.0 * 1024.0) {
+            val mbps = safeBps / (1024.0 * 1024.0)
+            String.format(Locale.US, "%.2f MB/s", mbps)
+        } else {
+            val kbps = safeBps / 1024.0
+            String.format(Locale.US, "%.1f KB/s", kbps)
+        }
+    }
+
+    fun compressBitmapForLowBandwidth(bitmap: Bitmap?, maxDimPx: Int = 1080, quality: Int = 88): ByteArray? {
+        if (bitmap == null || bitmap.isRecycled) return null
+        return try {
+            val w = bitmap.width.coerceAtLeast(1)
+            val h = bitmap.height.coerceAtLeast(1)
+            val scale = minOf(maxDimPx.toFloat() / w, maxDimPx.toFloat() / h, 1f)
+            val targetW = (w * scale).toInt().coerceAtLeast(1)
+            val targetH = (h * scale).toInt().coerceAtLeast(1)
+            val working = if (targetW != w || targetH != h) {
+                Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
+            } else {
+                bitmap
+            }
+            val out = ByteArrayOutputStream()
+            val ok = working.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(45, 96), out)
+            if (working !== bitmap && !working.isRecycled) {
+                try {
+                    working.recycle()
+                } catch (_: Exception) {
+                }
+            }
+            if (!ok) null else out.toByteArray()
+        } catch (_: OutOfMemoryError) {
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+}
 
 class VehicleSelectorController(
     rootView: View,
@@ -46,6 +138,10 @@ class VehicleSelectorController(
         }
 
         btnSave?.setOnClickListener {
+            if (!FleetNetworkAndMediaHelper.isWithinValidity2099()) {
+                Toast.makeText(rootView.context, "Validity check expired", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
             val name = etName?.text?.toString()?.trim().orEmpty()
             val phone = etPhone?.text?.toString()?.trim().orEmpty()
             val chosenVehicle = selectedVehicle
@@ -82,7 +178,8 @@ class VehicleSelectorController(
             view?.scaleX = if (vehicleType == type) 1.04f else 1.0f
             view?.scaleY = if (vehicleType == type) 1.04f else 1.0f
         }
-        tvStatus?.text = "Selected Vehicle: ${type.label}"
+        val netSpeed = FleetNetworkAndMediaHelper.currentNetSpeedLabel(rootView.context)
+        tvStatus?.text = "Selected Vehicle: ${type.label} • $netSpeed"
     }
 }
 
@@ -105,10 +202,11 @@ object CrashFreePhotoDialog {
 
             val safeName = riderName?.trim().takeUnless { it.isNullOrEmpty() } ?: "Rider"
             val safePhone = riderPhone?.trim().takeUnless { it.isNullOrEmpty() } ?: ""
+            val speedText = FleetNetworkAndMediaHelper.currentNetSpeedLabel(context)
             tvTitle?.text = if (safePhone.isNotEmpty()) {
-                "Photo from $safeName ($safePhone)"
+                "Photo from $safeName ($safePhone) • $speedText"
             } else {
-                "Photo from $safeName"
+                "Photo from $safeName • $speedText"
             }
 
             if (bitmap != null && !bitmap.isRecycled) {
@@ -127,10 +225,11 @@ object CrashFreePhotoDialog {
                     Toast.makeText(context, "No photo available to download", Toast.LENGTH_SHORT).show()
                     return@setOnClickListener
                 }
+                val dlSpeed = FleetNetworkAndMediaHelper.currentNetSpeedLabel(context)
                 val saved = saveBitmapToGallery(context, bitmap, "RiderPhoto_${System.currentTimeMillis()}.jpg")
                 Toast.makeText(
                     context,
-                    if (saved) "Photo saved to gallery" else "Could not save photo",
+                    if (saved) "HD Photo saved to gallery ($dlSpeed)" else "Could not save photo",
                     Toast.LENGTH_SHORT
                 ).show()
             }
@@ -153,10 +252,22 @@ object CrashFreePhotoDialog {
     fun decodeSafeBitmap(bytes: ByteArray?): Bitmap? {
         if (bytes == null || bytes.isEmpty()) return null
         return try {
+            val bounds = BitmapFactory.Options().apply {
+                inJustDecodeBounds = true
+            }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            val maxSide = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+            var sample = 1
+            while (maxSide / sample > 1280) {
+                sample *= 2
+            }
             val options = BitmapFactory.Options().apply {
-                inSampleSize = 2
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.RGB_565
             }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        } catch (_: OutOfMemoryError) {
+            null
         } catch (_: Exception) {
             null
         }
@@ -179,7 +290,7 @@ object CrashFreePhotoDialog {
             val outputStream: OutputStream? = resolver.openOutputStream(uri)
             outputStream.use { stream ->
                 if (stream == null) return false
-                if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 90, stream)) return false
+                if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 92, stream)) return false
             }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -217,11 +328,12 @@ fun bindAdminRiderCard(
         isSharing = rider.isSharingLocation,
         updatedAt = rider.lastLocationUpdatedAt
     )
+    val netSpeed = FleetNetworkAndMediaHelper.currentNetSpeedLabel(cardView.context)
 
     ivVehicle?.setImageResource(vehicleIcon)
     tvNamePhone?.text = "$safeName ($safePhone)"
     tvVehicleLabel?.text = "Vehicle: $vehicleLabel"
-    tvStatusLoc?.text = "Status: $onlineText • $locText"
+    tvStatusLoc?.text = "Status: $onlineText • $locText • $netSpeed"
 
     btnMap?.setOnClickListener {
         RiderActionHelper.openRiderInGoogleMap(cardView.context, rider)
