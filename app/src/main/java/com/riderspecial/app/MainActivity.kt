@@ -908,7 +908,7 @@ class MainActivity : ComponentActivity() {
                     override fun doTransaction(currentData: MutableData): Transaction.Result {
                         val cur = currentData.getValue(Int::class.java) ?: validityDaysLeft
                         currentData.value = cur + newRiderBonusDays
-                        return Transaction.Result.success(currentData)
+                
                     }
 
                     override fun onComplete(error: DatabaseError?, committed: Boolean, currentData: DataSnapshot?) {
@@ -925,7 +925,7 @@ class MainActivity : ComponentActivity() {
                         override fun doTransaction(currentData: MutableData): Transaction.Result {
                             val cur = currentData.getValue(Int::class.java) ?: 0
                             currentData.value = cur + referrerBonusDays
-                            return Transaction.Result.success(currentData)
+                        
                         }
 
                         override fun onComplete(error: DatabaseError?, committed: Boolean, currentData: DataSnapshot?) {}
@@ -1438,7 +1438,7 @@ class MainActivity : ComponentActivity() {
                         override fun doTransaction(currentData: MutableData): Transaction.Result {
                             val cur = currentData.getValue(Int::class.java) ?: 0
                             currentData.value = cur + amount
-                            return Transaction.Result.success(currentData)
+                        
                         }
 
                         override fun onComplete(error: DatabaseError?, committed: Boolean, currentData: DataSnapshot?) {}
@@ -1589,7 +1589,7 @@ class MainActivity : ComponentActivity() {
             setPadding(dp(16), dp(14), dp(16), dp(14))
         }
         box.addView(TextView(this).apply {
-            text = "From: $sender ($mobile)\nType: $type\nNote: $text"
+        
         })
 
         var decodedBitmap: Bitmap? = null
