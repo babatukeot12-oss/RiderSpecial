@@ -68,7 +68,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         private const val PREFS_NAME = "captain_swan_prefs"
         private const val TWELVE_HOURS_MS = 12L * 60L * 60L * 1000L
-        private const val MAX_VOICE_MS = 120_000L // 2 minutes
+        private const val MAX_VOICE_MS = 120_000L
         private const val CHANNEL_ID = "captain_swan_alerts"
     }
 
@@ -101,14 +101,12 @@ class MainActivity : ComponentActivity() {
     private var referrerBonusDays: Int = 5
     private var newRiderBonusDays: Int = 5
 
-    // Live audio recording state (max 2 minutes)
     private var mediaRecorder: MediaRecorder? = null
     private var recordedAudioFile: File? = null
     private var isRecordingVoice: Boolean = false
     private var recordStartMs: Long = 0L
     private var recordTimerTextView: TextView? = null
 
-    // Live call state
     private var isCallConnected: Boolean = false
     private var isCallMuted: Boolean = false
     private var isLoudspeakerOn: Boolean = true
@@ -118,10 +116,8 @@ class MainActivity : ComponentActivity() {
     private var audioRecordStream: AudioRecord? = null
     private var isStreamingLiveVoice: Boolean = false
 
-    // Media picker target ("rider_photo", "admin_photo", "admin_audio")
     private var pendingMediaTarget: String = ""
 
-    // Dynamic UI references for live updates
     private lateinit var rootContainer: FrameLayout
     private var validityBadgeView: TextView? = null
     private var todayRidesBoxValue: TextView? = null
