@@ -32,6 +32,7 @@ class RideAutoAcceptService : AccessibilityService() {
         // Validity valid until December 31, 2099 (23:59:59 UTC)
         const val VALIDITY_DEADLINE_MS: Long = 4102444799000L
         private val RIDE_HISTORY_4H_MS: Long = TimeUnit.HOURS.toMillis(4)
+        private const val PREFS_NAME = "captain_smart_pro_state"
     }
 
     private var serviceTts: TextToSpeech? = null
@@ -107,15 +108,17 @@ class RideAutoAcceptService : AccessibilityService() {
         }
     }
 
-    private fun pruneExpired4HourRideHistory(prefs: android.content.SharedPreferences, nowMs: Long = System.currentTimeMillis()) {
+    private fun pruneExpired4HourRideHistory(
+        prefs: android.content.SharedPreferences,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
         val raw = prefs.getString("accepted_ride_history_4h", "") ?: ""
         if (raw.isBlank()) return
         val keptLines = raw.lineSequence()
             .map { it.trim() }
             .filter { line ->
                 if (line.isBlank()) return@filter false
-                val parts = line.split("||")
-                val expiresAt = parts.firstOrNull()?.toLongOrNull() ?: 0L
+                val expiresAt = line.split("||").firstOrNull()?.toLongOrNull() ?: 0L
                 expiresAt > nowMs
             }
             .toList()
@@ -127,7 +130,7 @@ class RideAutoAcceptService : AccessibilityService() {
 
     private val scanLoopRunnable = object : Runnable {
         override fun run() {
-            val prefs = getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+            val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             if (!isAcceptAllowedNow(prefs)) {
                 stopScanLoop()
                 return
@@ -159,7 +162,7 @@ class RideAutoAcceptService : AccessibilityService() {
     }
 
     private fun startScanLoopIfNeeded() {
-        val prefs = getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         if (!isAcceptAllowedNow(prefs)) {
             stopScanLoop()
             return
@@ -209,7 +212,7 @@ class RideAutoAcceptService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         try {
-            getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+            getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putBoolean("acc_service_connected", true)
                 .putLong("validity_deadline_ms", VALIDITY_DEADLINE_MS)
@@ -221,7 +224,7 @@ class RideAutoAcceptService : AccessibilityService() {
             serviceTts = TextToSpeech(applicationContext) { status ->
                 if (status == TextToSpeech.SUCCESS) {
                     try {
-                        val prefs = getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+                        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                         configureServiceVoice(prefs)
                         serviceTtsReady = true
                     } catch (_: Exception) {
@@ -245,7 +248,7 @@ class RideAutoAcceptService : AccessibilityService() {
         val pkg = event.packageName?.toString() ?: return
         if (pkg == packageName) return
 
-        val prefs = getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         if (!isAcceptAllowedNow(prefs)) {
             stopScanLoop()
             return
@@ -375,7 +378,6 @@ class RideAutoAcceptService : AccessibilityService() {
 
         val timeFormatted = SimpleDateFormat("hh:mm a", Locale.US).format(Date(now))
         val expiresAtMs = now + RIDE_HISTORY_4H_MS
-        // Format: expiresAtMs||timeFormatted||pickupKm||pickupAddr||dropKm||dropAddr||fareInt
         val historyEntry = "$expiresAtMs||$timeFormatted||$pickupKmText||$pickupAddr||$dropKmText||$dropAddr||$fareInt"
         val existing4h = prefs.getString("accepted_ride_history_4h", "") ?: ""
         val updated4h = if (existing4h.isBlank()) historyEntry else "$historyEntry\n$existing4h"
@@ -461,7 +463,6 @@ class RideAutoAcceptService : AccessibilityService() {
                     }
                     persistentRetryAttempts = 0
                 } else if (persistentRetryAttempts < 25) {
-                    // Keep retrying until accepted per rules or order disappears
                     schedulePersistentRuleRetries(
                         acceptNode = acceptNode,
                         targetClickableNode = targetClickableNode,
@@ -531,7 +532,7 @@ class RideAutoAcceptService : AccessibilityService() {
 
     private fun announceOrderAccepted(lang: String) {
         if (!serviceTtsReady || serviceTts == null) return
-        val prefs = getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         configureServiceVoice(prefs)
         val msg = when (lang) {
             "EN" -> "Your order is accepted"
@@ -651,7 +652,7 @@ class RideAutoAcceptService : AccessibilityService() {
     override fun onUnbind(intent: Intent?): Boolean {
         stopScanLoop()
         try {
-            getSharedPreferences("captain_smart_pro_state", Context.MODE_PRIVATE)
+            getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putBoolean("acc_service_connected", false)
                 .apply()
