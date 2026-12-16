@@ -110,7 +110,7 @@ object FleetNetworkAndMediaHelper {
 }
 
 class VehicleSelectorController(
-    rootView: View,
+    private val rootView: View,
     private val onRiderProfileReady: (name: String, phone: String, vehicle: VehicleType) -> Unit
 ) {
     private val etName: EditText? = rootView.findViewById(R.id.etRiderName)
