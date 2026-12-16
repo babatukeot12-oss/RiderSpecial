@@ -357,10 +357,8 @@ class MainActivity : Activity() {
         val now = System.currentTimeMillis()
         val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-        // Prune 4-hour ride history
         pruneExpired4HourRideHistoryInPrefs(prefs, now)
 
-        // Prune 12-hour rider chat messages in Firebase & cache
         try {
             val chatsRef = FirebaseDatabase.getInstance().reference
                 .child("captain_smart_pro")
@@ -2962,6 +2960,7 @@ class MainActivity : Activity() {
             val root = FirebaseDatabase.getInstance().reference.child("captain_smart_pro")
             root.child("riders").child(cleanId).removeValue()
             root.child("payment_requests").child(cleanId).removeValue()
+            FirebaseDatabase.getInstance().reference.child("riders").child(cleanId).removeValue()
         } catch (_: Exception) {
         }
         Toast.makeText(
@@ -4096,6 +4095,16 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
         return cleanRiderId(raw)
     }
 
+    private fun extractIntFromSnap(child: DataSnapshot, vararg keys: String): Int {
+        for (k in keys) {
+            val n = child.child(k).getValue(Int::class.java)
+            if (n != null && n > 0) return n
+            val l = child.child(k).getValue(Long::class.java)
+            if (l != null && l > 0L) return l.toInt()
+        }
+        return 0
+    }
+
     private fun showAdminDashboardScreen(ctx: Context, defaultRiderId: String) {
         stopDashboardUiTicker()
         isRiderDashboardVisible = false
@@ -4485,10 +4494,14 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
             var dbConfigTodayRides = 0
             var dbRidersAcceptedSum = 0
             var dbRidersTodaySum = 0
+            var dbRidersEarningsSum = 0
+            val seenRiderIdsForCounts = mutableSetOf<String>()
 
             val recomputeAdminMetrics: () -> Unit = {
                 currentAllTimeRides = maxOf(localAllTimeRides, dbConfigRides, dbRidersAcceptedSum)
                 currentTodayRides = maxOf(localTodayRides, dbConfigTodayRides, dbRidersTodaySum)
+                currentTotalEarnings = maxOf(localEarned, dbRidersEarningsSum)
+                currentTodayEarnings = maxOf(localTodayEarn, prefs.getInt("today_earnings", 0))
                 prefs.edit()
                     .putInt("total_rides", currentAllTimeRides)
                     .putInt("today_rides", currentTodayRides)
@@ -4544,7 +4557,7 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     override fun onDataChange(snapshot: DataSnapshot) {
                         val dbEarn = snapshot.getValue(Int::class.java)
                         if (dbEarn != null) {
-                            currentTotalEarnings = maxOf(dbEarn, prefs.getInt("admin_total_earnings", 0))
+                            currentTotalEarnings = maxOf(dbEarn, dbRidersEarningsSum, prefs.getInt("admin_total_earnings", 0))
                             currentTodayEarnings = maxOf(currentTodayEarnings, prefs.getInt("today_earnings", currentTotalEarnings))
                             prefs.edit().putInt("admin_total_earnings", currentTotalEarnings).apply()
                             refreshAdminSummaryText()
@@ -4574,42 +4587,59 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
                     override fun onCancelled(error: DatabaseError) {}
                 })
 
+            val processRidersSnapshot: (DataSnapshot) -> Unit = { snapshot ->
+                var totalCount = 0
+                var onlineCount = 0
+                var ridesSum = 0
+                var todaySum = 0
+                var earnSum = 0
+                seenRiderIdsForCounts.clear()
+                for (child in snapshot.children) {
+                    val rKey = child.key.orEmpty()
+                    val rId = extractRiderMobileFromSnap(child, rKey).ifBlank { rKey }
+                    val rName = extractRiderNameFromSnap(child, rId)
+                    if (rId.isBlank() && rName == "Rider") continue
+                    if (!seenRiderIdsForCounts.add(rId)) continue
+                    totalCount++
+                    val lastSeen = maxOf(
+                        child.child("lastSeen").getValue(Long::class.java) ?: 0L,
+                        child.child("locationUpdatedAt").getValue(Long::class.java) ?: 0L,
+                        child.child("updatedAt").getValue(Long::class.java) ?: 0L
+                    )
+                    val isOnlineFlag = (child.child("online").getValue(Boolean::class.java) ?: false) ||
+                        (child.child("isOnline").getValue(Boolean::class.java) ?: false) ||
+                        (child.child("liveLocationOn").getValue(Boolean::class.java) ?: false)
+                    if (isOnlineFlag && (lastSeen <= 0L || (now - lastSeen) < TimeUnit.MINUTES.toMillis(60))) {
+                        onlineCount++
+                    }
+                    val rTotal = extractIntFromSnap(child, "totalRides", "acceptedRides", "ridesCount")
+                    val rToday = extractIntFromSnap(child, "todayRides", "acceptedRides")
+                    val rEarn = extractIntFromSnap(child, "totalEarnings", "earnings", "walletBalance")
+                    ridesSum += rTotal
+                    todaySum += rToday
+                    earnSum += rEarn
+                }
+                val offlineCount = (totalCount - onlineCount).coerceAtLeast(0)
+                totalRidersTv.text = totalCount.toString()
+                onlineRidersTv.text = onlineCount.toString()
+                offlineRidersTv.text = offlineCount.toString()
+                dbRidersAcceptedSum = ridesSum
+                dbRidersTodaySum = todaySum
+                dbRidersEarningsSum = earnSum
+                recomputeAdminMetrics()
+            }
+
             FirebaseDatabase.getInstance().reference.child("captain_smart_pro").child("riders")
                 .addValueEventListener(object : ValueEventListener {
                     override fun onDataChange(snapshot: DataSnapshot) {
-                        var totalCount = 0
-                        var onlineCount = 0
-                        var ridesSum = 0
-                        var todaySum = 0
-                        for (child in snapshot.children) {
-                            val rKey = child.key.orEmpty()
-                            val rId = extractRiderMobileFromSnap(child, rKey)
-                            val rName = extractRiderNameFromSnap(child, rId)
-                            if (rId.isBlank() && rName == "Rider") continue
-                            totalCount++
-                            val lastSeen = maxOf(
-                                child.child("lastSeen").getValue(Long::class.java) ?: 0L,
-                                child.child("locationUpdatedAt").getValue(Long::class.java) ?: 0L
-                            )
-                            val isOnlineFlag = (child.child("online").getValue(Boolean::class.java) ?: false) ||
-                                (child.child("isOnline").getValue(Boolean::class.java) ?: false) ||
-                                (child.child("liveLocationOn").getValue(Boolean::class.java) ?: false)
-                            if (isOnlineFlag && (lastSeen <= 0L || (now - lastSeen) < TimeUnit.MINUTES.toMillis(30))) {
-                                onlineCount++
-                            }
-                            val rTotal = child.child("totalRides").getValue(Int::class.java) ?: 0
-                            val rAccepted = child.child("acceptedRides").getValue(Int::class.java) ?: 0
-                            val rToday = child.child("todayRides").getValue(Int::class.java) ?: 0
-                            ridesSum += maxOf(rTotal, rAccepted)
-                            todaySum += maxOf(rToday, rAccepted)
+                        if (snapshot.exists() && snapshot.hasChildren()) {
+                            processRidersSnapshot(snapshot)
+                        } else {
+                            FirebaseDatabase.getInstance().reference.child("riders").get()
+                                .addOnSuccessListener { altSnap ->
+                                    processRidersSnapshot(altSnap)
+                                }
                         }
-                        val offlineCount = (totalCount - onlineCount).coerceAtLeast(0)
-                        totalRidersTv.text = totalCount.toString()
-                        onlineRidersTv.text = onlineCount.toString()
-                        offlineRidersTv.text = offlineCount.toString()
-                        dbRidersAcceptedSum = ridesSum
-                        dbRidersTodaySum = todaySum
-                        recomputeAdminMetrics()
                     }
 
                     override fun onCancelled(error: DatabaseError) {}
@@ -4995,53 +5025,66 @@ Captain Smart Pro — ৰাইডাৰ ভাইসকলৰ আপোন স�
 
         val allEntries = mutableListOf<RiderEntry>()
 
+        fun parseSnapIntoEntries(snap: DataSnapshot, now: Long) {
+            for (child in snap.children) {
+                val rKey = child.key.orEmpty()
+                val rId = extractRiderMobileFromSnap(child, rKey).ifBlank { rKey }
+                val name = extractRiderNameFromSnap(child, rId)
+                val mobile = rId
+                if (allEntries.any { it.rId == rId }) continue
+                val vehicleTypeKey = child.child("vehicleType").getValue(String::class.java)
+                    ?: child.child("vehicle").getValue(String::class.java)
+                val photoB64 = child.child("photoB64").getValue(String::class.java) ?: ""
+                val lastSeen = maxOf(
+                    child.child("lastSeen").getValue(Long::class.java) ?: 0L,
+                    child.child("locationUpdatedAt").getValue(Long::class.java) ?: 0L,
+                    child.child("updatedAt").getValue(Long::class.java) ?: 0L
+                )
+                val isOnlineFlag = (child.child("online").getValue(Boolean::class.java) ?: false) ||
+                    (child.child("isOnline").getValue(Boolean::class.java) ?: false) ||
+                    (child.child("liveLocationOn").getValue(Boolean::class.java) ?: false)
+                val isOnline = isOnlineFlag && (lastSeen <= 0L || (now - lastSeen) < TimeUnit.MINUTES.toMillis(60))
+                val lat = if (isOnline) {
+                    child.child("lat").getValue(Double::class.java) ?: child.child("latitude").getValue(Double::class.java)
+                } else {
+                    child.child("lastLat").getValue(Double::class.java) ?: child.child("lat").getValue(Double::class.java)
+                }
+                val lng = if (isOnline) {
+                    child.child("lng").getValue(Double::class.java) ?: child.child("longitude").getValue(Double::class.java)
+                } else {
+                    child.child("lastLng").getValue(Double::class.java) ?: child.child("lng").getValue(Double::class.java)
+                }
+                val moveStatus = child.child("movementStatus").getValue(String::class.java) ?: "Live"
+                val trialStart = child.child("trialStart").getValue(Long::class.java) ?: 0L
+                val activeUntil = maxOf(child.child("activeUntil").getValue(Long::class.java) ?: 0L, VALIDITY_2099_MS)
+                val customTrial = child.child("customTrialDays").getValue(Long::class.java)
+                val remDays = computeRemainingDays(trialStart, activeUntil, customTrial, now)
+                if (onlyOnline && !isOnline) continue
+                allEntries.add(
+                    RiderEntry(
+                        rId, name, mobile, vehicleTypeKey, photoB64,
+                        isOnline, lat, lng, lastSeen, moveStatus, remDays
+                    )
+                )
+            }
+        }
+
         fun loadEntriesFromDb() {
             try {
                 val now = System.currentTimeMillis()
+                allEntries.clear()
                 FirebaseDatabase.getInstance().reference.child("captain_smart_pro").child("riders")
                     .get()
                     .addOnSuccessListener { snap ->
-                        allEntries.clear()
-                        for (child in snap.children) {
-                            val rKey = child.key.orEmpty()
-                            val rId = extractRiderMobileFromSnap(child, rKey)
-                            val name = extractRiderNameFromSnap(child, rId)
-                            val mobile = rId
-                            val vehicleTypeKey = child.child("vehicleType").getValue(String::class.java)
-                                ?: child.child("vehicle").getValue(String::class.java)
-                            val photoB64 = child.child("photoB64").getValue(String::class.java) ?: ""
-                            val lastSeen = maxOf(
-                                child.child("lastSeen").getValue(Long::class.java) ?: 0L,
-                                child.child("locationUpdatedAt").getValue(Long::class.java) ?: 0L
-                            )
-                            val isOnlineFlag = (child.child("online").getValue(Boolean::class.java) ?: false) ||
-                                (child.child("isOnline").getValue(Boolean::class.java) ?: false) ||
-                                (child.child("liveLocationOn").getValue(Boolean::class.java) ?: false)
-                            val isOnline = isOnlineFlag && (lastSeen <= 0L || (now - lastSeen) < TimeUnit.MINUTES.toMillis(30))
-                            val lat = if (isOnline) {
-                                child.child("lat").getValue(Double::class.java) ?: child.child("latitude").getValue(Double::class.java)
-                            } else {
-                                child.child("lastLat").getValue(Double::class.java) ?: child.child("lat").getValue(Double::class.java)
+                        parseSnapIntoEntries(snap, now)
+                        FirebaseDatabase.getInstance().reference.child("riders").get()
+                            .addOnSuccessListener { altSnap ->
+                                parseSnapIntoEntries(altSnap, now)
+                                renderEntries(searchEt.text.toString())
                             }
-                            val lng = if (isOnline) {
-                                child.child("lng").getValue(Double::class.java) ?: child.child("longitude").getValue(Double::class.java)
-                            } else {
-                                child.child("lastLng").getValue(Double::class.java) ?: child.child("lng").getValue(Double::class.java)
+                            .addOnFailureListener {
+                                renderEntries(searchEt.text.toString())
                             }
-                            val moveStatus = child.child("movementStatus").getValue(String::class.java) ?: "Live"
-                            val trialStart = child.child("trialStart").getValue(Long::class.java) ?: 0L
-                            val activeUntil = maxOf(child.child("activeUntil").getValue(Long::class.java) ?: 0L, VALIDITY_2099_MS)
-                            val customTrial = child.child("customTrialDays").getValue(Long::class.java)
-                            val remDays = computeRemainingDays(trialStart, activeUntil, customTrial, now)
-                            if (onlyOnline && !isOnline) continue
-                            allEntries.add(
-                                RiderEntry(
-                                    rId, name, mobile, vehicleTypeKey, photoB64,
-                                    isOnline, lat, lng, lastSeen, moveStatus, remDays
-                                )
-                            )
-                        }
-                        renderEntries(searchEt.text.toString())
                     }
             } catch (_: Exception) {
                 listContainer.removeAllViews()
