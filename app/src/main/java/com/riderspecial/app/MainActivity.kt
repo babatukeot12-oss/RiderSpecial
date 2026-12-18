@@ -429,13 +429,20 @@ class MainActivity : ComponentActivity() {
                     Box {
                         IconButton(onClick = { menuExpanded = true }) {
                             Icon(Icons.Default.MoreVert, contentDescription = "Menu", tint = gold)
-                        }
-                        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                            if (!adminMode) {
-                                DropdownMenuItem(text = { Text("History (12h Rides)") }, onClick = { menuExpanded = false; activeDialog = "history" })
-                                DropdownMenuItem(text = { Text("Admin Call") }, onClick = { menuExpanded = false; activeDialog = "rider_call" })
-                                DropdownMenuItem(text = { Text("Refer & Earn") }, onClick = { menuExpanded = false; activeDialog = "refer" })
-                                DropdownMenuItem(text = { Text("Subscription Plan") }, onClick = { menuExpanded = false; activeDialog = "payment" })
-                                DropdownMenuItem(text = { Text("Riders Group (24h)") }, onClick = { menuExpanded = false; activeDialog = "group" })
-                                DropdownMenuItem(text = { Text("About") }, onClick = { menuExpanded = false; activeDialog = "about" })
-                      
+                       DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+    if (!adminMode) {
+        DropdownMenuItem(text = { Text("History (12h Rides)") }, onClick = { menuExpanded = false; activeDialog = "history" })
+        DropdownMenuItem(text = { Text("Admin Call") }, onClick = { menuExpanded = false; activeDialog = "rider_call" })
+        DropdownMenuItem(text = { Text("Refer & Earn") }, onClick = { menuExpanded = false; activeDialog = "refer" })
+        DropdownMenuItem(text = { Text("Subscription Plan") }, onClick = { menuExpanded = false; activeDialog = "payment" })
+        DropdownMenuItem(text = { Text("Riders Group (24h)") }, onClick = { menuExpanded = false; activeDialog = "group" })
+        DropdownMenuItem(text = { Text("About") }, onClick = { menuExpanded = false; activeDialog = "about" })
+    } else {
+        DropdownMenuItem(text = { Text("Subscription (Days +/-)") }, onClick = { menuExpanded = false; validityDays += 30 })
+        DropdownMenuItem(text = { Text("Approve Payment & Open ID") }, onClick = { menuExpanded = false; paymentApproved = true; paymentBanner = "Payment Approved • ID Active" })
+        DropdownMenuItem(text = { Text("Rider Screen Cast View") }, onClick = { menuExpanded = false; activeDialog = "admin_cast" })
+        DropdownMenuItem(text = { Text("Ad Banner On/Off") }, onClick = { menuExpanded = false; adEnabled = !adEnabled })
+        DropdownMenuItem(text = { Text("Riders Group (24h)") }, onClick = { menuExpanded = false; activeDialog = "group" })
+    }
+                       }
+                       
