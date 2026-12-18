@@ -1,1516 +1,1095 @@
 package com.captainsmartpro.app
 
 import android.Manifest
-import android.app.AlertDialog
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
+import android.content.SharedPreferences
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
-import android.media.AudioAttributes
-import android.media.AudioFormat
 import android.media.AudioManager
-import android.media.AudioRecord
-import android.media.AudioTrack
-import android.media.MediaPlayer
 import android.media.MediaRecorder
-import android.media.RingtoneManager
+import android.net.TrafficStats
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
-import android.os.Handler
-import android.os.Looper
 import android.provider.MediaStore
 import android.provider.Settings
-import android.text.InputType
-import android.util.Base64
-import android.view.Gravity
-import android.view.View
-import android.view.ViewGroup
-import android.widget.Button
-import android.widget.EditText
-import android.widget.FrameLayout
-import android.widget.ImageView
-import android.widget.LinearLayout
-import android.widget.PopupMenu
-import android.widget.ScrollView
-import android.widget.Switch
-import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.app.ActivityCompat
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationCompat
-import androidx.core.content.ContextCompat
-import com.google.firebase.database.ChildEventListener
-import com.google.firebase.database.DataSnapshot
-import com.google.firebase.database.DatabaseError
-import com.google.firebase.database.FirebaseDatabase
-import com.google.firebase.database.MutableData
-import com.google.firebase.database.Transaction
-import com.google.firebase.database.ValueEventListener
+import kotlinx.coroutines.delay
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+data class RapidoRideEntry24h(
+    val id: String,
+    val pickupKm: String,
+    val dropKm: String,
+    val pickupLocation: String,
+    val dropLocation: String,
+    val amount: String,
+    val timestampMs: Long
+)
+
+data class GroupMediaMessage12h(
+    val id: String,
+    val kind: String,
+    val senderName: String,
+    val contentOrTitle: String,
+    val mediaUriString: String,
+    val createdAtMs: Long,
+    val downloadAllowedForRider: Boolean = false
+)
+
+data class PaymentVerifyItem(
+    val id: String,
+    val riderName: String,
+    val riderPhone: String,
+    val planName: String,
+    val bonusDays: Int,
+    val screenshotName: String,
+    val createdAtMs: Long
+)
+
+data class FleetRiderMember(
+    val id: String,
+    val name: String,
+    val vehicle: String,
+    val online: Boolean
+)
+
 class MainActivity : ComponentActivity() {
 
-    companion object {
-        private const val PREFS_NAME = "captain_smart_pro_prefs"
-        private const val DATABASE_URL =
-            "https://captain-smart-pro-default-rtdb.asia-southeast1.firebasedatabase.app"
-        private const val ADMIN_PASSWORD = "dinakeot1990"
-        private const val WIFE_SECURITY_ANSWER = "bobita gowala keot"
-        private const val TWELVE_HOURS_MS = 12L * 60L * 60L * 1000L
-        private const val MAX_VOICE_MS = 120_000L
-        private const val CHANNEL_ID = "captain_smart_pro_alerts"
+    private val prefs: SharedPreferences by lazy {
+        getSharedPreferences("captain_smart_pro_master_v5", Context.MODE_PRIVATE)
     }
-
-    private val db by lazy { FirebaseDatabase.getInstance(DATABASE_URL) }
-    private val mainHandler = Handler(Looper.getMainLooper())
-
-    private var isAdminMode: Boolean = false
-    private var riderName: String = "Rahul Roy"
-    private var riderMobile: String = "9954012345"
-    private var vehicleType: String = "Bike"
-    private var validityDaysLeft: Int = 5
-    private var isFreeTrial: Boolean = true
-    private var subscriptionApproved: Boolean = false
-
-    private var todayAcceptedRides: Int = 0
-    private var todayEarning: Int = 0
-    private var totalRidesAllTime: Int = 4807
-    private var totalEarningAllTime: Int = 0
-
-    private var autoAcceptOn: Boolean = false
-    private var openRideModeOn: Boolean = false
-    private var pickupFilterOn: Boolean = false
-    private var maxPickupKm: Double = 1.0
-    private var dropFilterOn: Boolean = false
-    private var maxDropKm: Double = 4.0
-    private var minFareFilterOn: Boolean = true
-    private var minFareAmount: Int = 100
-
-    private var referEnabled: Boolean = true
-    private var referrerBonusDays: Int = 5
-    private var newRiderBonusDays: Int = 5
 
     private var mediaRecorder: MediaRecorder? = null
-    private var recordedAudioFile: File? = null
-    private var isRecordingVoice: Boolean = false
-    private var recordStartMs: Long = 0L
-    private var recordTimerTextView: TextView? = null
+    private var activeRecordingFile: File? = null
 
-    private var isCallConnected: Boolean = false
-    private var isCallMuted: Boolean = false
-    private var isLoudspeakerOn: Boolean = true
-    private var callStartMs: Long = 0L
-    private var callTimerTextView: TextView? = null
-    private var ringtoneMediaPlayer: MediaPlayer? = null
-    private var audioRecordStream: AudioRecord? = null
-    private var audioTrackPlayer: AudioTrack? = null
-    private var isStreamingLiveVoice: Boolean = false
-
-    private var pendingMediaTarget: String = ""
-
-    private lateinit var rootContainer: FrameLayout
-    private var validityBadgeView: TextView? = null
-    private var todayRidesBoxValue: TextView? = null
-    private var todayEarningBoxValue: TextView? = null
-    private var adminTodayEarningText: TextView? = null
-    private var adminTotalEarningText: TextView? = null
-    private var adminTotalRidesText: TextView? = null
-    private var adminAudioAlertBanner: TextView? = null
-    private var adminPaymentAlertBanner: TextView? = null
-
-    private val pickImageLauncher = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-        if (uri == null) return@registerForActivityResult
-        when (pendingMediaTarget) {
-            "rider_photo" -> sendRiderHdPhoto(uri)
-            "admin_photo" -> sendAdminHdPhoto(uri)
-        }
-    }
-
-    private val pickAudioLauncher = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-        if (uri == null) return@registerForActivityResult
-        if (pendingMediaTarget == "admin_audio") {
-            sendAdminAudioFile(uri)
-        }
-    }
-
-    private val timerRunnable = object : Runnable {
-        override fun run() {
-            val now = System.currentTimeMillis()
-            if (isRecordingVoice) {
-                val elapsed = now - recordStartMs
-                if (elapsed >= MAX_VOICE_MS) {
-                    stopVoiceRecording(autoFinish = true)
-                } else {
-                    val sec = elapsed / 1000L
-                    recordTimerTextView?.text = String.format(
-                        Locale.getDefault(),
-                        "%02d:%02d / 02:00",
-                        sec / 60L,
-                        sec % 60L
-                    )
-                }
-            }
-            if (isCallConnected && callStartMs > 0L) {
-                val sec = (now - callStartMs) / 1000L
-                callTimerTextView?.text = String.format(
-                    Locale.getDefault(),
-                    "%02d:%02d",
-                    sec / 60L,
-                    sec % 60L
-                )
-            }
-            mainHandler.postDelayed(this, 500L)
-        }
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        Toast.makeText(this, "Permissions updated", Toast.LENGTH_SHORT).show()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        createNotificationChannel()
-        requestEssentialPermissions()
-        loadLocalState()
+        createChannels()
+        purge12hAnd24hData()
 
-        rootContainer = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#0B0A08"))
-            layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
+        val groupFeedList = mutableStateListOf<GroupMediaMessage12h>().apply {
+            addAll(loadValid12hFeed())
+        }
+        val rideHistory24hList = mutableStateListOf<RapidoRideEntry24h>().apply {
+            addAll(loadValid24hRides())
+        }
+        val paymentQueue = mutableStateListOf<PaymentVerifyItem>().apply {
+            addAll(loadPaymentQueue())
+        }
+
+        val mediaPicker = registerForActivityResult(
+            ActivityResultContracts.OpenDocument()
+        ) { uri: Uri? ->
+            if (uri != null) {
+                try {
+                    contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                } catch (_: Exception) {
+                }
+                val mime = contentResolver.getType(uri) ?: ""
+                val kind = when {
+                    mime.startsWith("video") -> "VIDEO"
+                    mime.startsWith("audio") -> "AUDIO"
+                    else -> "PHOTO"
+                }
+                val sender = prefs.getString("rider_name", "Rahul Roy") ?: "Rahul Roy"
+                val stamp = SimpleDateFormat("HHmmss", Locale.US).format(Date())
+                val item = GroupMediaMessage12h(
+                    id = System.currentTimeMillis().toString(),
+                    kind = kind,
+                    senderName = sender,
+                    contentOrTitle = "HD_${kind}_$stamp",
+                    mediaUriString = uri.toString(),
+                    createdAtMs = System.currentTimeMillis(),
+                    downloadAllowedForRider = false
+                )
+                groupFeedList.add(0, item)
+                save12hFeed(groupFeedList)
+                sendAlertNotification("New HD $kind in Group", "$sender sent ${item.contentOrTitle}")
+                Toast.makeText(this, "HD $kind shared (12h auto-delete)", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        setContent {
+            CaptainSmartProFullApp(
+                prefs = prefs,
+                groupFeedList = groupFeedList,
+                rideHistory24hList = rideHistory24hList,
+                paymentQueue = paymentQueue,
+                onRequestPermissions = { requestNeededPermissions() },
+                onOpenAccessibility = {
+                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                },
+                onOpenOverlay = {
+                    startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:$packageName")
+                        )
+                    )
+                },
+                onOpenBattery = {
+                    startActivity(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS))
+                },
+                onPickHdMedia = {
+                    mediaPicker.launch(arrayOf("image/*", "video/*", "audio/*"))
+                },
+                onSaveSelfieHd = { bitmap -> saveSelfieHdToStorage(bitmap) },
+                onStartCallStatusBar = { label -> showCallOngoingNotification(label) },
+                onStopCallStatusBar = {
+                    stopRecorderSilent()
+                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                    nm.cancel(5001)
+                },
+                onToggleRecord = { startRec, kindTag, allowRiderDl ->
+                    if (startRec) startRecording(kindTag)
+                    else stopRecordingAndSave(groupFeedList, kindTag, allowRiderDl)
+                },
+                onSetSpeaker = { enabled ->
+                    val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                    am.mode = AudioManager.MODE_IN_COMMUNICATION
+                    @Suppress("DEPRECATION")
+                    am.isSpeakerphoneOn = enabled
+                },
+                onSetMute = { muted ->
+                    val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                    @Suppress("DEPRECATION")
+                    am.isMicrophoneMute = muted
+                },
+                onPurgeExpired = {
+                    purge12hAnd24hData()
+                    groupFeedList.clear()
+                    groupFeedList.addAll(loadValid12hFeed())
+                    rideHistory24hList.clear()
+                    rideHistory24hList.addAll(loadValid24hRides())
+                },
+                onNotifyAlert = { title, msg -> sendAlertNotification(title, msg) }
             )
         }
-        setContentView(rootContainer)
-
-        attachRealtimeSync()
-        renderCurrentScreen()
-        mainHandler.post(timerRunnable)
     }
 
-    private fun createNotificationChannel() {
+    private fun saveSelfieHdToStorage(bitmap: Bitmap): String {
+        return try {
+            val dir = File(filesDir, "rider_selfies_hd")
+            if (!dir.exists()) dir.mkdirs()
+            val file = File(dir, "selfie_hd_${System.currentTimeMillis()}.png")
+            FileOutputStream(file).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, file.name)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/CaptainSmartPro")
+            }
+            contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)?.let { uri ->
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    file.inputStream().use { inp -> inp.copyTo(out) }
+                }
+            }
+            file.absolutePath
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private fun requestNeededPermissions() {
+        val perms = mutableListOf(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+            Manifest.permission.RECORD_AUDIO,
+            Manifest.permission.CAMERA
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            perms.add(Manifest.permission.POST_NOTIFICATIONS)
+            perms.add(Manifest.permission.READ_MEDIA_IMAGES)
+            perms.add(Manifest.permission.READ_MEDIA_VIDEO)
+            perms.add(Manifest.permission.READ_MEDIA_AUDIO)
+        } else {
+            @Suppress("DEPRECATION")
+            perms.add(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+        permissionLauncher.launch(perms.toTypedArray())
+    }
+
+    private fun createChannels() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
+            val callCh = NotificationChannel(
+                "csp_call_active_channel",
+                "Captain Smart Pro Active Call",
+                NotificationManager.IMPORTANCE_HIGH
+            )
+            val alertCh = NotificationChannel(
+                "csp_alert_channel",
                 "Captain Smart Pro Alerts",
                 NotificationManager.IMPORTANCE_HIGH
             )
-            val manager = getSystemService(NotificationManager::class.java)
-            manager?.createNotificationChannel(channel)
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.createNotificationChannel(callCh)
+            nm.createNotificationChannel(alertCh)
         }
     }
 
-    private fun requestEssentialPermissions() {
-        val needed = mutableListOf<String>()
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            needed.add(Manifest.permission.RECORD_AUDIO)
+    private fun showCallOngoingNotification(titleText: String) {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                needed.add(Manifest.permission.POST_NOTIFICATIONS)
-            }
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_IMAGES) != PackageManager.PERMISSION_GRANTED) {
-                needed.add(Manifest.permission.READ_MEDIA_IMAGES)
-            }
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                needed.add(Manifest.permission.READ_MEDIA_AUDIO)
-            }
-        }
-        if (needed.isNotEmpty()) {
-            ActivityCompat.requestPermissions(this, needed.toTypedArray(), 101)
-        }
+        val pi = PendingIntent.getActivity(
+            this,
+            5001,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notif = NotificationCompat.Builder(this, "csp_call_active_channel")
+            .setSmallIcon(android.R.drawable.stat_sys_phone_call)
+            .setContentTitle(titleText)
+            .setContentText("Ongoing call in status bar • Tap to return")
+            .setOngoing(true)
+            .setContentIntent(pi)
+            .build()
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(5001, notif)
     }
 
-    private fun loadLocalState() {
-        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        riderName = prefs.getString("rider_name", "Rahul Roy") ?: "Rahul Roy"
-        riderMobile = prefs.getString("rider_mobile", "9954012345") ?: "9954012345"
-        vehicleType = prefs.getString("vehicle_type", "Bike") ?: "Bike"
-        validityDaysLeft = prefs.getInt("validity_days_left", 5)
-        isFreeTrial = prefs.getBoolean("is_free_trial", true)
-        subscriptionApproved = prefs.getBoolean("subscription_approved", false)
-
-        todayAcceptedRides = prefs.getInt("today_accepted_rides", 0)
-        todayEarning = prefs.getInt("today_earning", 0)
-        totalRidesAllTime = prefs.getInt("total_rides_all_time", 4807)
-        totalEarningAllTime = prefs.getInt("total_earning_all_time", 0)
-
-        autoAcceptOn = prefs.getBoolean("auto_accept_enabled", false)
-        openRideModeOn = prefs.getBoolean("open_ride_mode", false)
-        pickupFilterOn = prefs.getBoolean("pickup_filter_on", false)
-        maxPickupKm = prefs.getFloat("max_pickup_km", 1.0f).toDouble()
-        dropFilterOn = prefs.getBoolean("drop_filter_on", false)
-        maxDropKm = prefs.getFloat("max_drop_km", 4.0f).toDouble()
-        minFareFilterOn = prefs.getBoolean("min_fare_filter_on", true)
-        minFareAmount = prefs.getInt("min_fare_amount", 100)
-
-        referEnabled = prefs.getBoolean("refer_enabled", true)
-        referrerBonusDays = prefs.getInt("referrer_bonus_days", 5)
-        newRiderBonusDays = prefs.getInt("new_rider_bonus_days", 5)
-    }
-
-    private fun saveLocalState() {
-        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().apply {
-            putString("rider_name", riderName)
-            putString("rider_mobile", riderMobile)
-            putString("vehicle_type", vehicleType)
-            putInt("validity_days_left", validityDaysLeft)
-            putBoolean("is_free_trial", isFreeTrial)
-            putBoolean("subscription_approved", subscriptionApproved)
-            putInt("today_accepted_rides", todayAcceptedRides)
-            putInt("today_earning", todayEarning)
-            putInt("total_rides_all_time", totalRidesAllTime)
-            putInt("total_earning_all_time", totalEarningAllTime)
-            putBoolean("auto_accept_enabled", autoAcceptOn)
-            putBoolean("open_ride_mode", openRideModeOn)
-            putBoolean("pickup_filter_on", pickupFilterOn)
-            putFloat("max_pickup_km", maxPickupKm.toFloat())
-            putBoolean("drop_filter_on", dropFilterOn)
-            putFloat("max_drop_km", maxDropKm.toFloat())
-            putBoolean("min_fare_filter_on", minFareFilterOn)
-            putInt("min_fare_amount", minFareAmount)
-            putBoolean("refer_enabled", referEnabled)
-            putInt("referrer_bonus_days", referrerBonusDays)
-            putInt("new_rider_bonus_days", newRiderBonusDays)
-            apply()
+    private fun sendAlertNotification(title: String, body: String) {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
-    }
-
-    private fun promptAdminAccess() {
-        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        val isDeviceVerified = prefs.getBoolean("admin_device_verified", false)
-
-        val passInput = EditText(this).apply {
-            hint = "Admin Password"
-            setHintTextColor(Color.parseColor("#9A8F73"))
-            setTextColor(Color.WHITE)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-        }
-
-        AlertDialog.Builder(this)
-            .setTitle("Admin Login")
-            .setMessage("Admin panel kholne ke liye password daalein")
-            .setView(passInput)
-            .setPositiveButton("Continue") { _, _ ->
-                val enteredPass = passInput.text.toString().trim()
-                if (enteredPass != ADMIN_PASSWORD) {
-                    Toast.makeText(this, "Galat Admin Password", Toast.LENGTH_SHORT).show()
-                    return@setPositiveButton
-                }
-                if (!isDeviceVerified) {
-                    showWifeSecurityQuestionDialog { verified ->
-                        if (verified) {
-                            prefs.edit().putBoolean("admin_device_verified", true).apply()
-                            isAdminMode = true
-                            renderCurrentScreen()
-                        } else {
-                            Toast.makeText(this, "Security jawab galat hai", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                } else {
-                    isAdminMode = true
-                    renderCurrentScreen()
-                }
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
-    private fun showWifeSecurityQuestionDialog(onResult: (Boolean) -> Unit) {
-        val input = EditText(this).apply {
-            hint = "Apna jawab likhein"
-            setHintTextColor(Color.parseColor("#9A8F73"))
-            setTextColor(Color.WHITE)
-        }
-
-        AlertDialog.Builder(this)
-            .setTitle("Naya Device Verification")
-            .setMessage("What is your wife name?")
-            .setView(input)
-            .setPositiveButton("Verify") { _, _ ->
-                val answer = input.text.toString().trim().lowercase(Locale.getDefault())
-                onResult(answer == WIFE_SECURITY_ANSWER)
-            }
-            .setNegativeButton("Cancel") { _, _ ->
-                onResult(false)
-            }
-            .setCancelable(false)
-            .show()
-    }
-
-    private fun attachRealtimeSync() {
-        db.reference.child("config").child("refer_settings")
-            .addValueEventListener(object : ValueEventListener {
-                override fun onDataChange(snapshot: DataSnapshot) {
-                    if (!snapshot.exists()) return
-                    referEnabled = snapshot.child("enabled").getValue(Boolean::class.java) ?: referEnabled
-                    referrerBonusDays = snapshot.child("referrerBonusDays").getValue(Int::class.java) ?: referrerBonusDays
-                    newRiderBonusDays = snapshot.child("newRiderBonusDays").getValue(Int::class.java) ?: newRiderBonusDays
-                    saveLocalState()
-                }
-
-                override fun onCancelled(error: DatabaseError) {}
-            })
-
-        if (riderMobile.isNotBlank()) {
-            db.reference.child("riders").child(riderMobile)
-                .addValueEventListener(object : ValueEventListener {
-                    override fun onDataChange(snapshot: DataSnapshot) {
-                        if (!snapshot.exists()) return
-                        val days = snapshot.child("validityDays").getValue(Int::class.java)
-                        if (days != null) {
-                            validityDaysLeft = days
-                        }
-                        val trialFlag = snapshot.child("isFreeTrial").getValue(Boolean::class.java)
-                        if (trialFlag != null) {
-                            isFreeTrial = trialFlag
-                        }
-                        val approvedNow = snapshot.child("approved").getValue(Boolean::class.java) ?: false
-                        if (approvedNow && !subscriptionApproved) {
-                            subscriptionApproved = true
-                            saveLocalState()
-                            Toast.makeText(
-                                this@MainActivity,
-                                "Subscription Approved! Validity: $validityDaysLeft Days",
-                                Toast.LENGTH_LONG
-                            ).show()
-                        }
-                        refreshValidityBadge()
-                        saveLocalState()
-                    }
-
-                    override fun onCancelled(error: DatabaseError) {}
-                })
-
-            val now = System.currentTimeMillis()
-            db.reference.child("ride_history_12h").child(riderMobile)
-                .orderByChild("expiresAt")
-                .startAt(now.toDouble())
-                .addValueEventListener(object : ValueEventListener {
-                    override fun onDataChange(snapshot: DataSnapshot) {
-                        var count = 0
-                        var sum = 0
-                        for (child in snapshot.children) {
-                            val exp = child.child("expiresAt").getValue(Long::class.java) ?: 0L
-                            if (exp > System.currentTimeMillis()) {
-                                count++
-                                sum += (child.child("amount").getValue(Int::class.java) ?: 0)
-                            } else {
-                                child.ref.removeValue()
-                            }
-                        }
-                        todayAcceptedRides = count
-                        todayEarning = sum
-                        saveLocalState()
-                        refreshRiderMetrics()
-                    }
-
-                    override fun onCancelled(error: DatabaseError) {}
-                })
-
-            db.reference.child("live_calls").child(riderMobile)
-                .addValueEventListener(object : ValueEventListener {
-                    override fun onDataChange(snapshot: DataSnapshot) {
-                        val exp = snapshot.child("expiresAt").getValue(Long::class.java) ?: 0L
-                        if (exp > 0L && System.currentTimeMillis() > exp) {
-                            snapshot.ref.removeValue()
-                            return
-                        }
-                        val status = snapshot.child("status").getValue(String::class.java) ?: ""
-                        val caller = snapshot.child("caller").getValue(String::class.java) ?: "Admin"
-                        if (status == "RINGING" && !isAdminMode) {
-                            showIncomingCallDialog(caller, riderMobile)
-                        } else if (status == "ENDED") {
-                            stopLiveCallAudioAndTimers()
-                        }
-                    }
-
-                    override fun onCancelled(error: DatabaseError) {}
-                })
-        }
-
-        db.reference.child("admin_inbox").limitToLast(20)
-            .addChildEventListener(object : ChildEventListener {
-                override fun onChildAdded(snapshot: DataSnapshot, previousChildName: String?) {
-                    val exp = snapshot.child("expiresAt").getValue(Long::class.java) ?: 0L
-                    if (exp > 0L && System.currentTimeMillis() > exp) {
-                        snapshot.ref.removeValue()
-                        return
-                    }
-                    val sender = snapshot.child("riderName").getValue(String::class.java) ?: "Rider"
-                    val mobile = snapshot.child("riderMobile").getValue(String::class.java) ?: ""
-                    val type = snapshot.child("type").getValue(String::class.java) ?: "MESSAGE"
-                    val text = snapshot.child("text").getValue(String::class.java) ?: ""
-                    val photoBase64 = snapshot.child("photoBase64").getValue(String::class.java)
-                    val audioBase64 = snapshot.child("audioBase64").getValue(String::class.java)
-
-                    if (isAdminMode) {
-                        adminAudioAlertBanner?.text = "Rider Alert: $sender ($mobile) - $type"
-                        showPushAlert(
-                            title = "Captain Smart Pro • $type",
-                            body = "$sender ($mobile): ${text.ifBlank { "Tap to view/listen" }}"
-                        )
-                    }
-                    if (isAdminMode && snapshot.key != null) {
-                        adminAudioAlertBanner?.setOnClickListener {
-                            openRiderSubmissionDialog(sender, mobile, type, text, photoBase64, audioBase64)
-                        }
-                    }
-                }
-
-                override fun onChildChanged(snapshot: DataSnapshot, previousChildName: String?) {}
-                override fun onChildRemoved(snapshot: DataSnapshot) {}
-                override fun onChildMoved(snapshot: DataSnapshot, previousChildName: String?) {}
-                override fun onCancelled(error: DatabaseError) {}
-            })
-
-        db.reference.child("payment_requests").orderByChild("status").equalTo("PENDING").limitToLast(20)
-            .addValueEventListener(object : ValueEventListener {
-                override fun onDataChange(snapshot: DataSnapshot) {
-                    val pendingCount = snapshot.childrenCount.toInt()
-                    if (pendingCount > 0) {
-                        adminPaymentAlertBanner?.text = "Payment Requests: $pendingCount Pending (Tap to Approve/Cancel)"
-                        val first = snapshot.children.firstOrNull()
-                        if (first != null && isAdminMode) {
-                            val reqId = first.key ?: ""
-                            val rName = first.child("riderName").getValue(String::class.java) ?: "Rider"
-                            val rMobile = first.child("riderMobile").getValue(String::class.java) ?: ""
-                            val amount = first.child("amount").getValue(Int::class.java) ?: 0
-                            val days = first.child("planDays").getValue(Int::class.java) ?: 30
-                            adminPaymentAlertBanner?.setOnClickListener {
-                                showPaymentRequestActionDialog(reqId, rName, rMobile, amount, days)
-                            }
-                        }
-                    } else {
-                        adminPaymentAlertBanner?.text = "Payment Alerts: No pending payment requests"
-                    }
-                }
-
-                override fun onCancelled(error: DatabaseError) {}
-            })
-
-        db.reference.child("stats")
-            .addValueEventListener(object : ValueEventListener {
-                override fun onDataChange(snapshot: DataSnapshot) {
-                    totalRidesAllTime = snapshot.child("totalRides").getValue(Int::class.java) ?: totalRidesAllTime
-                    totalEarningAllTime = snapshot.child("totalEarning").getValue(Int::class.java) ?: totalEarningAllTime
-                    val adminToday = snapshot.child("todayEarning").getValue(Int::class.java) ?: todayEarning
-                    saveLocalState()
-                    adminTotalRidesText?.text = "$totalRidesAllTime"
-                    adminTotalEarningText?.text = "₹$totalEarningAllTime"
-                    adminTodayEarningText?.text = "Today Earning: ₹$adminToday"
-                }
-
-                override fun onCancelled(error: DatabaseError) {}
-            })
-    }
-
-    private fun showPushAlert(title: String, body: String) {
-        val manager = getSystemService(NotificationManager::class.java) ?: return
-        val notif = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+        val pi = PendingIntent.getActivity(
+            this,
+            (System.currentTimeMillis() % 70000 + 2000).toInt(),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notif = NotificationCompat.Builder(this, "csp_alert_channel")
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle(title)
             .setContentText(body)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
+            .setContentIntent(pi)
             .build()
-        manager.notify((System.currentTimeMillis() % 100000).toInt(), notif)
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify((System.currentTimeMillis() % 7000 + 5200).toInt(), notif)
     }
 
-    private fun refreshValidityBadge() {
-        val label = if (isFreeTrial) {
-            "Trial: ${validityDaysLeft}d Left"
-        } else {
-            "Valid: ${validityDaysLeft}d Left"
-        }
-        validityBadgeView?.text = label
-    }
-
-    private fun refreshRiderMetrics() {
-        todayRidesBoxValue?.text = "$todayAcceptedRides"
-        todayEarningBoxValue?.text = "₹$todayEarning"
-    }
-
-    private fun renderCurrentScreen() {
-        rootContainer.removeAllViews()
-        if (isAdminMode) {
-            renderAdminPanel()
-        } else {
-            renderRiderPanel()
-        }
-    }
-
-    private fun renderRiderPanel() {
-        val scroll = ScrollView(this).apply {
-            setBackgroundColor(Color.parseColor("#0B0A08"))
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        }
-
-        val mainCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(14), dp(14), dp(28))
-        }
-
-        val topRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-
-        val adminBtn = makeGoldButton("ADMIN", "#C99A2E", "#120E06").apply {
-            setOnClickListener {
-                promptAdminAccess()
-            }
-        }
-
-        val logoView = ImageView(this).apply {
-            setImageResource(R.mipmap.ic_launcher)
-            layoutParams = LinearLayout.LayoutParams(dp(54), dp(54)).apply {
-                leftMargin = dp(8)
-                rightMargin = dp(8)
-            }
-        }
-
-        val titleCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        titleCol.addView(TextView(this).apply {
-            text = "Captain Smart Pro"
-            setTextColor(Color.parseColor("#FACC15"))
-            textSize = 18f
-            setTypeface(null, Typeface.BOLD)
-        })
-        titleCol.addView(TextView(this).apply {
-            text = "$riderName • $riderMobile • $vehicleType (Rapido)"
-            setTextColor(Color.parseColor("#D4C8A8"))
-            textSize = 12f
-        })
-
-        val rightCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.END
-        }
-
-        val threeDotBtn = makeDarkCardButton("⋮").apply {
-            setOnClickListener { view -> showRiderThreeDotMenu(view) }
-        }
-        val daysBadge = TextView(this).apply {
-            text = if (isFreeTrial) "Trial: ${validityDaysLeft}d" else "Valid: ${validityDaysLeft}d"
-            setTextColor(Color.parseColor("#FDE047"))
-            textSize = 11f
-            setTypeface(null, Typeface.BOLD)
-            setPadding(dp(6), dp(3), dp(6), dp(3))
-            background = goldBorderDrawable(radiusDp = 6, fillColor = "#1F190B")
-        }
-        validityBadgeView = daysBadge
-
-        rightCol.addView(threeDotBtn)
-        rightCol.addView(daysBadge.apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(4) }
-        })
-
-        topRow.addView(adminBtn)
-        topRow.addView(logoView)
-        topRow.addView(titleCol)
-        topRow.addView(rightCol)
-        mainCol.addView(topRow)
-
-        val statsRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(14) }
-        }
-
-        val todayRidesVal = TextView(this).apply {
-            text = "$todayAcceptedRides"
-            setTextColor(Color.parseColor("#FACC15"))
-            textSize = 22f
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-        }
-        todayRidesBoxValue = todayRidesVal
-
-        val todayEarnVal = TextView(this).apply {
-            text = "₹$todayEarning"
-            setTextColor(Color.parseColor("#FACC15"))
-            textSize = 22f
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-        }
-        todayEarningBoxValue = todayEarnVal
-
-        statsRow.addView(makeMetricCard("2. Today Accept Ride", todayRidesVal).apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                rightMargin = dp(6)
-            }
-        })
-        statsRow.addView(makeMetricCard("3. Today Earning", todayEarnVal).apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                leftMargin = dp(6)
-            }
-        })
-        mainCol.addView(statsRow)
-
-        val utilityRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(12) }
-        }
-        utilityRow.addView(makeDarkCardButton("DOWNLOADED APPS").apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(6) }
-            setOnClickListener {
-                startActivity(Intent(Settings.ACTION_MANAGE_ALL_APPLICATIONS_SETTINGS))
-            }
-        })
-        utilityRow.addView(makeDarkCardButton("DISPLAY OVER APPS").apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply { leftMargin = dp(6) }
-            setOnClickListener {
-                val intent = Intent(
-                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:$packageName")
-                )
-                startActivity(intent)
-            }
-        })
-        mainCol.addView(utilityRow)
-
-        val helpCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            background = goldBorderDrawable(radiusDp = 12, fillColor = "#14110B")
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(12) }
-        }
-
-        helpCard.addView(TextView(this).apply {
-            text = "Rider Support • HD Photo • 2-Min Live Voice • Payment Request"
-            setTextColor(Color.parseColor("#FACC15"))
-            textSize = 13f
-            setTypeface(null, Typeface.BOLD)
-        })
-
-        val actionBtnsRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(8) }
-        }
-        actionBtnsRow.addView(makeDarkCardButton("📷 HD Photo").apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply { rightMargin = dp(4) }
-            setOnClickListener {
-                pendingMediaTarget = "rider_photo"
-                pickImageLauncher.launch("image/*")
-            }
-        })
-        actionBtnsRow.addView(makeDarkCardButton("🎙 2m Voice").apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply {
-                leftMargin = dp(4)
-                rightMargin = dp(4)
-            }
-            setOnClickListener { openTwoMinuteVoiceRecorderDialog() }
-        })
-        actionBtnsRow.addView(makeDarkCardButton("💳 Pay Req").apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply { leftMargin = dp(4) }
-            setOnClickListener { openPaymentRequestDialog() }
-        })
-        helpCard.addView(actionBtnsRow)
-
-        val callAdminBtn = makeGoldButton("📞 Live Call Admin", "#EAB308", "#120E06").apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(44)
-            ).apply { topMargin = dp(8) }
-            setOnClickListener { startCallToAdmin() }
-        }
-        helpCard.addView(callAdminBtn)
-        mainCol.addView(helpCard)
-
-        val referCard = makeDarkCardButton("🎁 3D REFER & EARN (Code: $riderMobile)").apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(50)
-            ).apply { topMargin = dp(12) }
-            setOnClickListener { show3DReferAndEarnDialog() }
-        }
-        mainCol.addView(referCard)
-
-        val rulesCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            background = goldBorderDrawable(radiusDp = 12, fillColor = "#14110B")
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(12) }
-        }
-
-        rulesCard.addView(TextView(this).apply {
-            text = "Rider Ride Rules (Rapido Active • Ola/Uber Ready)"
-            setTextColor(Color.parseColor("#FACC15"))
-            textSize = 14f
-            setTypeface(null, Typeface.BOLD)
-        })
-
-        val autoSwitch = Switch(this).apply {
-            text = "⚡ Auto Accept Engine"
-            setTextColor(Color.WHITE)
-            isChecked = autoAcceptOn
-            setOnCheckedChangeListener { _, checked ->
-                autoAcceptOn = checked
-                saveLocalState()
-                syncRiderRulesToFirebase()
-            }
-        }
-        val openModeSwitch = Switch(this).apply {
-            text = "⚡ Open Ride Mode (Ignore Filters)"
-            setTextColor(Color.parseColor("#FDE047"))
-            isChecked = openRideModeOn
-            setOnCheckedChangeListener { _, checked ->
-                openRideModeOn = checked
-                saveLocalState()
-                syncRiderRulesToFirebase()
-            }
-        }
-        rulesCard.addView(autoSwitch)
-        rulesCard.addView(openModeSwitch)
-
-        rulesCard.addView(makeFilterRow("Pickup (Km)", maxPickupKm.toString(), pickupFilterOn) { valNum, on ->
-            maxPickupKm = valNum.toDoubleOrNull() ?: maxPickupKm
-            pickupFilterOn = on
-            saveLocalState()
-            syncRiderRulesToFirebase()
-        })
-        rulesCard.addView(makeFilterRow("Drop / Trip (Km)", maxDropKm.toString(), dropFilterOn) { valNum, on ->
-            maxDropKm = valNum.toDoubleOrNull() ?: maxDropKm
-            dropFilterOn = on
-            saveLocalState()
-            syncRiderRulesToFirebase()
-        })
-        rulesCard.addView(makeFilterRow("Min Fare (₹)", minFareAmount.toString(), minFareFilterOn) { valNum, on ->
-            minFareAmount = valNum.toIntOrNull() ?: minFareAmount
-            minFareFilterOn = on
-            saveLocalState()
-            syncRiderRulesToFirebase()
-        })
-
-        mainCol.addView(rulesCard)
-        scroll.addView(mainCol)
-        rootContainer.addView(scroll)
-    }
-
-    private fun showRiderThreeDotMenu(anchor: View) {
-        val popup = PopupMenu(this, anchor)
-        popup.menu.add(0, 1, 0, "🕒 History (12h Valid)")
-        popup.menu.add(0, 2, 1, "🎁 3D Refer & Earn")
-        popup.menu.add(0, 3, 2, "📞 Live Call Admin")
-
-        popup.setOnMenuItemClickListener { item ->
-            when (item.itemId) {
-                1 -> open12HourRideHistoryDialog()
-                2 -> show3DReferAndEarnDialog()
-                3 -> startCallToAdmin()
-            }
-            true
-        }
-        popup.show()
-    }
-
-    private fun open12HourRideHistoryDialog() {
-        val now = System.currentTimeMillis()
-        val ref = db.reference.child("ride_history_12h").child(riderMobile)
-
-        ref.orderByChild("expiresAt").startAt(now.toDouble())
-            .addListenerForSingleValueEvent(object : ValueEventListener {
-                override fun onDataChange(snapshot: DataSnapshot) {
-                    val items = mutableListOf<String>()
-                    val timeFmt = SimpleDateFormat("hh:mm a", Locale.getDefault())
-                    var index = 1
-
-                    for (child in snapshot.children) {
-                        val exp = child.child("expiresAt").getValue(Long::class.java) ?: 0L
-                        if (exp <= System.currentTimeMillis()) {
-                            child.ref.removeValue()
-                            continue
-                        }
-                        val amount = child.child("amount").getValue(Int::class.java) ?: 0
-                        val pickupKm = child.child("pickupKm").getValue(Double::class.java) ?: 0.0
-                        val dropKm = child.child("dropKm").getValue(Double::class.java) ?: 0.0
-                        val route = child.child("route").getValue(String::class.java) ?: "Pickup -> Drop"
-                        val acceptedAt = child.child("acceptedAt").getValue(Long::class.java) ?: now
-
-                        items.add(
-                            "Ride #$index (${timeFmt.format(Date(acceptedAt))})\n" +
-                                "• Amount: ₹$amount\n" +
-                                "• Pickup Km: ${pickupKm} km | Drop Km: ${dropKm} km\n" +
-                                "• Route (From -> To): $route"
-                        )
-                        index++
-                    }
-
-                    val bodyText = if (items.isEmpty()) {
-                        "पिछले 12 घंटों में कोई एक्सेप्टेड राइड हिस्ट्री मौजूद नहीं है (12 घंटे बाद हिस्ट्री अपने आप हट जाती है)।"
-                    } else {
-                        items.joinToString("\n\n--------------------------------\n\n")
-                    }
-
-                    AlertDialog.Builder(this@MainActivity)
-                        .setTitle("🕒 12-Hour Ride History (Auto-Deletes After 12h)")
-                        .setMessage(bodyText)
-                        .setPositiveButton("Close", null)
-                        .show()
-                }
-
-                override fun onCancelled(error: DatabaseError) {
-                    Toast.makeText(this@MainActivity, "History load error: ${error.message}", Toast.LENGTH_SHORT).show()
-                }
-            })
-    }
-
-    private fun show3DReferAndEarnDialog() {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(18), dp(18), dp(18))
-            setBackgroundColor(Color.parseColor("#141008"))
-        }
-
-        box.addView(TextView(this).apply {
-            text = "🎁 3D REFER & EARN"
-            setTextColor(Color.parseColor("#FACC15"))
-            textSize = 20f
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            background = goldBorderDrawable(radiusDp = 14, fillColor = "#251C09")
-        })
-
-        box.addView(TextView(this).apply {
-            text = "Your Referral Code (Mobile): $riderMobile\n" +
-                "Referrer Bonus: +$referrerBonusDays Days • New Rider Bonus: +$newRiderBonusDays Days\n" +
-                "Active Validity Remaining: ${validityDaysLeft} Days"
-            setTextColor(Color.parseColor("#FDE68A"))
-            textSize = 13f
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10) }
-        })
-
-        val codeInput = EditText(this).apply {
-            hint = "Enter Referrer Mobile Code"
-            setHintTextColor(Color.parseColor("#9A8F73"))
-            setTextColor(Color.WHITE)
-            inputType = InputType.TYPE_CLASS_PHONE
-            background = goldBorderDrawable(radiusDp = 10, fillColor = "#0D0B07")
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10) }
-        }
-        box.addView(codeInput)
-
-        val btnRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10) }
-        }
-        btnRow.addView(makeGoldButton("Copy Code", "#C99A2E", "#120E06").apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(6) }
-            setOnClickListener {
-                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("Referral Code", riderMobile))
-                Toast.makeText(this@MainActivity, "Copied: $riderMobile", Toast.LENGTH_SHORT).show()
-            }
-        })
-        btnRow.addView(makeGoldButton("Apply Code", "#FACC15", "#120E06").apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(6) }
-            setOnClickListener {
-                val refCode = codeInput.text.toString().trim()
-                applyReferralBonus(refCode)
-            }
-        })
-        box.addView(btnRow)
-
-        AlertDialog.Builder(this)
-            .setView(box)
-            .setNegativeButton("Close", null)
-            .show()
-    }
-
-    private fun applyReferralBonus(referrerMobile: String) {
-        if (!referEnabled) {
-            Toast.makeText(this, "Refer & Earn is currently off by Admin", Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (referrerMobile.isBlank() || referrerMobile == riderMobile) {
-            Toast.makeText(this, "Valid referrer mobile code enter karein", Toast.LENGTH_SHORT).show()
-            return
-        }
-
-        val myRef = db.reference.child("riders").child(riderMobile)
-        myRef.child("referredBy").addListenerForSingleValueEvent(object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                if (snapshot.exists() && snapshot.value?.toString()?.isNotBlank() == true) {
-                    Toast.makeText(this@MainActivity, "Referral bonus already claimed", Toast.LENGTH_SHORT).show()
-                    return
-                }
-                myRef.child("referredBy").setValue(referrerMobile)
-                myRef.child("validityDays").runTransaction(object : Transaction.Handler {
-                    override fun doTransaction(currentData: MutableData): Transaction.Result {
-                        val cur = currentData.getValue(Int::class.java) ?: validityDaysLeft
-                        currentData.value = cur + newRiderBonusDays
-                        return Transaction.Result.success(currentData)
-                    }
-
-                    override fun onComplete(error: DatabaseError?, committed: Boolean, currentData: DataSnapshot?) {
-                        if (committed) {
-                            validityDaysLeft = currentData?.getValue(Int::class.java) ?: (validityDaysLeft + newRiderBonusDays)
-                            saveLocalState()
-                            refreshValidityBadge()
-                        }
-                    }
-                })
-
-                db.reference.child("riders").child(referrerMobile).child("validityDays")
-                    .runTransaction(object : Transaction.Handler {
-                        override fun doTransaction(currentData: MutableData): Transaction.Result {
-                            val cur = currentData.getValue(Int::class.java) ?: 0
-                            currentData.value = cur + referrerBonusDays
-                            return Transaction.Result.success(currentData)
-                        }
-
-                        override fun onComplete(error: DatabaseError?, committed: Boolean, currentData: DataSnapshot?) {}
-                    })
-
-                Toast.makeText(
-                    this@MainActivity,
-                    "Bonus Added! +$newRiderBonusDays Days for you & +$referrerBonusDays Days for $referrerMobile",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
-
-            override fun onCancelled(error: DatabaseError) {}
-        })
-    }
-
-    private fun openTwoMinuteVoiceRecorderDialog() {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(18), dp(18), dp(18))
-            setBackgroundColor(Color.parseColor("#141008"))
-        }
-
-        val timerTv = TextView(this).apply {
-            text = "00:00 / 02:00"
-            setTextColor(Color.parseColor("#FACC15"))
-            textSize = 22f
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-        }
-        recordTimerTextView = timerTv
-        box.addView(timerTv)
-
-        val problemInput = EditText(this).apply {
-            hint = "Problem note (optional, e.g. order accept issue)..."
-            setHintTextColor(Color.parseColor("#9A8F73"))
-            setTextColor(Color.WHITE)
-            background = goldBorderDrawable(radiusDp = 10, fillColor = "#0D0B07")
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10) }
-        }
-        box.addView(problemInput)
-
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(12) }
-        }
-
-        val startBtn = makeGoldButton("Start", "#16A34A", "#FFFFFF").apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(4) }
-        }
-        val stopBtn = makeDarkCardButton("Stop").apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f).apply {
-                leftMargin = dp(4)
-                rightMargin = dp(4)
-            }
-        }
-        val sendBtn = makeGoldButton("Send", "#FACC15", "#120E06").apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f).apply {
-                leftMargin = dp(4)
-                rightMargin = dp(4)
-            }
-        }
-        val rejectBtn = makeDarkCardButton("Reject").apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(4) }
-        }
-
-        startBtn.setOnClickListener { startVoiceRecording() }
-        stopBtn.setOnClickListener { stopVoiceRecording(autoFinish = false) }
-        sendBtn.setOnClickListener {
-            if (isRecordingVoice) stopVoiceRecording(autoFinish = false)
-            sendRecordedAudioToAdmin(problemInput.text.toString().trim())
-        }
-        rejectBtn.setOnClickListener {
-            rejectRecordedAudio()
-            Toast.makeText(this, "Voice recording rejected", Toast.LENGTH_SHORT).show()
-        }
-
-        row.addView(startBtn)
-        row.addView(stopBtn)
-        row.addView(sendBtn)
-        row.addView(rejectBtn)
-        box.addView(row)
-
-        AlertDialog.Builder(this)
-            .setTitle("🎙 Live Audio Recording (Max 2 Min)")
-            .setView(box)
-            .setNegativeButton("Close") { _, _ -> rejectRecordedAudio() }
-            .show()
-    }
-
-    private fun startVoiceRecording() {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            Toast.makeText(this, "Microphone permission required", Toast.LENGTH_SHORT).show()
-            return
-        }
+    private fun startRecording(tag: String) {
         try {
-            rejectRecordedAudio()
-            val outFile = File(cacheDir, "rider_voice_${System.currentTimeMillis()}.m4a")
-            recordedAudioFile = outFile
-            mediaRecorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            stopRecorderSilent()
+            val dir = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC),
+                "CaptainSmartPro"
+            )
+            if (!dir.exists()) dir.mkdirs()
+            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val outFile = File(dir, "CSP_${tag}_$stamp.m4a")
+            activeRecordingFile = outFile
+
+            val rec = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 MediaRecorder(this)
             } else {
                 @Suppress("DEPRECATION")
                 MediaRecorder()
-            }.apply {
-                setAudioSource(MediaRecorder.AudioSource.MIC)
-                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                setOutputFile(outFile.absolutePath)
-                prepare()
-                start()
             }
-            isRecordingVoice = true
-            recordStartMs = System.currentTimeMillis()
-            Toast.makeText(this, "Recording started (max 2 min)", Toast.LENGTH_SHORT).show()
+            rec.setAudioSource(MediaRecorder.AudioSource.MIC)
+            rec.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            rec.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            rec.setOutputFile(outFile.absolutePath)
+            rec.prepare()
+            rec.start()
+            mediaRecorder = rec
+            Toast.makeText(this, "$tag recording started", Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {
-            Toast.makeText(this, "Record error: ${e.message}", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Recording error: ${e.message}", Toast.LENGTH_SHORT).show()
         }
     }
 
-    private fun stopVoiceRecording(autoFinish: Boolean) {
-        if (!isRecordingVoice) return
+    private fun stopRecorderSilent() {
         try {
-            mediaRecorder?.apply {
-                stop()
-                release()
-            }
+            mediaRecorder?.stop()
+            mediaRecorder?.release()
         } catch (_: Exception) {
         } finally {
             mediaRecorder = null
-            isRecordingVoice = false
-        }
-        if (autoFinish) {
-            Toast.makeText(this, "2-minute limit reached. Tap Send or Reject.", Toast.LENGTH_SHORT).show()
         }
     }
 
-    private fun rejectRecordedAudio() {
-        stopVoiceRecording(autoFinish = false)
-        recordedAudioFile?.delete()
-        recordedAudioFile = null
-        recordTimerTextView?.text = "00:00 / 02:00"
-    }
-
-    private fun sendRecordedAudioToAdmin(note: String) {
-        val file = recordedAudioFile
-        if (file == null || !file.exists()) {
-            Toast.makeText(this, "Pehle audio record karein", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val bytes = file.readBytes()
-        val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
-        val now = System.currentTimeMillis()
-
-        val payload = mapOf(
-            "riderName" to riderName,
-            "riderMobile" to riderMobile,
-            "type" to "VOICE_2MIN",
-            "text" to note,
-            "audioBase64" to encoded,
-            "createdAt" to now,
-            "expiresAt" to (now + TWELVE_HOURS_MS)
-        )
-        db.reference.child("admin_inbox").push().setValue(payload)
-        rejectRecordedAudio()
-        Toast.makeText(this, "2-min voice sent to Admin", Toast.LENGTH_SHORT).show()
-    }
-
-    private fun openPaymentRequestDialog() {
-        val input = EditText(this).apply {
-            hint = "Plan days (e.g. 30) or amount note"
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.parseColor("#9A8F73"))
-        }
-        AlertDialog.Builder(this)
-            .setTitle("💳 Send Payment Request to Admin")
-            .setView(input)
-            .setPositiveButton("Send Request") { _, _ ->
-                val days = input.text.toString().toIntOrNull() ?: 30
-                val now = System.currentTimeMillis()
-                val req = mapOf(
-                    "riderName" to riderName,
-                    "riderMobile" to riderMobile,
-                    "planDays" to days,
-                    "amount" to (days * 10),
-                    "status" to "PENDING",
-                    "createdAt" to now,
-                    "expiresAt" to (now + TWELVE_HOURS_MS)
-                )
-                db.reference.child("payment_requests").push().setValue(req)
-                Toast.makeText(this, "Payment request sent", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
-    private fun sendRiderHdPhoto(uri: Uri) {
-        try {
-            val stream = contentResolver.openInputStream(uri) ?: return
-            val bytes = stream.readBytes()
-            stream.close()
-            val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
-            val now = System.currentTimeMillis()
-            db.reference.child("admin_inbox").push().setValue(
-                mapOf(
-                    "riderName" to riderName,
-                    "riderMobile" to riderMobile,
-                    "type" to "HD_PHOTO",
-                    "text" to "Full HD Photo from Rider",
-                    "photoBase64" to encoded,
-                    "createdAt" to now,
-                    "expiresAt" to (now + TWELVE_HOURS_MS)
-                )
-            )
-            Toast.makeText(this, "Full HD photo sent to Admin", Toast.LENGTH_SHORT).show()
-        } catch (e: Exception) {
-            Toast.makeText(this, "Photo send failed: ${e.message}", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun renderAdminPanel() {
-        val scroll = ScrollView(this).apply {
-            setBackgroundColor(Color.parseColor("#0B0A08"))
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        }
-
-        val col = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(14), dp(14), dp(28))
-        }
-
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        header.addView(makeGoldButton("RIDER VIEW", "#C99A2E", "#120E06").apply {
-            setOnClickListener {
-                isAdminMode = false
-                renderCurrentScreen()
-            }
-        })
-        header.addView(TextView(this).apply {
-            text = "Captain Smart Pro • Admin Panel"
-            setTextColor(Color.parseColor("#FACC15"))
-            textSize = 17f
-            setTypeface(null, Typeface.BOLD)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                leftMargin = dp(10)
-            }
-        })
-        col.addView(header)
-
-        val audioBanner = TextView(this).apply {
-            text = "Rider Audio & Message Alerts: None"
-            setTextColor(Color.parseColor("#FDE68A"))
-            textSize = 13f
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            background = goldBorderDrawable(radiusDp = 10, fillColor = "#17130A")
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(12) }
-        }
-        adminAudioAlertBanner = audioBanner
-        col.addView(audioBanner)
-
-        val payBanner = TextView(this).apply {
-            text = "Payment Alerts: No pending payment requests"
-            setTextColor(Color.parseColor("#FACC15"))
-            textSize = 13f
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            background = goldBorderDrawable(radiusDp = 10, fillColor = "#17130A")
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(8) }
-        }
-        adminPaymentAlertBanner = payBanner
-        col.addView(payBanner)
-
-        val earnRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(12) }
-        }
-
-        val totalEarnTv = TextView(this).apply {
-            text = "₹$totalEarningAllTime"
-            setTextColor(Color.parseColor("#FACC15"))
-            textSize = 20f
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-        }
-        adminTotalEarningText = totalEarnTv
-
-        val totalRidesTv = TextView(this).apply {
-            text = "$totalRidesAllTime"
-            setTextColor(Color.parseColor("#FACC15"))
-            textSize = 20f
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-        }
-        adminTotalRidesText = totalRidesTv
-
-        earnRow.addView(makeMetricCard("Total Earning (All-Time)", totalEarnTv).apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                rightMargin = dp(6)
-            }
-        })
-        earnRow.addView(makeMetricCard("4. Today & Total Rides", totalRidesTv).apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                leftMargin = dp(6)
-            }
-        })
-        col.addView(earnRow)
-
-        val todayEarnBanner = TextView(this).apply {
-            text = "Today Earning: ₹$todayEarning"
-            setTextColor(Color.parseColor("#FDE047"))
-            textSize = 14f
-            setTypeface(null, Typeface.BOLD)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            background = goldBorderDrawable(radiusDp = 10, fillColor = "#1F180A")
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(8) }
-        }
-        adminTodayEarningText = todayEarnBanner
-        col.addView(todayEarnBanner)
-
-        val adminToolsRow1 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(12) }
-        }
-        adminToolsRow1.addView(makeDarkCardButton("👥 Riders & Validity").apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f).apply { rightMargin = dp(6) }
-            setOnClickListener { openRidersValidityDialog() }
-        })
-        adminToolsRow1.addView(makeDarkCardButton("🎁 Refer Bonus Days").apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f).apply { leftMargin = dp(6) }
-            setOnClickListener { openAdminReferSettingsDialog() }
-        })
-        col.addView(adminToolsRow1)
-
-        val adminToolsRow2 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(8) }
-        }
-        adminToolsRow2.addView(makeDarkCardButton("📎 Send HD Photo / Audio").apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f).apply { rightMargin = dp(6) }
-            setOnClickListener { openAdminSendMediaToRiderDialog() }
-        })
-        adminToolsRow2.addView(makeGoldButton("📞 Call Rider", "#EAB308", "#120E06").apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f).apply { leftMargin = dp(6) }
-            setOnClickListener { startCallToRider(riderMobile) }
-        })
-        col.addView(adminToolsRow2)
-
-        val broadcastCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            background = goldBorderDrawable(radiusDp = 12, fillColor = "#14110B")
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(12) }
-        }
-        broadcastCard.addView(TextView(this).apply {
-            text = "📢 Send Message to All Riders"
-            setTextColor(Color.parseColor("#FACC15"))
-            textSize = 14f
-            setTypeface(null, Typeface.BOLD)
-        })
-        val msgBox = EditText(this).apply {
-            hint = "Type your message here..."
-            setHintTextColor(Color.parseColor("#9A8F73"))
-            setTextColor(Color.WHITE)
-            background = goldBorderDrawable(radiusDp = 10, fillColor = "#0D0B07")
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(8) }
-        }
-        broadcastCard.addView(msgBox)
-        broadcastCard.addView(makeGoldButton("Send Message", "#C99A2E", "#120E06").apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(44)
-            ).apply { topMargin = dp(8) }
-            setOnClickListener {
-                val txt = msgBox.text.toString().trim()
-                if (txt.isNotEmpty()) {
-                    val now = System.currentTimeMillis()
-                    db.reference.child("broadcast_messages").push().setValue(
-                        mapOf(
-                            "message" to txt,
-                            "sentAt" to now,
-                            "expiresAt" to (now + TWELVE_HOURS_MS)
-                        )
-                    )
-                    msgBox.text.clear()
-                    Toast.makeText(this@MainActivity, "Broadcast sent to all riders", Toast.LENGTH_SHORT).show()
-                }
-            }
-        })
-        col.addView(broadcastCard)
-
-        scroll.addView(col)
-        rootContainer.addView(scroll)
-    }
-
-    private fun openRidersValidityDialog() {
-        db.reference.child("riders").limitToFirst(50)
-            .addListenerForSingleValueEvent(object : ValueEventListener {
-                override fun onDataChange(snapshot: DataSnapshot) {
-                    val labels = mutableListOf<String>()
-                    val mobiles = mutableListOf<String>()
-                    for (child in snapshot.children) {
-                        val mob = child.key ?: continue
-                        val name = child.child("name").getValue(String::class.java) ?: "Rider"
-                        val days = child.child("validityDays").getValue(Int::class.java) ?: 0
-                        val trial = child.child("isFreeTrial").getValue(Boolean::class.java) ?: false
-                        val modeTag = if (trial) "Trial" else "Sub"
-                        labels.add("$name ($mob) • $modeTag: ${days}d left")
-                        mobiles.add(mob)
-                    }
-                    if (labels.isEmpty()) {
-                        labels.add("$riderName ($riderMobile) • ${if (isFreeTrial) "Trial" else "Sub"}: ${validityDaysLeft}d left")
-                        mobiles.add(riderMobile)
-                    }
-
-                    AlertDialog.Builder(this@MainActivity)
-                        .setTitle("Riders & Subscription/Trial Validity")
-                        .setItems(labels.toTypedArray()) { _, which ->
-                            showApproveRiderDaysDialog(mobiles[which])
-                        }
-                        .setNegativeButton("Close", null)
-                        .show()
-                }
-
-                override fun onCancelled(error: DatabaseError) {}
-            })
-    }
-
-    private fun showApproveRiderDaysDialog(targetMobile: String) {
-        val daysInput = EditText(this).apply {
-            hint = "Enter validity days (e.g. 30)"
-            inputType = InputType.TYPE_CLASS_NUMBER
-            setText("30")
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Approve & Set Validity ($targetMobile)")
-            .setView(daysInput)
-            .setPositiveButton("Approve Now") { _, _ ->
-                val days = daysInput.text.toString().toIntOrNull() ?: 30
-                db.reference.child("riders").child(targetMobile).updateChildren(
-                    mapOf(
-                        "validityDays" to days,
-                        "isFreeTrial" to false,
-                        "approved" to true
-                    )
-                )
-                Toast.makeText(this, "Approved $days days for $targetMobile", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
-    private fun showPaymentRequestActionDialog(
-        reqId: String,
-        rName: String,
-        rMobile: String,
-        amount: Int,
-        planDays: Int
+    private fun stopRecordingAndSave(
+        feedList: MutableList<GroupMediaMessage12h>,
+        tag: String,
+        allowRiderDl: Boolean
     ) {
-        AlertDialog.Builder(this)
-            .setTitle("Payment Request • $rName ($rMobile)")
-            .setMessage("Plan: $planDays Days • Amount: ₹$amount")
-            .setPositiveButton("Approve Instant") { _, _ ->
-                db.reference.child("payment_requests").child(reqId).child("status").setValue("APPROVED")
-                db.reference.child("riders").child(rMobile).updateChildren(
-                    mapOf(
-                        "validityDays" to planDays,
-                        "isFreeTrial" to false,
-                        "approved" to true
+        stopRecorderSilent()
+        val file = activeRecordingFile
+        if (file != null && file.exists()) {
+            try {
+                val values = ContentValues().apply {
+                    put(MediaStore.Audio.Media.DISPLAY_NAME, file.name)
+                    put(MediaStore.Audio.Media.MIME_TYPE, "audio/mp4")
+                    put(MediaStore.Audio.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MUSIC}/CaptainSmartPro")
+                }
+                val uri = contentResolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
+                if (uri != null) {
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        file.inputStream().use { inp -> inp.copyTo(out) }
+                    }
+                    val sender = prefs.getString("rider_name", "Rahul Roy") ?: "Rahul Roy"
+                    val item = GroupMediaMessage12h(
+                        id = System.currentTimeMillis().toString(),
+                        kind = tag,
+                        senderName = sender,
+                        contentOrTitle = file.name,
+                        mediaUriString = uri.toString(),
+                        createdAtMs = System.currentTimeMillis(),
+                        downloadAllowedForRider = allowRiderDl
                     )
+                    feedList.add(0, item)
+                    save12hFeed(feedList)
+                }
+                Toast.makeText(this, "Recording saved (12h auto-delete)", Toast.LENGTH_SHORT).show()
+            } catch (_: Exception) {
+                Toast.makeText(this, "Saved locally", Toast.LENGTH_SHORT).show()
+            }
+        }
+        activeRecordingFile = null
+    }
+
+    private fun purge12hAnd24hData() {
+        val now = System.currentTimeMillis()
+        val twelveHoursMs = 12L * 60L * 60L * 1000L
+        val twentyFourHoursMs = 24L * 60L * 60L * 1000L
+
+        save12hFeed(loadValid12hFeed().filter { it.createdAtMs >= now - twelveHoursMs })
+        val validRides = loadValid24hRides().filter { it.timestampMs >= now - twentyFourHoursMs }
+        save24hRides(validRides)
+
+        val lastDailyReset = prefs.getLong("daily_stats_reset_ms", now)
+        if (now - lastDailyReset >= twentyFourHoursMs) {
+            prefs.edit()
+                .putInt("today_rides", 0)
+                .putInt("today_earning", 0)
+                .putLong("daily_stats_reset_ms", now)
+                .apply()
+        }
+    }
+
+    private fun loadValid12hFeed(): List<GroupMediaMessage12h> {
+        val cutoff = System.currentTimeMillis() - (12L * 60L * 60L * 1000L)
+        val raw = prefs.getString("group_feed_12h", "") ?: ""
+        if (raw.isBlank()) return emptyList()
+        return raw.split(";;").mapNotNull { line ->
+            val p = line.split("|")
+            if (p.size >= 7) {
+                val ts = p[5].toLongOrNull() ?: 0L
+                if (ts >= cutoff) {
+                    GroupMediaMessage12h(
+                        id = p[0],
+                        kind = p[1],
+                        senderName = p[2],
+                        contentOrTitle = p[3],
+                        mediaUriString = p[4],
+                        createdAtMs = ts,
+                        downloadAllowedForRider = p[6] == "1"
+                    )
+                } else null
+            } else null
+        }
+    }
+
+    private fun save12hFeed(list: List<GroupMediaMessage12h>) {
+        val encoded = list.joinToString(";;") {
+            "${it.id}|${it.kind}|${it.senderName}|${it.contentOrTitle}|${it.mediaUriString}|${it.createdAtMs}|${if (it.downloadAllowedForRider) "1" else "0"}"
+        }
+        prefs.edit().putString("group_feed_12h", encoded).apply()
+    }
+
+    private fun loadValid24hRides(): List<RapidoRideEntry24h> {
+        val cutoff = System.currentTimeMillis() - (24L * 60L * 60L * 1000L)
+        val raw = prefs.getString("rapido_rides_24h", "") ?: ""
+        if (raw.isBlank()) return emptyList()
+        return raw.split(";;").mapNotNull { line ->
+            val p = line.split("|")
+            if (p.size >= 7) {
+                val ts = p[6].toLongOrNull() ?: 0L
+                if (ts >= cutoff) {
+                    RapidoRideEntry24h(p[0], p[1], p[2], p[3], p[4], p[5], ts)
+                } else null
+            } else null
+        }
+    }
+
+    private fun save24hRides(list: List<RapidoRideEntry24h>) {
+        val encoded = list.joinToString(";;") {
+            "${it.id}|${it.pickupKm}|${it.dropKm}|${it.pickupLocation}|${it.dropLocation}|${it.amount}|${it.timestampMs}"
+        }
+        prefs.edit().putString("rapido_rides_24h", encoded).apply()
+    }
+
+    private fun loadPaymentQueue(): List<PaymentVerifyItem> {
+        val raw = prefs.getString("payment_verify_queue", "") ?: ""
+        if (raw.isBlank()) return emptyList()
+        return raw.split(";;").mapNotNull { line ->
+            val p = line.split("|")
+            if (p.size >= 7) {
+                PaymentVerifyItem(
+                    id = p[0],
+                    riderName = p[1],
+                    riderPhone = p[2],
+                    planName = p[3],
+                    bonusDays = p[4].toIntOrNull() ?: 30,
+                    screenshotName = p[5],
+                    createdAtMs = p[6].toLongOrNull() ?: System.currentTimeMillis()
                 )
-                db.reference.child("stats").child("totalEarning")
-                    .runTransaction(object : Transaction.Handler {
-                        override fun doTransaction(currentData: MutableData): Transaction.Result {
-                            val cur =
+            } else null
+        }
+    }
+
+    private fun savePaymentQueue(list: List<PaymentVerifyItem>) {
+        val encoded = list.joinToString(";;") {
+            "${it.id}|${it.riderName}|${it.riderPhone}|${it.planName}|${it.bonusDays}|${it.screenshotName}|${it.createdAtMs}"
+        }
+        prefs.edit().putString("payment_verify_queue", encoded).apply()
+    }
+}
+
+@Composable
+private fun CaptainSmartProFullApp(
+    prefs: SharedPreferences,
+    groupFeedList: MutableList<GroupMediaMessage12h>,
+    rideHistory24hList: MutableList<RapidoRideEntry24h>,
+    paymentQueue: MutableList<PaymentVerifyItem>,
+    onRequestPermissions: () -> Unit,
+    onOpenAccessibility: () -> Unit,
+    onOpenOverlay: () -> Unit,
+    onOpenBattery: () -> Unit,
+    onPickHdMedia: () -> Unit,
+    onSaveSelfieHd: (Bitmap) -> String,
+    onStartCallStatusBar: (String) -> Unit,
+    onStopCallStatusBar: () -> Unit,
+    onToggleRecord: (Boolean, String, Boolean) -> Unit,
+    onSetSpeaker: (Boolean) -> Unit,
+    onSetMute: (Boolean) -> Unit,
+    onPurgeExpired: () -> Unit,
+    onNotifyAlert: (String, String) -> Unit
+) {
+    val context = LocalContext.current
+
+    var isAdminMode by remember { mutableStateOf(false) }
+    var showAdminLogin by remember { mutableStateOf(false) }
+    var adminPass by remember { mutableStateOf("") }
+    var askNewDeviceAuth by remember { mutableStateOf(false) }
+    var otpInput by remember { mutableStateOf("") }
+    var wifiNameInput by remember { mutableStateOf("") }
+    var loginError by remember { mutableStateOf<String?>(null) }
+
+    var accountVerified by remember { mutableStateOf(prefs.getBoolean("account_verified", true)) }
+    var regName by remember { mutableStateOf("") }
+    var regPhone by remember { mutableStateOf("") }
+    var regVehicle by remember { mutableStateOf("Bike") }
+    var selfieBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var selfieSavedPath by remember { mutableStateOf(prefs.getString("rider_selfie_hd_path", "") ?: "") }
+    var regError by remember { mutableStateOf<String?>(null) }
+
+    val riderName = prefs.getString("rider_name", "Rahul Roy") ?: "Rahul Roy"
+    val riderPhone = prefs.getString("rider_phone", "9954681428") ?: "9954681428"
+    val riderVehicle = prefs.getString("rider_vehicle", "Bike") ?: "Bike"
+    var daysLeft by remember { mutableIntStateOf(prefs.getInt("days_left", 26678)) }
+    val allTimeRides by remember { mutableIntStateOf(prefs.getInt("all_time_rides", 4807)) }
+    val allTimeEarning by remember { mutableIntStateOf(prefs.getInt("all_time_earning", 1060)) }
+    val todayRides by remember { mutableIntStateOf(prefs.getInt("today_rides", 12)) }
+    val todayEarning by remember { mutableIntStateOf(prefs.getInt("today_earning", 840)) }
+
+    var rapidoAutoAccept by remember { mutableStateOf(prefs.getBoolean("rapido_auto_accept", false)) }
+    var shareLiveLocation by remember { mutableStateOf(prefs.getBoolean("share_live_location", false)) }
+    var shareFamilyLocation by remember { mutableStateOf(prefs.getBoolean("share_family_location", false)) }
+    var parcelMode by remember { mutableStateOf(prefs.getBoolean("parcel_mode", false)) }
+
+    var pickupKm by remember { mutableStateOf(prefs.getString("pickup_km", "1.0") ?: "1.0") }
+    var dropKm by remember { mutableStateOf(prefs.getString("drop_km", "4.0") ?: "4.0") }
+    var minFare by remember { mutableStateOf(prefs.getString("min_fare", "100") ?: "100") }
+
+    var pickupFilterOn by remember { mutableStateOf(prefs.getBoolean("pickup_filter_on", false)) }
+    var dropFilterOn by remember { mutableStateOf(prefs.getBoolean("drop_filter_on", false)) }
+    var fareFilterOn by remember { mutableStateOf(prefs.getBoolean("fare_filter_on", true)) }
+    var onlyRapidoOn by remember { mutableStateOf(prefs.getBoolean("only_rapido_on", true)) }
+    var playSoundTts by remember { mutableStateOf(prefs.getBoolean("play_sound_tts", true)) }
+
+    var selectedLanguage by remember {
+        mutableStateOf(prefs.getString("app_language", "English") ?: "English")
+    }
+
+    var showVideoAd by remember { mutableStateOf(true) }
+    var adAudioOn by remember { mutableStateOf(true) }
+
+    var callModeOnline by remember { mutableStateOf(true) }
+    var callRinging by remember { mutableStateOf(false) }
+    var callConnected by remember { mutableStateOf(false) }
+    var callSec by remember { mutableIntStateOf(0) }
+    var recordingCall by remember { mutableStateOf(false) }
+    var liveRecordingActive by remember { mutableStateOf(false) }
+    var callPeer by remember { mutableStateOf("Rahul Roy") }
+
+    var currentSpeedText by remember { mutableStateOf("0 KB/s") }
+    var riderSendingMedia by remember { mutableStateOf(false) }
+    var enlargedPhotoItem by remember { mutableStateOf<GroupMediaMessage12h?>(null) }
+
+    var chatInput by remember { mutableStateOf("") }
+    var menuExpanded by remember { mutableStateOf(false) }
+    var activeDialog by remember { mutableStateOf<String?>(null) }
+
+    val frontSelfieCamera = rememberLauncherForActivityResult(
+        ActivityResultContracts.TakePicturePreview()
+    ) { bmp ->
+        if (bmp != null) {
+            selfieBitmap = bmp
+            val saved = onSaveSelfieHd(bmp)
+            selfieSavedPath = saved
+            prefs.edit().putString("rider_selfie_hd_path", saved).apply()
+            regError = null
+            Toast.makeText(context, "SPECIAL RIDER HD selfie saved", Toast.LENGTH_SHORT).show()
+        } else {
+            regError = "Live front-camera selfie is required to create account"
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        onRequestPermissions()
+        onPurgeExpired()
+        if (rideHistory24hList.isEmpty()) {
+            rideHistory24hList.add(
+                RapidoRideEntry24h(
+                    id = "R-24-01",
+                    pickupKm = "0.8 Km",
+                    dropKm = "4.6 Km",
+                    pickupLocation = "Boiragimoth, Dibrugarh",
+                    dropLocation = "Chowkidingee, Dibrugarh",
+                    amount = "₹145",
+                    timestampMs = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    LaunchedEffect(callConnected) {
+        while (callConnected) {
+            delay(1000L)
+            callSec += 1
+        }
+    }
+
+    LaunchedEffect(callRinging, callConnected, riderSendingMedia, liveRecordingActive) {
+        var lastBytes = TrafficStats.getTotalRxBytes() + TrafficStats.getTotalTxBytes()
+        while (callRinging || callConnected || riderSendingMedia || liveRecordingActive) {
+            delay(1000L)
+            val nowBytes = TrafficStats.getTotalRxBytes() + TrafficStats.getTotalTxBytes()
+            val diffBytes = (nowBytes - lastBytes).coerceAtLeast(0L)
+            lastBytes = nowBytes
+            currentSpeedText = formatSpeed(diffBytes)
+        }
+        currentSpeedText = "0 KB/s"
+    }
+
+    val accEnabled = isAccessibilityActive(context)
+    val overlayEnabled = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        Settings.canDrawOverlays(context)
+    } else true
+    val batteryPct = getBatteryLevel(context)
+
+    val bgDark = Color(0xFF0A0A0C)
+    val cardDark = Color(0xFF16130E)
+    val goldBorder = Color(0xFFD4A024)
+    val goldBright = Color(0xFFF3C442)
+    val greenBtn = Color(0xFF2E7D32)
+    val redBtn = Color(0xFFC62828)
+
+    if (!accountVerified && !isAdminMode) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(bgDark)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text("SPECIAL RIDER", color = goldBright, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+            if (selfieBitmap != null) {
+                Image(
+                    bitmap = selfieBitmap!!.asImageBitmap(),
+                    contentDescription = "Rider Selfie",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(110.dp)
+                        .align(Alignment.CenterHorizontally)
+                        .clip(CircleShape)
+                        .border(2.dp, goldBright, CircleShape)
+                )
+            }
+            OutlinedTextField(value = regName, onValueChange = { regName = it }, label = { Text("Rider Full Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = regPhone, onValueChange = { regPhone = it }, label = { Text("Mobile Number") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = regVehicle, onValueChange = { regVehicle = it }, label = { Text("Vehicle") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Button(onClick = { frontSelfieCamera.launch(null) }, modifier = Modifier.fillMaxWidth()) {
+                Text("Open Front Camera")
+            }
+            if (regError != null) Text(regError!!, color = Color(0xFFFF6B6B), fontSize = 12.sp)
+            Button(
+                onClick = {
+                    if (regName.isBlank() || regPhone.isBlank()) {
+                        regError = "Name and phone required"
+                        return@Button
+                    }
+                    prefs.edit()
+                        .putString("rider_name", regName.trim())
+                        .putString("rider_phone", regPhone.trim())
+                        .putString("rider_vehicle", regVehicle.trim().ifBlank { "Bike" })
+                        .putBoolean("account_verified", true)
+                        .apply()
+                    accountVerified = true
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = greenBtn),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Verify & Enter", color = Color.White)
+            }
+        }
+        return
+    }
+
+    Scaffold(
+        containerColor = bgDark,
+        topBar = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(bgDark)
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Brush.verticalGradient(listOf(Color(0xFF3A2C12), Color(0xFF17120A))))
+                            .border(1.5.dp, goldBorder, RoundedCornerShape(10.dp))
+                            .clickable {
+                                if (isAdminMode) {
+                                    isAdminMode = false
+                                } else {
+                                    adminPass = ""
+                                    otpInput = ""
+                                    wifiNameInput = ""
+                                    askNewDeviceAuth = false
+                                    loginError = null
+                                    showAdminLogin = true
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(if (isAdminMode) "🛡️" else "🧑", fontSize = 20.sp)
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 8.dp)
+                    ) {
+                        Text("Captain Smart Pro", color = goldBright, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            if (isAdminMode) "Admin Panel • Dibrugarh Fleet"
+                            else "$riderName • $riderPhone • 🏍️ $riderVehicle",
+                            color = Color(0xFFE0E0E0),
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Box {
+                        IconButton(onClick = { menuExpanded = true }) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "Menu", tint = goldBright)
+                        }
+                        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }, modifier = Modifier.background(Color(0xFF191612))) {
+                            DropdownMenuItem(text = { Text("🕒 History (24h Rides)", color = goldBright) }, onClick = { menuExpanded = false; onPurgeExpired(); activeDialog = "HISTORY_24H" })
+                            DropdownMenuItem(text = { Text("👥 Group (12h)", color = goldBright) }, onClick = { menuExpanded = false; activeDialog = "GROUP_3D_LAUNCHER" })
+                            DropdownMenuItem(text = { Text("🎁 Refer & Earn", color = goldBright) }, onClick = { menuExpanded = false; activeDialog = "REFER_EARN" })
+                            DropdownMenuItem(text = { Text("🏷️ Subscription Plan", color = goldBright) }, onClick = { menuExpanded = false; activeDialog = "SUBSCRIPTION_PLAN" })
+                            DropdownMenuItem(text = { Text("🌐 Language ($selectedLanguage)", color = Color.White) }, onClick = { menuExpanded = false; activeDialog = "LANGUAGE_PICKER" })
+                        }
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.End) {
+                    Text("⏳ ${daysLeft}d left", color = goldBright, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (!isAdminMode) {
+                if (showVideoAd) {
+                    Card(colors = CardDefaults.cardColors(containerColor = cardDark), border = BorderStroke(1.5.dp, goldBorder)) {
+                        Row(modifier = Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("▶ Rapido Fleet Promo Ad", color = goldBright, fontSize = 12.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(if (adAudioOn) "🔊" else "🔇", color = goldBright, modifier = Modifier.clickable { adAudioOn = !adAudioOn })
+                                Icon(Icons.Default.Close, contentDescription = null, tint = Color.White, modifier = Modifier.clickable { showVideoAd = false })
+                            }
+                        }
+                    }
+                }
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatCard("Total Rides Accepted", "$allTimeRides", Modifier.weight(1f), cardDark, goldBorder, goldBright)
+                    StatCard("Today's Earning", "₹$todayEarning", Modifier.weight(1f), cardDark, goldBorder, goldBright)
+                }
+
+                Card(colors = CardDefaults.cardColors(containerColor = cardDark), border = BorderStroke(1.dp, goldBorder)) {
+                    Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Acc: ${if (accEnabled) "ON" else "OFF"} | Ov: ${if (overlayEnabled) "ON" else "OFF"} | $batteryPct%", color = goldBright, fontSize = 11.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ActionPill("ACCESSIBILITY", Modifier.weight(1f), goldBorder, null, onOpenAccessibility)
+                            ActionPill("BATTERY", Modifier.weight(1f), goldBorder, null, onOpenBattery)
+                            ActionPill("OVERLAY", Modifier.weight(1f), goldBorder, null, onOpenOverlay)
+                        }
+                    }
+                }
+
+                Card(colors = CardDefaults.cardColors(containerColor = cardDark), border = BorderStroke(1.5.dp, goldBorder)) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("⚡ Rapido Auto-Accept", color = goldBright, fontWeight = FontWeight.Bold)
+                            Switch(checked = rapidoAutoAccept, onCheckedChange = { rapidoAutoAccept = it; prefs.edit().putBoolean("rapido_auto_accept", it).apply() })
+                        }
+                        FilterInputRow("📍 Pickup (Km)", pickupKm, { pickupKm = it }, pickupFilterOn, { pickupFilterOn = it }, goldBorder)
+                        FilterInputRow("🏁 Drop (Km)", dropKm, { dropKm = it }, dropFilterOn, { dropFilterOn = it }, goldBorder)
+                        FilterInputRow("💰 Min Fare (₹)", minFare, { minFare = it }, fareFilterOn, { fareFilterOn = it }, goldBorder)
+                        FilterSwitchRow("⚡ Only Rapido", onlyRapidoOn, { onlyRapidoOn = it }, goldBorder)
+                        FilterSwitchRow("🔊 Sound / TTS", playSoundTts, { playSoundTts = it }, goldBorder)
+                        Button(
+                            onClick = {
+                                prefs.edit()
+                                    .putString("pickup_km", pickupKm)
+                                    .putString("drop_km", dropKm)
+                                    .putString("min_fare", minFare)
+                                    .apply()
+                                Toast.makeText(context, "Saved", Toast.LENGTH_SHORT).show()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = greenBtn),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("SAVE PREFERENCES", color = Color.White)
+                        }
+                    }
+                }
+            } else {
+                Card(colors = CardDefaults.cardColors(containerColor = cardDark), border = BorderStroke(1.5.dp, goldBorder)) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("🔔 Payment Alerts (${paymentQueue.size})", color = goldBright, fontWeight = FontWeight.Bold)
+                        paymentQueue.forEach { req ->
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("${req.riderName} • ${req.planName}", color = Color.White, fontSize = 12.sp)
+                                Button(
+                                    onClick = {
+                                        daysLeft += req.bonusDays
+                                        prefs.edit().putInt("days_left", daysLeft).apply()
+                                        paymentQueue.remove(req)
+                                        savePaymentQueue(paymentQueue)
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = greenBtn)
+                                ) {
+                                    Text("Approve", color = Color.White, fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAdminLogin) {
+        AlertDialog(
+            onDismissRequest = { showAdminLogin = false },
+            containerColor = Color(0xFF18140F),
+            title = { Text("Admin Login", color = goldBright) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = adminPass, onValueChange = { adminPass = it }, label = { Text("Password") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
+                    if (loginError != null) Text(loginError!!, color = Color(0xFFFF6B6B), fontSize = 12.sp)
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (adminPass == "dinakeot1990") {
+                            showAdminLogin = false
+                            isAdminMode = true
+                        } else {
+                            loginError = "Invalid password"
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = greenBtn)
+                ) {
+                    Text("Verify", color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAdminLogin = false }) { Text("Cancel", color = Color.LightGray) }
+            }
+        )
+    }
+
+    when (activeDialog) {
+        "HISTORY_24H" -> {
+            AlertDialog(
+                onDismissRequest = { activeDialog = null },
+                containerColor = Color(0xFF18140F),
+                title = { Text("Ride History (24h)", color = goldBright) },
+                text = {
+                    if (rideHistory24hList.isEmpty()) Text("No rides in last 24h.", color = Color.LightGray)
+                    else LazyColumn {
+                        items(rideHistory24hList) { r ->
+                            Text("${r.amount} • ${r.pickupLocation} → ${r.dropLocation}", color = Color.White, fontSize = 12.sp)
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { activeDialog = null }) { Text("Close", color = goldBright) } }
+            )
+        }
+        "GROUP_3D_LAUNCHER" -> {
+            AlertDialog(
+                onDismissRequest = { activeDialog = null },
+                containerColor = Color(0xFF18140F),
+                title = { Text("Captain Smart Pro Group", color = goldBright) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = chatInput, onValueChange = { chatInput = it }, label = { Text("Message") }, singleLine = true)
+                        Button(
+                            onClick = {
+                                val cleanMsg = chatInput.trim()
+                                if (cleanMsg.isNotEmpty() && !containsPhoneNumber(cleanMsg)) {
+                                    groupFeedList.add(0, GroupMediaMessage12h(System.currentTimeMillis().toString(), "MESSAGE", riderName, cleanMsg, "", System.currentTimeMillis(), isAdminMode))
+                                    save12hFeed(groupFeedList)
+                                    chatInput = ""
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = greenBtn)
+                        ) {
+                            Text("Send", color = Color.White)
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { activeDialog = null }) { Text("Close", color = goldBright) } }
+            )
+        }
+        "SUBSCRIPTION_PLAN" -> {
+            AlertDialog(
+                onDismissRequest = { activeDialog = null },
+                containerColor = Color(0xFF18140F),
+                title = { Text("Subscription Plan", color = goldBright) },
+                text = { Text("UPI: 9954681428@naviaxis", color = goldBright) },
+                confirmButton = { TextButton(onClick = { activeDialog = null }) { Text("Close", color = goldBright) } }
+            )
+        }
+        "REFER_EARN" -> {
+            AlertDialog(
+                onDismissRequest = { activeDialog = null },
+                containerColor = Color(0xFF18140F),
+                title = { Text("Refer & Earn", color = goldBright) },
+                text = {
+                    Text(
+                        text = "Referral Code: $riderPhone\n+5 Days Bonus for You & New Rider",
+                        color = goldBright,
+                        modifier = Modifier.clickable {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("Referral Code", riderPhone))
+                            Toast.makeText(context, "Copied $riderPhone", Toast.LENGTH_SHORT).show()
+                        }
+                    )
+                },
+                confirmButton = { TextButton(onClick = { activeDialog = null }) { Text("Close", color = goldBright) } }
+            )
+        }
+        "LANGUAGE_PICKER" -> {
+            AlertDialog(
+                onDismissRequest = { activeDialog = null },
+                containerColor = Color(0xFF18140F),
+                title = { Text("Select Language", color = goldBright) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("English", "Hindi", "Assamese").forEach { lang ->
+                            Text(
+                                lang,
+                                color = Color.White,
+                                modifier = Modifier.clickable {
+                                    selectedLanguage = lang
+                                    prefs.edit().putString("app_language", lang).apply()
+                                    activeDialog = null
+                                }
+                            )
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { activeDialog = null }) { Text("Close", color = goldBright) } }
+            )
+        }
+    }
+}
+
+@Composable
+private fun StatCard(label: String, value: String, modifier: Modifier, cardBg: Color, border: Color, valueColor: Color) {
+    Card(colors = CardDefaults.cardColors(containerColor = cardBg), border = BorderStroke(1.dp, border), shape = RoundedCornerShape(12.dp), modifier = modifier) {
+        Column(modifier = Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(label, color = Color.White, fontSize = 11.sp, maxLines = 1)
+            Text(value, color = valueColor, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+        }
+    }
+}
+
+@Composable
+private fun ActionPill(text: String, modifier: Modifier, borderColor: Color, bgOverride: Color?, onClick: () -> Unit) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .shadow(6.dp, RoundedCornerShape(10.dp))
+            .background(
+                if (bgOverride != null) Brush.verticalGradient(listOf(bgOverride, bgOverride))
+                else Brush.verticalGradient(listOf(Color(0xFF282012), Color(0xFF151109)))
+            )
+            .border(1.dp, borderColor, RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text = text, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 2)
+    }
+}
+
+@Composable
+private fun FilterInputRow(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    borderColor: Color
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xFF211B12))
+            .border(1.dp, borderColor.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(label, color = Color.White, fontSize = 12.sp, modifier = Modifier.weight(1.2f))
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = true,
+            modifier = Modifier.width(72.dp).height(48.dp)
+        )
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun FilterSwitchRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit, borderColor: Color) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xFF211B12))
+            .border(1.dp, borderColor.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(label, color = Color.White, fontSize = 12.sp)
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+private fun containsPhoneNumber(text: String): Boolean = text.filter { it.isDigit() }.length >= 7
+
+private fun formatSpeed(bytesPerSec: Long): String =
+    if (bytesPerSec >= 1024L * 1024L) String.format(Locale.US, "%.1f Mbps", bytesPerSec / (1024f * 1024f))
+    else "${bytesPerSec / 1024L} KB/s"
+
+private fun formatDuration(sec: Int): String = String.format(Locale.US, "%02d:%02d", sec / 60, sec % 60)
+
+private fun isAccessibilityActive(context: Context): Boolean = try {
+    val enabled = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
+    enabled.contains(context.packageName, ignoreCase = true)
+} catch (_: Exception) { false }
+
+private fun getBatteryLevel(context: Context): Int = try {
+    val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+    bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).coerceIn(0, 100)
+} catch (_: Exception) { 85 }
