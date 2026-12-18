@@ -445,7 +445,7 @@ class MainActivity : ComponentActivity() {
                                 DropdownMenuItem(text = { Text("Subscription Plan") }, onClick = { menuExpanded = false; activeDialog = "payment" })
                                 DropdownMenuItem(text = { Text("Riders Group (24h)") }, onClick = { menuExpanded = false; activeDialog = "group" })
                                 DropdownMenuItem(text = { Text("About") }, onClick = { menuExpanded = false; activeDialog = "about" })
-                            } else {
+                                                            } else {
                                 DropdownMenuItem(text = { Text("Subscription (Days +/-)") }, onClick = { menuExpanded = false; validityDays += 30 })
                                 DropdownMenuItem(text = { Text("Approve Payment & Open ID") }, onClick = { menuExpanded = false; paymentApproved = true; paymentBanner = "Payment Approved • ID Active" })
                                 DropdownMenuItem(text = { Text("Rider Screen Cast View") }, onClick = { menuExpanded = false; activeDialog = "admin_cast" })
