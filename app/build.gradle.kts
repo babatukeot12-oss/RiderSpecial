@@ -56,4 +56,5 @@ dependencies {
 
     implementation(platform("com.google.firebase:firebase-bom:33.5.1"))
     implementation("com.google.firebase:firebase-database-ktx")
+    implementation("io.getstream:stream-webrtc-android:1.3.7")
 }
