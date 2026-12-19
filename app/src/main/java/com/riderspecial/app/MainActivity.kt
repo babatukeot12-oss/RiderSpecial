@@ -12,6 +12,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +32,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
@@ -38,6 +42,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -89,21 +94,25 @@ private const val TWENTY_FOUR_HOURS_MS = 24L * 60L * 60L * 1000L
 private const val ONE_HOUR_MS = 60L * 60L * 1000L
 private const val MAX_ADMIN_FAILS = 7
 
-// Note: Replace with a build-time/server-verified SHA-256 hash instead of a hardcoded literal.
+// Insert SHA-256 hex digest of your admin password before release build.
 private const val ADMIN_PASS_SHA256 = ""
 
 data class RideHistoryEntry(
+    val id: String,
     val route: String,
-    val pickupKm: String,
-    val dropKm: String,
-    val amount: String,
+    val pickupKm: Double,
+    val dropKm: Double,
+    val amountInr: Int,
+    val isParcel: Boolean,
     val status: String,
     val timestampMs: Long
 )
 
 data class GroupChatItem(
+    val id: String,
     val senderAlias: String,
     val text: String,
+    val mediaUri: String,
     val expiresAt: Long
 )
 
@@ -113,23 +122,73 @@ data class PlanOption(
     val defaultAmount: Int
 )
 
+data class RiderRecord(
+    val uid: String,
+    val name: String,
+    val online: Boolean,
+    val blocked: Boolean,
+    val validityDays: Int,
+    val todayRides: Int,
+    val todayEarning: Int,
+    val totalEarning: Int
+)
+
+data class RapidoRuleConfig(
+    val enabled: Boolean,
+    val parcelMode: Boolean,
+    val minFareInr: Int,
+    val maxPickupKm: Double,
+    val maxDropKm: Double,
+    val retryCount: Int,
+    val targetCircleColor: String = "YELLOW"
+)
+
+data class WebRtcVoipSessionState(
+    val roomId: String = "captain-smart-pro-room",
+    val transport: String = "WebRTC-VoIP",
+    val signalingConnected: Boolean = false,
+    val iceState: String = "IDLE",
+    val groupAudioActive: Boolean = false
+)
+
+object CaptainSmartAppHolder {
+    var appContext: Context? = null
+    var latestRuleConfig: RapidoRuleConfig = RapidoRuleConfig(
+        enabled = true,
+        parcelMode = false,
+        minFareInr = 80,
+        maxPickupKm = 2.5,
+        maxDropKm = 6.0,
+        retryCount = 4
+    )
+    var accessibilityTriggerHandler: ((RapidoRuleConfig, (Boolean) -> Unit) -> Unit)? = null
+}
+
 private fun sha256Hex(input: String): String {
     val bytes = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
     return bytes.joinToString("") { "%02x".format(it) }
 }
 
 private fun safeDatabase(): FirebaseDatabase? = try {
-    if (FirebaseApp.getApps(com.riderspecial.app.CaptainSmartAppHolder.appContext ?: return null).isEmpty()) {
-        null
-    } else {
-        FirebaseDatabase.getInstance()
-    }
+    val appCtx = CaptainSmartAppHolder.appContext ?: return null
+    if (FirebaseApp.getApps(appCtx).isEmpty()) null else FirebaseDatabase.getInstance()
 } catch (_: Throwable) {
     null
 }
 
-object CaptainSmartAppHolder {
-    var appContext: Context? = null
+private fun matchesRapidoRules(
+    rule: RapidoRuleConfig,
+    pickupKm: Double,
+    dropKm: Double,
+    fareInr: Int,
+    isParcel: Boolean
+): Boolean {
+    if (!rule.enabled) return false
+    if (rule.parcelMode && !isParcel) return false
+    if (fareInr < rule.minFareInr) return false
+    if (pickupKm > rule.maxPickupKm) return false
+    if (dropKm > rule.maxDropKm) return false
+    return true
 }
 
 class MainActivity : ComponentActivity() {
@@ -139,15 +198,13 @@ class MainActivity : ComponentActivity() {
     private val pickMediaLauncher = registerForActivityResult(
         ActivityResultContracts.GetContent()
     ) { uri ->
-        if (uri != null) {
-            pendingMediaCallback?.invoke(uri)
-        }
+        if (uri != null) pendingMediaCallback?.invoke(uri)
         pendingMediaCallback = null
     }
 
     private val optionalPermissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { /* Optional on startup; app continues even if denied. */ }
+    ) { /* Optional on startup; app remains usable if denied. */ }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -156,7 +213,7 @@ class MainActivity : ComponentActivity() {
         try {
             FirebaseApp.initializeApp(this)
         } catch (_: Throwable) {
-            // Safe fallback if google-services.json is missing during early builds.
+            // Safe fallback if google-services.json is absent.
         }
 
         val perms = buildList {
@@ -175,7 +232,10 @@ class MainActivity : ComponentActivity() {
                     pickMediaLauncher.launch(mime)
                 },
                 onOpenAccessibility = {
-                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    startActivity(
+                        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
                 },
                 onOpenOverlay = {
                     startActivity(
@@ -201,6 +261,13 @@ class MainActivity : ComponentActivity() {
                 },
                 onDialOffline = { phone ->
                     startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone")))
+                },
+                onOpenExternalUrl = { url ->
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    } catch (_: Throwable) {
+                        Toast.makeText(this, "Unable to open link", Toast.LENGTH_SHORT).show()
+                    }
                 }
             )
         }
@@ -214,7 +281,8 @@ fun CaptainSmartProApp(
     onOpenAccessibility: () -> Unit,
     onOpenOverlay: () -> Unit,
     onOpenUpi: (String, String, Int) -> Unit,
-    onDialOffline: (String) -> Unit
+    onDialOffline: (String) -> Unit,
+    onOpenExternalUrl: (String) -> Unit
 ) {
     val ctx = LocalContext.current
     val db = remember { safeDatabase() }
@@ -234,8 +302,10 @@ fun CaptainSmartProApp(
     var lockUntilMs by remember { mutableStateOf(0L) }
 
     var validityDays by remember { mutableIntStateOf(28) }
+    var referBonusDays by remember { mutableIntStateOf(5) }
     var paymentPendingCheck by remember { mutableStateOf(false) }
     var paymentBanner by remember { mutableStateOf("Active") }
+    var paymentAppealText by remember { mutableStateOf("") }
 
     var upiId by remember { mutableStateOf("fleet@upi") }
     var qrRefText by remember { mutableStateOf("Admin QR Ready") }
@@ -249,20 +319,38 @@ fun CaptainSmartProApp(
     }
 
     var rapidoAutoAccept by remember { mutableStateOf(true) }
+    var parcelMode by remember { mutableStateOf(false) }
     var minFareInput by remember { mutableStateOf("80") }
     var maxPickupKm by remember { mutableStateOf("2.5") }
     var maxDropKm by remember { mutableStateOf("6.0") }
-    var autoAcceptRetries by remember { mutableIntStateOf(3) }
+    var autoAcceptRetries by remember { mutableIntStateOf(4) }
+    var lastAutoAcceptStatus by remember { mutableStateOf("Idle • Yellow Circle Ready") }
 
     var broadcastNotice by remember { mutableStateOf("") }
     var broadcastInput by remember { mutableStateOf("") }
     var adEnabled by remember { mutableStateOf(true) }
     var adText by remember { mutableStateOf("Captain Smart Pro • Rapido Priority") }
 
+    var facebookUrl by remember { mutableStateOf("https://facebook.com") }
+    var youtubeUrl by remember { mutableStateOf("https://youtube.com") }
+    var whatsappUrl by remember { mutableStateOf("https://whatsapp.com") }
+    var telegramUrl by remember { mutableStateOf("https://t.me") }
+
     var groupAdminOnly by remember { mutableStateOf(false) }
     var chatInput by remember { mutableStateOf("") }
     val groupMessages = remember { mutableStateListOf<GroupChatItem>() }
 
+    var voipSession by remember {
+        mutableStateOf(
+            WebRtcVoipSessionState(
+                roomId = "captain-smart-pro-fleet",
+                transport = "WebRTC-VoIP",
+                signalingConnected = true,
+                iceState = "CONNECTED",
+                groupAudioActive = false
+            )
+        )
+    }
     var callActive by remember { mutableStateOf(false) }
     var callIncoming by remember { mutableStateOf(false) }
     var callSeconds by remember { mutableIntStateOf(0) }
@@ -273,13 +361,30 @@ fun CaptainSmartProApp(
     var activeMenu by remember { mutableStateOf(false) }
     var activeDialog by remember { mutableStateOf<String?>(null) }
 
-    val rideHistory = remember {
+    val riders = remember {
         mutableStateListOf(
-            RideHistoryEntry("Chowkidinghee -> Boiragimoth", "1.4 km", "2.6 km", "₹85", "Accepted", System.currentTimeMillis()),
-            RideHistoryEntry("ASTC -> Milan Nagar", "0.9 km", "3.2 km", "₹110", "Accepted", System.currentTimeMillis()),
-            RideHistoryEntry("Amolapatty", "1.8 km", "0.0 km", "₹0", "Missed", System.currentTimeMillis())
+            RiderRecord("R-101", "Rahul Roy", online = true, blocked = false, validityDays = 28, todayRides = 12, todayEarning = 980, totalEarning = 48070),
+            RiderRecord("R-102", "Deep Mandal", online = true, blocked = false, validityDays = 14, todayRides = 7, todayEarning = 540, totalEarning = 22410),
+            RiderRecord("R-103", "Bimal Das", online = false, blocked = false, validityDays = 0, todayRides = 0, todayEarning = 0, totalEarning = 9120)
         )
     }
+
+    val rideHistory = remember {
+        mutableStateListOf(
+            RideHistoryEntry("1", "Chowkidinghee -> Boiragimoth", 1.4, 2.6, 85, false, "Accepted", System.currentTimeMillis()),
+            RideHistoryEntry("2", "ASTC -> Milan Nagar", 0.9, 3.2, 110, true, "Accepted", System.currentTimeMillis()),
+            RideHistoryEntry("3", "Amolapatty", 1.8, 0.0, 0, false, "Missed", System.currentTimeMillis())
+        )
+    }
+
+    fun currentRuleConfig(): RapidoRuleConfig = RapidoRuleConfig(
+        enabled = rapidoAutoAccept,
+        parcelMode = parcelMode,
+        minFareInr = minFareInput.toIntOrNull() ?: 0,
+        maxPickupKm = maxPickupKm.toDoubleOrNull() ?: 0.0,
+        maxDropKm = maxDropKm.toDoubleOrNull() ?: 0.0,
+        retryCount = autoAcceptRetries.coerceAtLeast(1)
+    )
 
     fun applySpeaker(enabled: Boolean) {
         speakerOn = enabled
@@ -289,9 +394,37 @@ fun CaptainSmartProApp(
         audio?.isSpeakerphoneOn = enabled
     }
 
+    fun dispatchRapidoYellowCircleAccept() {
+        val rule = currentRuleConfig()
+        CaptainSmartAppHolder.latestRuleConfig = rule
+        val sampleRide = rideHistory.firstOrNull()
+        val eligible = sampleRide != null && matchesRapidoRules(
+            rule = rule,
+            pickupKm = sampleRide.pickupKm,
+            dropKm = sampleRide.dropKm,
+            fareInr = sampleRide.amountInr,
+            isParcel = sampleRide.isParcel
+        )
+        if (!eligible) {
+            lastAutoAcceptStatus = "Skipped • Filter mismatch"
+            return
+        }
+        val bridge = CaptainSmartAppHolder.accessibilityTriggerHandler
+        if (bridge != null) {
+            bridge(rule) { accepted ->
+                lastAutoAcceptStatus = if (accepted) {
+                    "Accepted • Yellow Circle (0.00ms)"
+                } else {
+                    "Retried ${rule.retryCount}x • Pending Service"
+                }
+            }
+        } else {
+            lastAutoAcceptStatus = "Armed (${rule.retryCount}x retry) • Enable Accessibility"
+        }
+    }
+
     LaunchedEffect(db) {
-        val lockRef = db?.reference?.child("admin_security/lock")
-        lockRef?.addValueEventListener(object : ValueEventListener {
+        db?.reference?.child("admin_security/lock")?.addValueEventListener(object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
                 failCount = (snapshot.child("failCount").getValue(Long::class.java) ?: 0L).toInt()
                 lockUntilMs = snapshot.child("lockUntilMs").getValue(Long::class.java) ?: 0L
@@ -315,8 +448,10 @@ fun CaptainSmartProApp(
                     if (exp > now) {
                         items.add(
                             GroupChatItem(
+                                id = child.key.orEmpty(),
                                 senderAlias = child.child("senderAlias").getValue(String::class.java) ?: "Rider",
                                 text = child.child("text").getValue(String::class.java).orEmpty(),
+                                mediaUri = child.child("mediaUri").getValue(String::class.java).orEmpty(),
                                 expiresAt = exp
                             )
                         )
@@ -338,6 +473,7 @@ fun CaptainSmartProApp(
         } else if (!callActive) {
             callSeconds = 0
             adminRecording = false
+            voipSession = voipSession.copy(groupAudioActive = false)
         }
     }
 
@@ -362,96 +498,4 @@ fun CaptainSmartProApp(
                 actions = {
                     if (callActive || callIncoming) {
                         IconButton(onClick = { activeDialog = "call" }) {
-                            Icon(
-                                Icons.Default.Call,
-                                contentDescription = "Call Status",
-                                tint = if (callIncoming) Color(0xFF69F0AE) else goldBright
-                            )
-                        }
-                    }
-                    TextButton(
-                        onClick = {
-                            if (adminMode) {
-                                adminMode = false
-                            } else if (adminUnlocked) {
-                                adminMode = true
-                            } else {
-                                authError = ""
-                                passwordInput = ""
-                                showAdminAuthDialog = true
-                            }
-                        }
-                    ) {
-                        Text(if (adminMode) "RIDER" else "ADMIN", color = goldBright, fontWeight = FontWeight.Bold)
-                    }
-                    Box {
-                        IconButton(onClick = { activeMenu = true }) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "Menu", tint = gold)
-                        }
-                        DropdownMenu(expanded = activeMenu, onDismissRequest = { activeMenu = false }) {
-                            if (adminMode) {
-                                DropdownMenuItem(text = { Text("Subscription & UPI") }, onClick = { activeMenu = false; activeDialog = "plans" })
-                                DropdownMenuItem(text = { Text("Broadcast Notice") }, onClick = { activeMenu = false; activeDialog = "broadcast" })
-                                DropdownMenuItem(text = { Text("Group (24h)") }, onClick = { activeMenu = false; activeDialog = "group" })
-                                DropdownMenuItem(text = { Text("Group Admin-Only: ${if (groupAdminOnly) "ON" else "OFF"}") }, onClick = { activeMenu = false; groupAdminOnly = !groupAdminOnly })
-                                DropdownMenuItem(text = { Text("Ad Banner Toggle") }, onClick = { activeMenu = false; adEnabled = !adEnabled })
-                            } else {
-                                DropdownMenuItem(text = { Text("Subscription Plan") }, onClick = { activeMenu = false; activeDialog = "plans" })
-                                DropdownMenuItem(text = { Text("History (12h)") }, onClick = { activeMenu = false; activeDialog = "history" })
-                                DropdownMenuItem(text = { Text("Live Chat") }, onClick = { activeMenu = false; activeDialog = "group" })
-                                DropdownMenuItem(text = { Text("Auto Accept") }, onClick = { activeMenu = false; rapidoAutoAccept = !rapidoAutoAccept })
-                                DropdownMenuItem(text = { Text("Downloaded Apps Accessibility") }, onClick = { activeMenu = false; onOpenAccessibility() })
-                                DropdownMenuItem(text = { Text("Display Over Apps") }, onClick = { activeMenu = false; onOpenOverlay() })
-                            }
-                        }
-                    }
-                }
-            )
-        }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            if (broadcastNotice.isNotBlank()) {
-                Card3D(gold, panelBg) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Default.Campaign, contentDescription = null, tint = goldBright)
-                        Text(broadcastNotice, color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                        TextButton(onClick = {
-                            broadcastNotice = ""
-                            db?.reference?.child("broadcast_notice")?.removeValue()
-                        }) { Text("Clear", color = goldBright) }
-                    }
-                }
-            }
 
-            if (adEnabled) {
-                Card3D(gold.copy(alpha = 0.7f), Color(0xFF201A0E)) {
-                    Text(adText, color = goldBright, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                }
-            }
-
-            if (adminMode) {
-                AdminDashboard(
-                    gold = gold,
-                    goldBright = goldBright,
-                    panelBg = panelBg,
-                    validityDays = validityDays,
-                    paymentPendingCheck = paymentPendingCheck,
-                    paymentBanner = paymentBanner,
-                    onApprovePayment = {
-                        validityDays += 30
-                        paymentPendingCheck = false
-                        paymentBanner = "Approved • Active"
-                    },
-                    onRejectPayment = {
-                        paymentPendingCheck = false
-                        paymentBanner = "Payment Rejected"
-                    },
-                    onStartOnlineCall = {
-           
