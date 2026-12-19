@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -323,7 +322,7 @@ fun CaptainSmartProApp(
     var minFareInput by remember { mutableStateOf("80") }
     var maxPickupKm by remember { mutableStateOf("2.5") }
     var maxDropKm by remember { mutableStateOf("6.0") }
-    var autoAcceptRetries by remember { mutableIntStateOf(4) }
+    val autoAcceptRetries = 4
     var lastAutoAcceptStatus by remember { mutableStateOf("Idle • Yellow Circle Ready") }
 
     var broadcastNotice by remember { mutableStateOf("") }
@@ -498,4 +497,5 @@ fun CaptainSmartProApp(
                 actions = {
                     if (callActive || callIncoming) {
                         IconButton(onClick = { activeDialog = "call" }) {
-
+                            Icon(
+                                Icons.Default.Ca
