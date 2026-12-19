@@ -1,14 +1,9 @@
 package com.riderspecial.app
 
-import android.Manifest
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
@@ -17,7 +12,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,11 +28,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
@@ -51,16 +49,15 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -71,693 +68,390 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.app.ActivityCompat
-import androidx.core.app.NotificationCompat
-import com.google.firebase.database.ChildEventListener
+import com.google.firebase.FirebaseApp
 import com.google.firebase.database.DataSnapshot
 import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.FirebaseDatabase
 import com.google.firebase.database.ValueEventListener
 import kotlinx.coroutines.delay
+import java.security.MessageDigest
 
-private const val CHANNEL_ID = "captain_smart_alerts"
 private const val TWELVE_HOURS_MS = 12L * 60L * 60L * 1000L
 private const val TWENTY_FOUR_HOURS_MS = 24L * 60L * 60L * 1000L
+private const val ONE_HOUR_MS = 60L * 60L * 1000L
+private const val MAX_ADMIN_FAILS = 7
 
-data class GroupChatMsg(
-    val senderAlias: String = "Rider",
-    val text: String = "",
-    val mediaType: String = "TEXT",
-    val expiresAt: Long = 0L
-)
+// Note: Replace with a build-time/server-verified SHA-256 hash instead of a hardcoded literal.
+private const val ADMIN_PASS_SHA256 = ""
 
 data class RideHistoryEntry(
-    val title: String,
+    val route: String,
+    val pickupKm: String,
+    val dropKm: String,
+    val amount: String,
     val status: String,
     val timestampMs: Long
 )
 
-data class MediaTransferState(
-    val label: String,
-    val progress: Float,
-    val kbps: Int,
-    val sentDone: Boolean,
-    val cancelled: Boolean
+data class GroupChatItem(
+    val senderAlias: String,
+    val text: String,
+    val expiresAt: Long
 )
+
+data class PlanOption(
+    val months: Int,
+    val label: String,
+    val defaultAmount: Int
+)
+
+private fun sha256Hex(input: String): String {
+    val bytes = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+    return bytes.joinToString("") { "%02x".format(it) }
+}
+
+private fun safeDatabase(): FirebaseDatabase? = try {
+    if (FirebaseApp.getApps(com.riderspecial.app.CaptainSmartAppHolder.appContext ?: return null).isEmpty()) {
+        null
+    } else {
+        FirebaseDatabase.getInstance()
+    }
+} catch (_: Throwable) {
+    null
+}
+
+object CaptainSmartAppHolder {
+    var appContext: Context? = null
+}
 
 class MainActivity : ComponentActivity() {
 
-    private var pendingUploadCallback: ((Uri) -> Unit)? = null
+    private var pendingMediaCallback: ((Uri) -> Unit)? = null
 
-    private val mediaPicker = registerForActivityResult(
+    private val pickMediaLauncher = registerForActivityResult(
         ActivityResultContracts.GetContent()
-    ) { uri: Uri? ->
+    ) { uri ->
         if (uri != null) {
-            pendingUploadCallback?.invoke(uri)
+            pendingMediaCallback?.invoke(uri)
         }
-        pendingUploadCallback = null
+        pendingMediaCallback = null
     }
+
+    private val optionalPermissionsLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { /* Optional on startup; app continues even if denied. */ }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        ensureAlertChannel()
-        requestOptionalPermissions()
+        CaptainSmartAppHolder.appContext = applicationContext
 
-        val db = FirebaseDatabase.getInstance()
-        val riderMobile = "9876543210"
+        try {
+            FirebaseApp.initializeApp(this)
+        } catch (_: Throwable) {
+            // Safe fallback if google-services.json is missing during early builds.
+        }
+
+        val perms = buildList {
+            add(android.Manifest.permission.RECORD_AUDIO)
+            add(android.Manifest.permission.ACCESS_FINE_LOCATION)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                add(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }.toTypedArray()
+        optionalPermissionsLauncher.launch(perms)
 
         setContent {
-            MaterialTheme {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = Color(0xFF0E1116)
-                ) {
-                    CaptainSmartProRoot(
-                        db = db,
-                        riderMobile = riderMobile,
-                        onPickMedia = { mime, cb ->
-                            pendingUploadCallback = cb
-                            mediaPicker.launch(mime)
-                        },
-                        onOpenAccessibility = {
-                            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                        },
-                        onOpenOverlay = {
-                            startActivity(
-                                Intent(
-                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                    Uri.parse("package:$packageName")
-                                )
-                            )
-                        },
-                        onDirectCall = { mobile ->
-                            startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$mobile")))
-                        },
-                        onPushNotification = { title, body ->
-                            postSystemAlert(title, body)
-                        }
+            CaptainSmartProApp(
+                onPickMedia = { mime, cb ->
+                    pendingMediaCallback = cb
+                    pickMediaLauncher.launch(mime)
+                },
+                onOpenAccessibility = {
+                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                },
+                onOpenOverlay = {
+                    startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:$packageName")
+                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     )
+                },
+                onOpenUpi = { upiId, payeeName, amount ->
+                    val uri = Uri.parse("upi://pay").buildUpon()
+                        .appendQueryParameter("pa", upiId)
+                        .appendQueryParameter("pn", payeeName)
+                        .appendQueryParameter("am", amount.toString())
+                        .appendQueryParameter("cu", "INR")
+                        .build()
+                    val intent = Intent(Intent.ACTION_VIEW, uri)
+                    try {
+                        startActivity(Intent.createChooser(intent, "Pay with UPI"))
+                    } catch (_: Throwable) {
+                        Toast.makeText(this, "No UPI app found", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onDialOffline = { phone ->
+                    startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone")))
                 }
-            }
-        }
-    }
-
-    private fun ensureAlertChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val ch = NotificationChannel(
-                CHANNEL_ID,
-                "Captain Smart Pro Alerts",
-                NotificationManager.IMPORTANCE_HIGH
             )
-            getSystemService(NotificationManager::class.java)?.createNotificationChannel(ch)
         }
-    }
-
-    private fun requestOptionalPermissions() {
-        val perms = mutableListOf<String>()
-        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            perms.add(Manifest.permission.RECORD_AUDIO)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ActivityCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                perms.add(Manifest.permission.POST_NOTIFICATIONS)
-            }
-            if (ActivityCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_IMAGES) != PackageManager.PERMISSION_GRANTED) {
-                perms.add(Manifest.permission.READ_MEDIA_IMAGES)
-            }
-        }
-        if (perms.isNotEmpty()) {
-            ActivityCompat.requestPermissions(this, perms.toTypedArray(), 202)
-        }
-    }
-
-    private fun postSystemAlert(title: String, body: String) {
-        val mgr = getSystemService(NotificationManager::class.java) ?: return
-        val notif = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setAutoCancel(true)
-            .build()
-        mgr.notify((System.currentTimeMillis() % 100000).toInt(), notif)
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CaptainSmartProRoot(
-    db: FirebaseDatabase,
-    riderMobile: String,
+fun CaptainSmartProApp(
     onPickMedia: (String, (Uri) -> Unit) -> Unit,
     onOpenAccessibility: () -> Unit,
     onOpenOverlay: () -> Unit,
-    onDirectCall: (String) -> Unit,
-    onPushNotification: (String, String) -> Unit
+    onOpenUpi: (String, String, Int) -> Unit,
+    onDialOffline: (String) -> Unit
 ) {
     val ctx = LocalContext.current
+    val db = remember { safeDatabase() }
+
     val gold = Color(0xFFD4AF37)
-    val panelBg = Color(0xFF171C24)
+    val goldBright = Color(0xFFF5D77F)
+    val bgDark = Color(0xFF0B0C0E)
+    val panelBg = Color(0xFF16181D)
 
     var adminMode by remember { mutableStateOf(false) }
-    var menuExpanded by remember { mutableStateOf(false) }
-    var activeDialog by remember { mutableStateOf<String?>(null) }
+    var adminUnlocked by remember { mutableStateOf(false) }
+    var showAdminAuthDialog by remember { mutableStateOf(false) }
+    var passwordInput by remember { mutableStateOf("") }
+    var authError by remember { mutableStateOf("") }
 
-    var validityDays by remember { mutableIntStateOf(14) }
-    var paymentApproved by remember { mutableStateOf(false) }
-    var paymentBanner by remember { mutableStateOf("Pending Verification") }
+    var failCount by remember { mutableIntStateOf(0) }
+    var lockUntilMs by remember { mutableStateOf(0L) }
 
-    var autoAcceptEnabled by remember { mutableStateOf(false) }
+    var validityDays by remember { mutableIntStateOf(28) }
+    var paymentPendingCheck by remember { mutableStateOf(false) }
+    var paymentBanner by remember { mutableStateOf("Active") }
+
+    var upiId by remember { mutableStateOf("fleet@upi") }
+    var qrRefText by remember { mutableStateOf("Admin QR Ready") }
+    var discountPercent by remember { mutableIntStateOf(10) }
+    val plans = remember {
+        mutableStateListOf(
+            PlanOption(1, "1 Month Plan", 299),
+            PlanOption(2, "2 Months Plan", 549),
+            PlanOption(3, "3 Months Plan", 749)
+        )
+    }
+
+    var rapidoAutoAccept by remember { mutableStateOf(true) }
     var minFareInput by remember { mutableStateOf("80") }
-    var maxKmInput by remember { mutableStateOf("12") }
-    var lastRideStatus by remember { mutableStateOf("Waiting for ride ping...") }
+    var maxPickupKm by remember { mutableStateOf("2.5") }
+    var maxDropKm by remember { mutableStateOf("6.0") }
+    var autoAcceptRetries by remember { mutableIntStateOf(3) }
 
+    var broadcastNotice by remember { mutableStateOf("") }
+    var broadcastInput by remember { mutableStateOf("") }
     var adEnabled by remember { mutableStateOf(true) }
-    var adText by remember { mutableStateOf("Dibrugarh Rider Fleet • QR Pass Active") }
+    var adText by remember { mutableStateOf("Captain Smart Pro • Rapido Priority") }
+
+    var groupAdminOnly by remember { mutableStateOf(false) }
+    var chatInput by remember { mutableStateOf("") }
+    val groupMessages = remember { mutableStateListOf<GroupChatItem>() }
 
     var callActive by remember { mutableStateOf(false) }
-    var callRinging by remember { mutableStateOf(false) }
+    var callIncoming by remember { mutableStateOf(false) }
     var callSeconds by remember { mutableIntStateOf(0) }
+    var adminMicMuted by remember { mutableStateOf(false) }
     var speakerOn by remember { mutableStateOf(true) }
-    var micMuted by remember { mutableStateOf(false) }
-    var networkTag by remember { mutableStateOf("5G") }
+    var adminRecording by remember { mutableStateOf(false) }
 
-    var transfer by remember { mutableStateOf<MediaTransferState?>(null) }
-    var inboxBanner by remember { mutableStateOf("No new admin alerts") }
-    var chatInput by remember { mutableStateOf("") }
+    var activeMenu by remember { mutableStateOf(false) }
+    var activeDialog by remember { mutableStateOf<String?>(null) }
 
-    val groupMessages = remember { mutableStateListOf<GroupChatMsg>() }
-    val adminSubmissions = remember { mutableStateListOf<String>() }
     val rideHistory = remember {
         mutableStateListOf(
-            RideHistoryEntry("Chowkidinghee -> Boiragimoth", "Auto-Accepted", System.currentTimeMillis() - 3600_000L),
-            RideHistoryEntry("ASTC Stand -> Milan Nagar", "Completed", System.currentTimeMillis() - 7200_000L)
+            RideHistoryEntry("Chowkidinghee -> Boiragimoth", "1.4 km", "2.6 km", "₹85", "Accepted", System.currentTimeMillis()),
+            RideHistoryEntry("ASTC -> Milan Nagar", "0.9 km", "3.2 km", "₹110", "Accepted", System.currentTimeMillis()),
+            RideHistoryEntry("Amolapatty", "1.8 km", "0.0 km", "₹0", "Missed", System.currentTimeMillis())
         )
     }
 
-    LaunchedEffect(callActive, callRinging) {
-        while (callActive) {
-            delay(1000L)
-            if (!callRinging) {
+    fun applySpeaker(enabled: Boolean) {
+        speakerOn = enabled
+        val audio = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        audio?.mode = AudioManager.MODE_IN_COMMUNICATION
+        @Suppress("DEPRECATION")
+        audio?.isSpeakerphoneOn = enabled
+    }
+
+    LaunchedEffect(db) {
+        val lockRef = db?.reference?.child("admin_security/lock")
+        lockRef?.addValueEventListener(object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                failCount = (snapshot.child("failCount").getValue(Long::class.java) ?: 0L).toInt()
+                lockUntilMs = snapshot.child("lockUntilMs").getValue(Long::class.java) ?: 0L
+            }
+            override fun onCancelled(error: DatabaseError) {}
+        })
+
+        db?.reference?.child("broadcast_notice")?.addValueEventListener(object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                broadcastNotice = snapshot.getValue(String::class.java).orEmpty()
+            }
+            override fun onCancelled(error: DatabaseError) {}
+        })
+
+        db?.reference?.child("riders_group_24h")?.addValueEventListener(object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val now = System.currentTimeMillis()
+                val items = mutableListOf<GroupChatItem>()
+                for (child in snapshot.children) {
+                    val exp = child.child("expiresAt").getValue(Long::class.java) ?: 0L
+                    if (exp > now) {
+                        items.add(
+                            GroupChatItem(
+                                senderAlias = child.child("senderAlias").getValue(String::class.java) ?: "Rider",
+                                text = child.child("text").getValue(String::class.java).orEmpty(),
+                                expiresAt = exp
+                            )
+                        )
+                    }
+                }
+                groupMessages.clear()
+                groupMessages.addAll(items)
+            }
+            override fun onCancelled(error: DatabaseError) {}
+        })
+    }
+
+    LaunchedEffect(callActive, callIncoming) {
+        if (callActive && !callIncoming) {
+            while (callActive) {
+                delay(1000L)
                 callSeconds += 1
             }
+        } else if (!callActive) {
+            callSeconds = 0
+            adminRecording = false
         }
     }
 
-    fun setSpeaker(enabled: Boolean) {
-        speakerOn = enabled
-        val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        am.mode = AudioManager.MODE_IN_COMMUNICATION
-        @Suppress("DEPRECATION")
-        am.isSpeakerphoneOn = enabled
-    }
+    val isPlanExpired = validityDays <= 0
+    val isLockedNow = System.currentTimeMillis() < lockUntilMs
 
-    fun startOnlineCall(netLabel: String) {
-        networkTag = netLabel
-        callRinging = true
-        callActive = true
-        callSeconds = 0
-        setSpeaker(true)
-        db.reference.child("live_calls").child(riderMobile).setValue(
-            mapOf(
-                "status" to "RINGING",
-                "network" to netLabel,
-                "at" to System.currentTimeMillis()
-            )
-        )
-        onPushNotification("Live Call", "Ringing ($netLabel)")
-    }
-
-    fun acceptCall() {
-        callRinging = false
-        callActive = true
-        callSeconds = 0
-        setSpeaker(true)
-        db.reference.child("live_calls").child(riderMobile).child("status").setValue("CONNECTED")
-    }
-
-    fun endCall() {
-        callActive = false
-        callRinging = false
-        callSeconds = 0
-        db.reference.child("live_calls").child(riderMobile).child("status").setValue("ENDED")
-    }
-
-    fun startTransfer(label: String) {
-        transfer = MediaTransferState(
-            label = label,
-            progress = 0.15f,
-            kbps = 240,
-            sentDone = false,
-            cancelled = false
-        )
-    }
-
-    DisposableEffect(riderMobile) {
-        val now = System.currentTimeMillis()
-        val adRef = db.reference.child("config").child("ad_banner")
-        val adListener = object : ValueEventListener {
-            override fun onDataChange(s: DataSnapshot) {
-                adEnabled = s.child("enabled").getValue(Boolean::class.java) ?: adEnabled
-                adText = s.child("text").getValue(String::class.java) ?: adText
-            }
-            override fun onCancelled(error: DatabaseError) {}
-        }
-        adRef.addValueEventListener(adListener)
-
-        val groupRef = db.reference.child("riders_group_24h").limitToLast(40)
-        val groupListener = object : ChildEventListener {
-            override fun onChildAdded(s: DataSnapshot, prev: String?) {
-                val exp = s.child("expiresAt").getValue(Long::class.java) ?: 0L
-                if (exp > System.currentTimeMillis()) {
-                    groupMessages.add(
-                        GroupChatMsg(
-                            senderAlias = s.child("senderAlias").getValue(String::class.java) ?: "Rider",
-                            text = s.child("text").getValue(String::class.java) ?: "",
-                            mediaType = s.child("mediaType").getValue(String::class.java) ?: "TEXT",
-                            expiresAt = exp
-                        )
-                    )
-                }
-            }
-            override fun onChildChanged(s: DataSnapshot, prev: String?) {}
-            override fun onChildRemoved(s: DataSnapshot) {}
-            override fun onChildMoved(s: DataSnapshot, prev: String?) {}
-            override fun onCancelled(error: DatabaseError) {}
-        }
-        groupRef.addChildEventListener(groupListener)
-
-        val inboxRef = db.reference.child("admin_inbox").limitToLast(20)
-        val inboxListener = object : ChildEventListener {
-            override fun onChildAdded(s: DataSnapshot, prev: String?) {
-                val exp = s.child("expiresAt").getValue(Long::class.java) ?: (now + TWELVE_HOURS_MS)
-                if (exp <= System.currentTimeMillis()) return
-                val sender = s.child("riderName").getValue(String::class.java) ?: "Rider"
-                val type = s.child("type").getValue(String::class.java) ?: "MEDIA"
-                inboxBanner = "$sender • $type (12h valid)"
-                adminSubmissions.add(0, "$sender sent $type")
-                if (adminMode) {
-                    onPushNotification("Rider Alert", "$sender sent $type")
-                }
-            }
-            override fun onChildChanged(s: DataSnapshot, prev: String?) {}
-            override fun onChildRemoved(s: DataSnapshot) {}
-            override fun onChildMoved(s: DataSnapshot, prev: String?) {}
-            override fun onCancelled(error: DatabaseError) {}
-        }
-        inboxRef.addChildEventListener(inboxListener)
-
-        onDispose {
-            adRef.removeEventListener(adListener)
-            groupRef.removeEventListener(groupListener)
-            inboxRef.removeEventListener(inboxListener)
-        }
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Button(
-                    onClick = { adminMode = !adminMode },
-                    colors = ButtonDefaults.buttonColors(containerColor = gold, contentColor = Color(0xFF120E06)),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Text(if (adminMode) "ADMIN" else "RIDER", fontWeight = FontWeight.Bold)
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Column {
-                    Text("Captain Smart Pro", color = gold, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                    Text(
-                        if (adminMode) "Admin Panel • Dibrugarh Fleet" else "$riderMobile • ${validityDays}d left",
-                        color = Color(0xFFD6C7A3),
-                        fontSize = 11.sp
-                    )
-                }
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (callActive) {
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color(0xFF16A34A))
-                            .clickable { activeDialog = "call" }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        val timer = "${callSeconds / 60}:${(callSeconds % 60).toString().padStart(2, '0')}"
+    Scaffold(
+        containerColor = bgDark,
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF111318)),
+                title = {
+                    Column {
+                        Text("Captain Smart Pro", color = goldBright, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                         Text(
-                            if (callRinging) "RING" else timer,
-                            color = Color.White,
-                            fontSize = 11.sp
+                            if (adminMode) "Admin Panel • Fleet Control" else "Validity: ${validityDays}d left",
+                            color = if (isPlanExpired && !adminMode) Color(0xFFFF8A80) else Color(0xFFB0BEC5),
+                            fontSize = 12.sp
                         )
                     }
-                    Spacer(modifier = Modifier.width(6.dp))
-                }
-
-                Box {
-                    IconButton(onClick = { menuExpanded = true }) {
-                        Icon(Icons.Default.MoreVert, contentDescription = "Menu", tint = gold)
-                    }
-                    DropdownMenu(
-                        expanded = menuExpanded,
-                        onDismissRequest = { menuExpanded = false }
-                    ) {
-                        if (!adminMode) {
-                            DropdownMenuItem(
-                                text = { Text("History (12h Rides)") },
-                                onClick = { menuExpanded = false; activeDialog = "history" }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Admin Call") },
-                                onClick = { menuExpanded = false; activeDialog = "rider_call" }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Refer & Earn") },
-                                onClick = { menuExpanded = false; activeDialog = "refer" }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Subscription Plan") },
-                                onClick = { menuExpanded = false; activeDialog = "payment" }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Riders Group (24h)") },
-                                onClick = { menuExpanded = false; activeDialog = "group" }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("About") },
-                                onClick = { menuExpanded = false; activeDialog = "about" }
-                            )
-                        } else {
-                            DropdownMenuItem(
-                                text = { Text("Subscription (+30 Days)") },
-                                onClick = { menuExpanded = false; validityDays += 30 }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Approve Payment & Open ID") },
-                                onClick = {
-                                    menuExpanded = false
-                                    paymentApproved = true
-                                    paymentBanner = "Payment Approved • ID Active"
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Ad Banner On/Off") },
-                                onClick = { menuExpanded = false; adEnabled = !adEnabled }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Riders Group (24h)") },
-                                onClick = { menuExpanded = false; activeDialog = "group" }
+                },
+                actions = {
+                    if (callActive || callIncoming) {
+                        IconButton(onClick = { activeDialog = "call" }) {
+                            Icon(
+                                Icons.Default.Call,
+                                contentDescription = "Call Status",
+                                tint = if (callIncoming) Color(0xFF69F0AE) else goldBright
                             )
                         }
                     }
-                }
-            }
-        }
-
-        if (adEnabled) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF231D10)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, gold.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
-            ) {
-                Row(
-                    modifier = Modifier.padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Default.Campaign, contentDescription = null, tint = gold)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(adText, color = Color(0xFFF3E5AB), fontSize = 12.sp)
-                }
-            }
-        }
-
-        transfer?.let { tr ->
-            Card(colors = CardDefaults.cardColors(containerColor = panelBg), modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("${tr.label} • ${tr.kbps} kbps", color = Color.White, fontSize = 12.sp)
-                    LinearProgressIndicator(progress = { tr.progress }, modifier = Modifier.fillMaxWidth())
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { transfer = tr.copy(progress = 1f, sentDone = true) }) {
-                            Text("Complete")
-                        }
-                        TextButton(onClick = { transfer = null }) {
-                            Text("Cancel", color = Color(0xFFFF8A80))
-                        }
-                    }
-                }
-            }
-        }
-
-        if (adminMode) {
-            Card(colors = CardDefaults.cardColors(containerColor = panelBg), modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Admin Controls", color = gold, fontWeight = FontWeight.Bold)
-                    Text("Status: $paymentBanner • Alert: $inboxBanner", color = Color.LightGray, fontSize = 12.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { paymentApproved = true; paymentBanner = "Approved" }) {
-                            Text("Approve ID")
-                        }
-                        Button(onClick = { startOnlineCall(networkTag) }) {
-                            Text("Call Rider")
-                        }
-                    }
-                    adminSubmissions.take(5).forEach { item ->
-                        Text("• $item", color = Color(0xFFE0E0E0), fontSize = 12.sp)
-                    }
-                }
-            }
-        } else {
-            Card(colors = CardDefaults.cardColors(containerColor = panelBg), modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text("Auto-Accept Engine", color = gold, fontWeight = FontWeight.Bold)
-                            Text(lastRideStatus, color = Color(0xFFB0BEC5), fontSize = 12.sp)
-                        }
-                        Switch(
-                            checked = autoAcceptEnabled,
-                            onCheckedChange = {
-                                autoAcceptEnabled = it
-                                lastRideStatus = if (it) "Armed • Filtering rides" else "Paused"
-                            },
-                            colors = SwitchDefaults.colors(checkedThumbColor = gold)
-                        )
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = minFareInput,
-                            onValueChange = { minFareInput = it },
-                            label = { Text("Min Fare ₹") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = maxKmInput,
-                            onValueChange = { maxKmInput = it },
-                            label = { Text("Max KM") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = onOpenAccessibility, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Default.Security, contentDescription = null)
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Accessibility")
-                        }
-                        Button(onClick = onOpenOverlay, modifier = Modifier.weight(1f)) {
-                            Text("Overlay")
-                        }
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = {
-                                onPickMedia("image/*") { uri ->
-                                    startTransfer("Screenshot Upload")
-                                    db.reference.child("admin_inbox").push().setValue(
-                                        mapOf(
-                                            "riderName" to riderMobile,
-                                            "type" to "PAYMENT_RECEIPT",
-                                            "uri" to uri.toString(),
-                                            "expiresAt" to (System.currentTimeMillis() + TWELVE_HOURS_MS)
-                                        )
-                                    )
-                                    Toast.makeText(ctx, "Receipt queued", Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.PhotoCamera, contentDescription = null)
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Payment Proof")
-                        }
-                        Button(
-                            onClick = {
-                                rideHistory.add(0, RideHistoryEntry("Manual Test Ping", "Accepted", System.currentTimeMillis()))
-                                lastRideStatus = "Test ping logged"
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Test Ping")
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    when (activeDialog) {
-        "call" -> AlertDialog(
-            onDismissRequest = { activeDialog = null },
-            title = { Text("Live Call • $networkTag") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(if (callRinging) "Ringing..." else "Connected (${callSeconds}s)")
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (callRinging) {
-                            Button(onClick = { acceptCall() }) { Text("Accept") }
-                        }
-                        Button(onClick = { micMuted = !micMuted }) {
-                            Icon(if (micMuted) Icons.Default.MicOff else Icons.Default.Mic, contentDescription = null)
-                        }
-                        Button(onClick = { setSpeaker(!speakerOn) }) {
-                            Icon(Icons.Default.VolumeUp, contentDescription = null)
-                        }
-                        Button(onClick = { endCall(); activeDialog = null }) { Text("End") }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { activeDialog = null }) { Text("Close") }
-            }
-        )
-
-        "rider_call" -> AlertDialog(
-            onDismissRequest = { activeDialog = null },
-            title = { Text("Contact Admin") },
-            text = { Text("Choose how you want to reach Dibrugarh Fleet Admin.") },
-            confirmButton = {
-                Button(onClick = {
-                    activeDialog = null
-                    startOnlineCall(networkTag)
-                    activeDialog = "call"
-                }) { Text("In-App Call") }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    activeDialog = null
-                    onDirectCall("9876543210")
-                }) { Text("Dialer") }
-            }
-        )
-
-        "history" -> AlertDialog(
-            onDismissRequest = { activeDialog = null },
-            title = { Text("Ride History (12h)") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val cutoff = System.currentTimeMillis() - TWELVE_HOURS_MS
-                    val recent = rideHistory.filter { it.timestampMs >= cutoff }
-                    if (recent.isEmpty()) {
-                        Text("No rides in the last 12 hours.")
-                    } else {
-                        recent.forEach {
-                            Text("• ${it.title} — ${it.status}", fontSize = 13.sp)
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { activeDialog = null }) { Text("OK") }
-            }
-        )
-
-        "group" -> AlertDialog(
-            onDismissRequest = { activeDialog = null },
-            title = { Text("Riders Group (24h)") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    groupMessages.takeLast(6).forEach { msg ->
-                        Text("${msg.senderAlias}: ${msg.text}", fontSize = 12.sp)
-                    }
-                    OutlinedTextField(
-                        value = chatInput,
-                        onValueChange = { chatInput = it },
-                        label = { Text("Message") },
-                        singleLine = true
-                    )
-                    Button(
+                    TextButton(
                         onClick = {
-                            val clean = chatInput.trim()
-                            if (clean.isNotEmpty()) {
-                                db.reference.child("riders_group_24h").push().setValue(
-                                    mapOf(
-                                        "senderAlias" to if (adminMode) "Admin" else "Rider-${riderMobile.takeLast(4)}",
-                                        "text" to clean,
-                                        "mediaType" to "TEXT",
-                                        "expiresAt" to (System.currentTimeMillis() + TWENTY_FOUR_HOURS_MS)
-                                    )
-                                )
-                                chatInput = ""
+                            if (adminMode) {
+                                adminMode = false
+                            } else if (adminUnlocked) {
+                                adminMode = true
+                            } else {
+                                authError = ""
+                                passwordInput = ""
+                                showAdminAuthDialog = true
                             }
                         }
-                    ) { Text("Send") }
+                    ) {
+                        Text(if (adminMode) "RIDER" else "ADMIN", color = goldBright, fontWeight = FontWeight.Bold)
+                    }
+                    Box {
+                        IconButton(onClick = { activeMenu = true }) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "Menu", tint = gold)
+                        }
+                        DropdownMenu(expanded = activeMenu, onDismissRequest = { activeMenu = false }) {
+                            if (adminMode) {
+                                DropdownMenuItem(text = { Text("Subscription & UPI") }, onClick = { activeMenu = false; activeDialog = "plans" })
+                                DropdownMenuItem(text = { Text("Broadcast Notice") }, onClick = { activeMenu = false; activeDialog = "broadcast" })
+                                DropdownMenuItem(text = { Text("Group (24h)") }, onClick = { activeMenu = false; activeDialog = "group" })
+                                DropdownMenuItem(text = { Text("Group Admin-Only: ${if (groupAdminOnly) "ON" else "OFF"}") }, onClick = { activeMenu = false; groupAdminOnly = !groupAdminOnly })
+                                DropdownMenuItem(text = { Text("Ad Banner Toggle") }, onClick = { activeMenu = false; adEnabled = !adEnabled })
+                            } else {
+                                DropdownMenuItem(text = { Text("Subscription Plan") }, onClick = { activeMenu = false; activeDialog = "plans" })
+                                DropdownMenuItem(text = { Text("History (12h)") }, onClick = { activeMenu = false; activeDialog = "history" })
+                                DropdownMenuItem(text = { Text("Live Chat") }, onClick = { activeMenu = false; activeDialog = "group" })
+                                DropdownMenuItem(text = { Text("Auto Accept") }, onClick = { activeMenu = false; rapidoAutoAccept = !rapidoAutoAccept })
+                                DropdownMenuItem(text = { Text("Downloaded Apps Accessibility") }, onClick = { activeMenu = false; onOpenAccessibility() })
+                                DropdownMenuItem(text = { Text("Display Over Apps") }, onClick = { activeMenu = false; onOpenOverlay() })
+                            }
+                        }
+                    }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { activeDialog = null }) { Text("Close") }
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (broadcastNotice.isNotBlank()) {
+                Card3D(gold, panelBg) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Default.Campaign, contentDescription = null, tint = goldBright)
+                        Text(broadcastNotice, color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        TextButton(onClick = {
+                            broadcastNotice = ""
+                            db?.reference?.child("broadcast_notice")?.removeValue()
+                        }) { Text("Clear", color = goldBright) }
+                    }
+                }
             }
-        )
 
-        "payment" -> AlertDialog(
-            onDismissRequest = { activeDialog = null },
-            title = { Text("Subscription Status") },
-            text = { Text("$paymentBanner • Remaining: $validityDays days") },
-            confirmButton = {
-                TextButton(onClick = { activeDialog = null }) { Text("OK") }
+            if (adEnabled) {
+                Card3D(gold.copy(alpha = 0.7f), Color(0xFF201A0E)) {
+                    Text(adText, color = goldBright, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                }
             }
-        )
 
-        "refer" -> AlertDialog(
-            onDismissRequest = { activeDialog = null },
-            title = { Text("Refer & Earn") },
-            text = { Text("Share your rider code CSP-${riderMobile.takeLast(4)} with fleet partners.") },
-            confirmButton = {
-                TextButton(onClick = { activeDialog = null }) { Text("OK") }
-            }
-        )
-
-        "about" -> AlertDialog(
-            onDismissRequest = { activeDialog = null },
-            title = { Text("Captain Smart Pro") },
-            text = { Text("Package: com.riderspecial.app • Fleet UI") },
-            confirmButton = {
-                TextButton(onClick = { activeDialog = null }) { Text("OK") }
-            }
-        )
-    }
-}
-
+            if (adminMode) {
+                AdminDashboard(
+                    gold = gold,
+                    goldBright = goldBright,
+                    panelBg = panelBg,
+                    validityDays = validityDays,
+                    paymentPendingCheck = paymentPendingCheck,
+                    paymentBanner = paymentBanner,
+                    onApprovePayment = {
+                        validityDays += 30
+                        paymentPendingCheck = false
+                        paymentBanner = "Approved • Active"
+                    },
+                    onRejectPayment = {
+                        paymentPendingCheck = false
+                        paymentBanner = "Payment Rejected"
+                    },
+                    onStartOnlineCall = {
+           
