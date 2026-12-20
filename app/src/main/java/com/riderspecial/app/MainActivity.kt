@@ -117,7 +117,7 @@ data class AppConfig(
     val autoAcceptEnabled: Boolean = true,
     val parcelModeDefault: Boolean = false,
     val openRideMode: Boolean = false,
-    val aiHelpEnabled: Boolean = true,
+    val aiHelpEnabled: Boolean = false,
     val pickupFilterEnabled: Boolean = false,
     val pickupKm: Double = 1.0,
     val dropFilterEnabled: Boolean = false,
@@ -252,6 +252,10 @@ fun CaptainSmartProApp() {
     var lastGalleryUri by remember { mutableStateOf("") }
 
     var chatInput by remember { mutableStateOf("") }
+    var groupCallInvited by remember { mutableStateOf(false) }
+    var groupCallJoined by remember { mutableStateOf(false) }
+    var groupCallActive by remember { mutableStateOf(false) }
+    var groupCallSeconds by remember { mutableStateOf(0) }
     var menuExpanded by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
 
@@ -461,6 +465,14 @@ fun CaptainSmartProApp() {
                 }
                 override fun onCancelled(error: DatabaseError) {}
             })
+        }
+    }
+
+    LaunchedEffect(groupCallActive) {
+        groupCallSeconds = 0
+        while (groupCallActive) {
+            kotlinx.coroutines.delay(1000L)
+            groupCallSeconds += 1
         }
     }
 
@@ -866,6 +878,82 @@ fun CaptainSmartProApp() {
                 }
 
                 activeScreen == "GROUP" -> {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF1A1E26)),
+                        border = BorderStroke(1.dp, GoldBronze)
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Column {
+                                    Text("Captain Smart Pro Group", color = GoldBright, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                                    Text(
+                                        text = if (groupCallActive) "Group Call Live • ${String.format("%02d:%02d", groupCallSeconds / 60, groupCallSeconds % 60)}" else if (groupCallInvited) "Admin invited all riders to group call" else "Name, Vehicle & Photo visible • Numbers hidden",
+                                        color = if (groupCallActive) Color(0xFF4ADE80) else TextMuted,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                                Icon(Icons.Default.Groups, contentDescription = null, tint = GoldBright)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                if (roleMode == "ADMIN") {
+                                    Button(
+                                        onClick = {
+                                            groupCallInvited = true
+                                            groupCallActive = true
+                                            groupCallJoined = true
+                                            CallForegroundService.start(context, "Captain Smart Pro Group Call", "Admin invited all riders")
+                                            db?.child("captain_smart_pro/group_call")?.setValue(
+                                                mapOf("invited" to true, "active" to true, "updatedAt" to System.currentTimeMillis())
+                                            )
+                                            Toast.makeText(context, "Group call invite sent to all riders", Toast.LENGTH_SHORT).show()
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        colors = ButtonDefaults.buttonColors(containerColor = GoldBright, contentColor = Color.Black)
+                                    ) { Text(if (groupCallActive) "Calling All" else "Invite All", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                } else {
+                                    Button(
+                                        onClick = {
+                                            groupCallJoined = true
+                                            groupCallActive = true
+                                            CallForegroundService.start(context, "Captain Smart Pro Group Call", "Connected as ${currentRider.name}")
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32), contentColor = Color.White)
+                                    ) { Text(if (groupCallJoined) "Joined" else "Join Call", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                }
+                                if (groupCallActive || groupCallJoined) {
+                                    Button(
+                                        onClick = {
+                                            groupCallJoined = false
+                                            groupCallActive = false
+                                            if (roleMode == "ADMIN") {
+                                                groupCallInvited = false
+                                                db?.child("captain_smart_pro/group_call")?.setValue(
+                                                    mapOf("invited" to false, "active" to false, "updatedAt" to System.currentTimeMillis())
+                                                )
+                                            }
+                                            CallForegroundService.stop(context)
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC62828), contentColor = Color.White)
+                                    ) { Text("Disconnect", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                riders.take(6).forEach { r ->
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
+                                        Box(
+                                            modifier = Modifier.size(34.dp).clip(CircleShape).background(GoldBronze),
+                                            contentAlignment = Alignment.Center
+                                        ) { Icon(Icons.Default.Person, contentDescription = null, tint = Color.Black, modifier = Modifier.size(20.dp)) }
+                                        Text(r.name.substringBefore(" "), color = TextLight, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(r.vehicle, color = GoldAccent, fontSize = 8.sp, maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     if (roleMode == "ADMIN") {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                             Text("Only Me (Lock Group Chat)", color = TextLight)
