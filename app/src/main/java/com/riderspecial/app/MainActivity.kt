@@ -37,7 +37,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -100,7 +99,7 @@ data class LiveChatMsg(
     val senderName: String = "Rider",
     val senderPhone: String = "",
     val text: String = "",
-    val mediaType: String = "TEXT", // TEXT, PHOTO, AUDIO
+    val mediaType: String = "TEXT",
     val mediaLabel: String = "",
     val fromAdmin: Boolean = false,
     val timestamp: Long = System.currentTimeMillis(),
@@ -133,19 +132,51 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private fun saveAudioToDeviceGallery(context: Context, tempFile: File): Uri? {
+    if (!tempFile.exists()) return null
+    val displayName = "CSP_Chat_${System.currentTimeMillis()}.m4a"
+    return runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Audio.Media.DISPLAY_NAME, displayName)
+                put(MediaStore.Audio.Media.MIME_TYPE, "audio/mp4")
+                put(MediaStore.Audio.Media.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/CaptainSmartPro")
+                put(MediaStore.Audio.Media.IS_PENDING, 1)
+            }
+            val uri = context.contentResolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
+            if (uri != null) {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    tempFile.inputStream().use { it.copyTo(out) }
+                }
+                values.clear()
+                values.put(MediaStore.Audio.Media.IS_PENDING, 0)
+                context.contentResolver.update(uri, values, null, null)
+            }
+            uri
+        } else {
+            val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "CaptainSmartPro")
+            if (!dir.exists()) dir.mkdirs()
+            val outFile = File(dir, displayName)
+            tempFile.copyTo(outFile, overwrite = true)
+            Uri.fromFile(outFile)
+        }
+    }.getOrNull()
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CaptainSmartProApp() {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("csp_prefs", Context.MODE_PRIVATE) }
     val db = remember { runCatching { FirebaseDatabase.getInstance().reference }.getOrNull() }
+    val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
     val voiceManager = remember { WebRtcVoiceManager(context) }
 
     val deviceId = remember {
         Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID) ?: "UNKNOWN_DEVICE"
     }
+    val networkStatus = rememberNetworkStatus(context)
 
-    // TTS Engine for button ON/OFF feedback
     var tts by remember { mutableStateOf<TextToSpeech?>(null) }
     DisposableEffect(Unit) {
         val engine = TextToSpeech(context) { status ->
@@ -195,13 +226,11 @@ fun CaptainSmartProApp() {
         )
     }
 
-    // Admin Login (Step 1: hidden password, Step 2: new device question only)
     var adminUnlocked by remember { mutableStateOf(false) }
     var adminPinInput by remember { mutableStateOf("") }
     var adminPasswordPassed by remember { mutableStateOf(false) }
     var adminWifeAnswer by remember { mutableStateOf("") }
 
-    // Rider panel switches & inputs
     var autoAcceptOn by remember { mutableStateOf(prefs.getBoolean("auto_accept_on", false)) }
     var parcelModeOn by remember { mutableStateOf(prefs.getBoolean("parcel_on", false)) }
     var openRideMode by remember { mutableStateOf(prefs.getBoolean("open_ride_mode", false)) }
@@ -216,21 +245,18 @@ fun CaptainSmartProApp() {
     var fareFilterOn by remember { mutableStateOf(prefs.getBoolean("fare_filter_on", false)) }
     var minFareInput by remember { mutableStateOf(prefs.getString("min_fare", "5000") ?: "5000") }
 
-    // Onboarding inputs
     var nameInput by remember { mutableStateOf(currentRider.name) }
     var phoneInput by remember { mutableStateOf(currentRider.phone) }
     var vehicleInput by remember { mutableStateOf(currentRider.vehicle) }
     var referrerInput by remember { mutableStateOf("") }
 
-    // Admin controls & dialogs
     var broadcastInput by remember { mutableStateOf("") }
     var selectedRiderForDialog by remember { mutableStateOf<RiderAccount?>(null) }
-    var riderListFilter by remember { mutableStateOf("ALL") } // ALL, ONLINE, OFFLINE
+    var riderListFilter by remember { mutableStateOf("ALL") }
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
 
-    // Live Chat (12h auto-delete for messages, photos & audio)
     var chatInput by remember { mutableStateOf("") }
     var pendingMediaType by remember { mutableStateOf("TEXT") }
     var pendingMediaLabel by remember { mutableStateOf("") }
@@ -256,7 +282,6 @@ fun CaptainSmartProApp() {
 
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
 
-    // Call State
     var callState by remember { mutableStateOf("IDLE") }
     var callSeconds by remember { mutableStateOf(0) }
     var speakerOn by remember { mutableStateOf(true) }
@@ -393,7 +418,6 @@ fun CaptainSmartProApp() {
             )
         }
 
-        // Admin Rider Action Popup Dialog (exact match to screenshot 1000225070.jpg)
         selectedRiderForDialog?.let { r ->
             val daysLeft = ((r.planExpiresAt - System.currentTimeMillis()) / (24L * 3600_000L)).coerceAtLeast(0L)
             AlertDialog(
@@ -505,13 +529,11 @@ fun CaptainSmartProApp() {
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // ======= EXACT SCREENSHOT TOP BAR =======
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    // Left ADMIN Button
                     Surface(
                         color = CardGoldTint,
                         shape = RoundedCornerShape(10.dp),
@@ -532,7 +554,6 @@ fun CaptainSmartProApp() {
                         }
                     }
 
-                    // Center Brand + Rider Info
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
@@ -570,7 +591,6 @@ fun CaptainSmartProApp() {
                         }
                     }
 
-                    // Right side: CALL ON (Admin) or Validity Badge + Three-dot Menu
                     if (roleMode == "ADMIN" && adminUnlocked) {
                         Button(
                             onClick = {
@@ -629,7 +649,6 @@ fun CaptainSmartProApp() {
                                     DropdownMenuItem(leadingIcon = { Icon(Icons.Default.HourglassBottom, null, tint = Color(0xFF4FC3F7)) }, text = { Text("Free Trial Days (${config.trialDays}d)", color = TextWhite) }, onClick = { menuExpanded = false })
                                     DropdownMenuItem(leadingIcon = { Icon(Icons.Default.Edit, null, tint = GoldAccent) }, text = { Text("Edit About Text", color = TextWhite) }, onClick = { menuExpanded = false; showAboutDialog = true })
                                     DropdownMenuItem(leadingIcon = { Icon(Icons.Default.Chat, null, tint = TextWhite) }, text = { Text("Rider Chat & Voice Listen", color = TextWhite) }, onClick = { menuExpanded = false; activeScreen = "LIVE_CHAT" })
-                                    // Note: Rider Gallery Photos (Download) removed as crossed out in red
                                     DropdownMenuItem(leadingIcon = { Icon(Icons.Default.Shield, null, tint = Color(0xFF90CAF9)) }, text = { Text("Block / Unblock Rider", color = TextWhite) }, onClick = { menuExpanded = false; riderListFilter = "ALL"; activeScreen = "RIDER_LIST" })
                                     DropdownMenuItem(leadingIcon = { Icon(Icons.Default.QrCode, null, tint = GoldBright) }, text = { Text("QR Code & Social Links", color = TextWhite) }, onClick = { menuExpanded = false; activeScreen = "HOME" })
                                     DropdownMenuItem(leadingIcon = { Icon(Icons.Default.RestartAlt, null, tint = Color(0xFF4FC3F7)) }, text = { Text("Reset Login (Fresh Account)", color = TextWhite) }, onClick = { menuExpanded = false; riderListFilter = "ALL"; activeScreen = "RIDER_LIST" })
@@ -647,7 +666,6 @@ fun CaptainSmartProApp() {
                     }
                 }
 
-                // Global Admin Notice Banner
                 if (config.pinnedNotice.isNotBlank()) {
                     Card(colors = CardDefaults.cardColors(containerColor = CardGoldTint), border = BorderStroke(1.dp, GoldBright)) {
                         Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -670,9 +688,7 @@ fun CaptainSmartProApp() {
                     }
                 }
 
-                // ======= SCREEN ROUTER =======
                 when {
-                    // ADMIN LOGIN: Step 1 (Password ONLY) -> Step 2 (Wife Name ONLY on New Device)
                     roleMode == "ADMIN" && !adminUnlocked -> {
                         val adminDeviceKey = "admin_device_verified_$deviceId"
                         val isKnownDevice = prefs.getBoolean(adminDeviceKey, false)
@@ -733,7 +749,6 @@ fun CaptainSmartProApp() {
                         }
                     }
 
-                    // FIRST-TIME RIDER ONBOARDING (Name, Mobile, Gallery Photo, Vehicle, Referral)
                     activeScreen == "ONBOARDING" -> {
                         Card(colors = CardDefaults.cardColors(containerColor = CardDark), border = BorderStroke(1.dp, GoldBorder)) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -779,7 +794,6 @@ fun CaptainSmartProApp() {
                         }
                     }
 
-                    // 12h RIDE HISTORY
                     activeScreen == "HISTORY" -> {
                         val fmt = remember { SimpleDateFormat("hh:mm a", Locale.getDefault()) }
                         val cutoff = System.currentTimeMillis() - 12L * 3600_000L
@@ -806,7 +820,6 @@ fun CaptainSmartProApp() {
                         }
                     }
 
-                    // LIVE CHAT (12h Auto-Delete for Text, Photos & Audio Recording)
                     activeScreen == "LIVE_CHAT" -> {
                         Text("Live Chat (Auto-deletes in 12 Hours)", color = GoldBright, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                         liveChats.forEach { m ->
@@ -848,6 +861,7 @@ fun CaptainSmartProApp() {
                                         runCatching { audioRecorder?.stop(); audioRecorder?.release() }
                                         audioRecorder = null
                                         isRecordingAudio = false
+                                        tempAudioFile?.let { saveAudioToDeviceGallery(context, it)?.let { u -> pendingMediaLabel = u.lastPathSegment ?: it.name } }
                                         Toast.makeText(context, "Audio recorded (ready to send)", Toast.LENGTH_SHORT).show()
                                     }
                                 },
@@ -891,7 +905,6 @@ fun CaptainSmartProApp() {
                         }
                     }
 
-                    // AUDIO CALL SCREEN
                     activeScreen == "CALL" -> {
                         Card(colors = CardDefaults.cardColors(containerColor = CardDark), border = BorderStroke(1.dp, GoldBorder)) {
                             Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -919,7 +932,6 @@ fun CaptainSmartProApp() {
                         }
                     }
 
-                    // ADMIN RIDER LIST
                     activeScreen == "RIDER_LIST" -> {
                         val filtered = when (riderListFilter) {
                             "ONLINE" -> riders.filter { it.online }
@@ -944,9 +956,7 @@ fun CaptainSmartProApp() {
                         }
                     }
 
-                    // ======= EXACT RIDER PANEL (matching screenshots 1000225224/225/226) =======
                     roleMode == "RIDER" -> {
-                        // Top Summary Strip
                         Card(colors = CardDefaults.cardColors(containerColor = CardGoldTint), border = BorderStroke(1.5.dp, GoldBorder)) {
                             Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Text("Rides Accepted: ${currentRider.totalAllTimeRides}", color = TextWhite, fontWeight = FontWeight.Bold, fontSize = 12.sp)
@@ -955,7 +965,6 @@ fun CaptainSmartProApp() {
                             }
                         }
 
-                        // Dual Big Cards
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             Card(colors = CardDefaults.cardColors(containerColor = CardGoldTint), border = BorderStroke(1.5.dp, GoldBorder), modifier = Modifier.weight(1f)) {
                                 Column(Modifier.fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -973,7 +982,6 @@ fun CaptainSmartProApp() {
                             }
                         }
 
-                        // Permission Shortcuts Card
                         Card(colors = CardDefaults.cardColors(containerColor = CardDark), border = BorderStroke(1.5.dp, GoldBorder)) {
                             Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("Acc: Check  |  Ov: ON  |  No Limit  |  $networkStatus", color = GoldBright, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
@@ -991,7 +999,6 @@ fun CaptainSmartProApp() {
                             }
                         }
 
-                        // Rapido Auto Accept Card
                         Card(colors = CardDefaults.cardColors(containerColor = CardDark), border = BorderStroke(1.5.dp, GoldBorder)) {
                             Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                                 Column(Modifier.weight(1f)) {
@@ -1013,7 +1020,6 @@ fun CaptainSmartProApp() {
                             }
                         }
 
-                        // Share Live Location & Parcel Mode
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             OutlinedButton(
                                 onClick = {
@@ -1036,7 +1042,6 @@ fun CaptainSmartProApp() {
                             ) { Text(if (parcelModeOn) "📦 PARCEL: ON" else "📦 PARCEL: OFF", color = TextWhite, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
                         }
 
-                        // Rider Ride Rules (On/Off Per Filter) — AI Help REMOVED as requested
                         Card(colors = CardDefaults.cardColors(containerColor = CardDark), border = BorderStroke(1.5.dp, GoldBorder)) {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("Rider Ride Rules (On/Off Per Filter)", color = TextWhite, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
@@ -1056,22 +1061,17 @@ fun CaptainSmartProApp() {
                                     modifier = Modifier.fillMaxWidth()
                                 ) { Text(if (openRideMode) "⚡ OPEN RIDE MODE: ON" else "⚡ OPEN RIDE MODE", fontWeight = FontWeight.Bold) }
 
-                                // Pickup (Km)
                                 RuleFilterRow("Pickup (Km)", pickupKmInput, { pickupKmInput = it }, pickupFilterOn) {
                                     pickupFilterOn = it; speak(if (it) "Pickup filter on" else "Pickup filter off")
                                 }
-                                // Drop / Trip (Km)
                                 RuleFilterRow("Drop / Trip (Km)", dropKmInput, { dropKmInput = it }, dropFilterOn) {
                                     dropFilterOn = it; speak(if (it) "Drop filter on" else "Drop filter off")
                                 }
-                                // Min Fare (₹)
                                 RuleFilterRow("Min Fare (₹)", minFareInput, { minFareInput = it }, fareFilterOn) {
                                     fareFilterOn = it; speak(if (it) "Minimum fare filter on" else "Minimum fare filter off")
                                 }
 
-                                // Only Rapido
                                 ToggleRuleRow("⚡ Only Rapido", onlyRapidoOn) { onlyRapidoOn = it; speak(if (it) "Only Rapido on" else "Only Rapido off") }
-                                // Play Sound / TTS
                                 ToggleRuleRow("🔊 Play Sound / TTS", playSoundTts) { playSoundTts = it; if (it) speak("Sound on") }
 
                                 Button(
@@ -1097,11 +1097,9 @@ fun CaptainSmartProApp() {
                             }
                         }
 
-                        // Social Links
                         SocialLinksCard(config, openUrl)
                     }
 
-                    // ======= EXACT ADMIN PANEL (matching screenshot 1000225223.png) =======
                     else -> {
                         val onlineCount = riders.count { it.online }
                         val offlineCount = (riders.size - onlineCount).coerceAtLeast(0)
@@ -1275,5 +1273,17 @@ private fun SocialLinksCard(config: AppConfig, openUrl: (String) -> Unit) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun rememberNetworkStatus(context: Context): String {
+    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    val caps = cm?.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+    return when {
+        caps == null -> "Offline"
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Mobile Data"
+        else -> "Online"
     }
 }
