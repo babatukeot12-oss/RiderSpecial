@@ -13,13 +13,61 @@ import androidx.core.app.NotificationCompat
 
 class CallForegroundService : Service() {
 
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            else -> {
+                val title = intent?.getStringExtra(EXTRA_TITLE) ?: "Captain Smart Pro Call"
+                val text = intent?.getStringExtra(EXTRA_TEXT) ?: "Background call & alerts active"
+                startForeground(NOTIF_ID, buildNotification(title, text))
+                return START_STICKY
+            }
+        }
+    }
+
+    private fun buildNotification(title: String, text: String): Notification {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "Captain Smart Pro Background Call",
+                NotificationManager.IMPORTANCE_LOW
+            )
+            nm.createNotificationChannel(channel)
+        }
+
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            0,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setSmallIcon(android.R.drawable.ic_menu_call)
+            .setContentIntent(pendingIntent)
+            .setOngoing(true)
+            .build()
+    }
+
     companion object {
-        const val CHANNEL_ID = "csp_voice_call_channel"
-        const val NOTIFICATION_ID = 1001
-        const val ACTION_START = "ACTION_START_CALL"
-        const val ACTION_STOP = "ACTION_STOP_CALL"
-        const val EXTRA_TITLE = "EXTRA_TITLE"
-        const val EXTRA_TEXT = "EXTRA_TEXT"
+        private const val CHANNEL_ID = "csp_call_channel"
+        private const val NOTIF_ID = 7001
+        private const val ACTION_START = "com.riderspecial.app.action.START_CALL"
+        private const val ACTION_STOP = "com.riderspecial.app.action.STOP_CALL"
+        private const val EXTRA_TITLE = "extra_title"
+        private const val EXTRA_TEXT = "extra_text"
 
         fun start(context: Context, title: String, text: String) {
             val intent = Intent(context, CallForegroundService::class.java).apply {
@@ -39,64 +87,6 @@ class CallForegroundService : Service() {
                 action = ACTION_STOP
             }
             context.startService(intent)
-        }
-    }
-
-    override fun onCreate() {
-        super.onCreate()
-        createNotificationChannel()
-    }
-
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_STOP -> {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-                return START_NOT_STICKY
-            }
-            else -> {
-                val title = intent?.getStringExtra(EXTRA_TITLE) ?: "Captain Smart Pro Call"
-                val text = intent?.getStringExtra(EXTRA_TEXT) ?: "Voice call active in background"
-                startForeground(NOTIFICATION_ID, buildNotification(title, text))
-            }
-        }
-        return START_STICKY
-    }
-
-    override fun onBind(intent: Intent?): IBinder? = null
-
-    private fun buildNotification(title: String, text: String): Notification {
-        val openIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val pendingIntent = PendingIntent.getActivity(
-            this,
-            0,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setSmallIcon(android.R.drawable.ic_menu_call)
-            .setOngoing(true)
-            .setContentIntent(pendingIntent)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .build()
-    }
-
-    private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "Voice Call Service",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Keeps Rider-Admin audio call running in the background"
-            }
-            val manager = getSystemService(NotificationManager::class.java)
-            manager?.createNotificationChannel(channel)
         }
     }
 }
