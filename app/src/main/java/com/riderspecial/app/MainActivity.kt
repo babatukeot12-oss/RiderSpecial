@@ -117,7 +117,7 @@ data class AppConfig(
     val autoAcceptEnabled: Boolean = true,
     val parcelModeDefault: Boolean = false,
     val openRideMode: Boolean = false,
-    val aiHelpEnabled: Boolean = false,
+    val aiHelpEnabled: Boolean = true,
     val pickupFilterEnabled: Boolean = false,
     val pickupKm: Double = 1.0,
     val dropFilterEnabled: Boolean = false,
@@ -194,7 +194,8 @@ fun CaptainSmartProApp() {
     }
 
     var roleMode by remember { mutableStateOf("RIDER") }
-    var activeScreen by remember { mutableStateOf("HOME") }
+    val riderSetupDone = remember { prefs.getBoolean("rider_setup_done", false) }
+    var activeScreen by remember { mutableStateOf(if (riderSetupDone) "HOME" else "ONBOARDING") }
 
     var config by remember { mutableStateOf(AppConfig()) }
     var riders by remember { mutableStateOf<List<RiderAccount>>(emptyList()) }
@@ -214,8 +215,6 @@ fun CaptainSmartProApp() {
         )
     }
 
-    var newDeviceVerified by remember { mutableStateOf(prefs.getBoolean("device_verified", false)) }
-    var wifeAnswerInput by remember { mutableStateOf("") }
     var adminUnlocked by remember { mutableStateOf(false) }
     var adminPinInput by remember { mutableStateOf("") }
     var failedAttempts by remember { mutableStateOf(prefs.getInt("failed_pin_count", 0)) }
@@ -252,14 +251,20 @@ fun CaptainSmartProApp() {
     var lastGalleryUri by remember { mutableStateOf("") }
 
     var chatInput by remember { mutableStateOf("") }
-    var groupCallInvited by remember { mutableStateOf(false) }
-    var groupCallJoined by remember { mutableStateOf(false) }
-    var groupCallActive by remember { mutableStateOf(false) }
-    var groupCallSeconds by remember { mutableStateOf(0) }
     var menuExpanded by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
 
     var paymentProofLabel by remember { mutableStateOf("") }
+    var profilePhotoUri by remember { mutableStateOf(prefs.getString("rider_photo_uri", "") ?: "") }
+    val galleryPhotoLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            profilePhotoUri = uri.toString()
+            prefs.edit().putString("rider_photo_uri", profilePhotoUri).apply()
+            Toast.makeText(context, "Profile photo selected", Toast.LENGTH_SHORT).show()
+        }
+    }
     val paymentProofLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
@@ -468,14 +473,6 @@ fun CaptainSmartProApp() {
         }
     }
 
-    LaunchedEffect(groupCallActive) {
-        groupCallSeconds = 0
-        while (groupCallActive) {
-            kotlinx.coroutines.delay(1000L)
-            groupCallSeconds += 1
-        }
-    }
-
     LaunchedEffect(callState) {
         callSeconds = 0
         while (callState == "CONNECTED") {
@@ -508,44 +505,6 @@ fun CaptainSmartProApp() {
 
     val validityDaysLeft = ((currentRider.planExpiresAt - System.currentTimeMillis()) / (24L * 3600_000L))
         .coerceAtLeast(0L)
-
-    if (!newDeviceVerified) {
-        Scaffold(containerColor = BgDark) { pad ->
-            Column(
-                modifier = Modifier.fillMaxSize().padding(pad).padding(24.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Icon(Icons.Default.VerifiedUser, null, tint = GoldBright, modifier = Modifier.size(48.dp))
-                Spacer(Modifier.height(12.dp))
-                Text("New Device Verification", color = GoldBright, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(8.dp))
-                Text("What is your wife name?", color = TextLight, fontSize = 15.sp)
-                Spacer(Modifier.height(12.dp))
-                OutlinedTextField(
-                    value = wifeAnswerInput,
-                    onValueChange = { wifeAnswerInput = it },
-                    label = { Text("Enter answer") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(12.dp))
-                Button(
-                    onClick = {
-                        if (wifeAnswerInput.trim().equals("Babita Gowala cute", ignoreCase = true)) {
-                            newDeviceVerified = true
-                            prefs.edit().putBoolean("device_verified", true).apply()
-                        } else {
-                            Toast.makeText(context, "Incorrect answer", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = GoldBright, contentColor = Color.Black)
-                ) { Text("Verify & Open") }
-            }
-        }
-        return
-    }
 
     if (showLanguageDialog) {
         AlertDialog(
@@ -707,10 +666,15 @@ fun CaptainSmartProApp() {
             when {
                 roleMode == "ADMIN" && !adminUnlocked -> {
                     val now = System.currentTimeMillis()
+                    val adminDeviceKey = "admin_device_verified_$deviceId"
+                    val isAdminDeviceKnown = prefs.getBoolean(adminDeviceKey, false)
+                    var adminPasswordPassed by remember { mutableStateOf(false) }
+                    var adminWifeAnswer by remember { mutableStateOf("") }
+
                     if (lockoutUntil > now) {
                         Text("Locked for 1 hour due to 7 failed attempts.", color = Color(0xFFFF5252))
-                    } else {
-                        Card(colors = CardDefaults.cardColors(containerColor = CardDark)) {
+                    } else if (!adminPasswordPassed) {
+                        Card(colors = CardDefaults.cardColors(containerColor = CardDark), border = BorderStroke(1.dp, GoldBronze)) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text("Admin Login", color = GoldBright, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                                 OutlinedTextField(
@@ -721,27 +685,68 @@ fun CaptainSmartProApp() {
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth()
                                 )
-                                Button(
-                                    onClick = {
-                                        if (adminPinInput.trim().equals("cute1990", ignoreCase = true)) {
-                                            adminUnlocked = true
-                                            failedAttempts = 0
-                                            prefs.edit().putInt("failed_pin_count", 0).apply()
-                                            adminPinInput = ""
-                                        } else {
-                                            failedAttempts += 1
-                                            prefs.edit().putInt("failed_pin_count", failedAttempts).apply()
-                                            if (failedAttempts >= 7) {
-                                                lockoutUntil = System.currentTimeMillis() + 3600_000L
-                                                prefs.edit().putLong("lockout_until", lockoutUntil).apply()
-                                                Toast.makeText(context, "Account locked for 1 hour", Toast.LENGTH_SHORT).show()
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = {
+                                            if (adminPinInput.trim() == "dinakeot1990") {
+                                                failedAttempts = 0
+                                                prefs.edit().putInt("failed_pin_count", 0).apply()
+                                                adminPinInput = ""
+                                                if (isAdminDeviceKnown) {
+                                                    adminUnlocked = true
+                                                } else {
+                                                    adminPasswordPassed = true
+                                                }
                                             } else {
-                                                Toast.makeText(context, "Invalid password ($failedAttempts/7)", Toast.LENGTH_SHORT).show()
+                                                failedAttempts += 1
+                                                prefs.edit().putInt("failed_pin_count", failedAttempts).apply()
+                                                if (failedAttempts >= 7) {
+                                                    lockoutUntil = System.currentTimeMillis() + 3600_000L
+                                                    prefs.edit().putLong("lockout_until", lockoutUntil).apply()
+                                                    Toast.makeText(context, "Account locked for 1 hour", Toast.LENGTH_SHORT).show()
+                                                } else {
+                                                    Toast.makeText(context, "Invalid password ($failedAttempts/7)", Toast.LENGTH_SHORT).show()
+                                                }
                                             }
-                                        }
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = GoldBright, contentColor = Color.Black)
-                                ) { Text("Unlock Admin") }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = GoldBright, contentColor = Color.Black)
+                                    ) { Text("Continue") }
+                                    OutlinedButton(onClick = { roleMode = "RIDER"; activeScreen = "HOME" }) {
+                                        Text("Back", color = GoldBright)
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Card(colors = CardDefaults.cardColors(containerColor = CardDark), border = BorderStroke(1.dp, GoldBronze)) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("New Device Verification", color = GoldBright, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                                Text("What is your wife name?", color = TextLight, fontSize = 14.sp)
+                                OutlinedTextField(
+                                    value = adminWifeAnswer,
+                                    onValueChange = { adminWifeAnswer = it },
+                                    label = { Text("Enter answer") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = {
+                                            if (adminWifeAnswer.trim().equals("Bobita Gowala Keot", ignoreCase = true)) {
+                                                prefs.edit().putBoolean(adminDeviceKey, true).apply()
+                                                adminWifeAnswer = ""
+                                                adminPasswordPassed = false
+                                                adminUnlocked = true
+                                            } else {
+                                                Toast.makeText(context, "Incorrect answer", Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = GoldBright, contentColor = Color.Black)
+                                    ) { Text("Verify & Open Admin") }
+                                    OutlinedButton(onClick = { adminPasswordPassed = false; adminWifeAnswer = "" }) {
+                                        Text("Back", color = GoldBright)
+                                    }
+                                }
                             }
                         }
                     }
@@ -755,7 +760,7 @@ fun CaptainSmartProApp() {
                             OutlinedTextField(value = phoneInput, onValueChange = { phoneInput = it }, label = { Text("Mobile Number") }, modifier = Modifier.fillMaxWidth())
                             OutlinedTextField(value = referrerPhoneInput, onValueChange = { referrerPhoneInput = it }, label = { Text("Referrer Mobile (Optional)") }, modifier = Modifier.fillMaxWidth())
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                listOf("Bike", "Scooty", "EV Bike", "Auto").forEach { v ->
+                                listOf("Bike", "Scooty", "EV Scooty", "Auto", "E-Rickshaw", "Cab").forEach { v ->
                                     FilterChip(selected = vehicleInput == v, onClick = { vehicleInput = v }, label = { Text(v, fontSize = 11.sp) })
                                 }
                             }
@@ -776,6 +781,7 @@ fun CaptainSmartProApp() {
                                     .putLong("plan_expires_at", updated.planExpiresAt)
                                     .apply()
                                 db?.child("captain_smart_pro/riders/${updated.phone.ifBlank { deviceId }}")?.setValue(updated)
+                                prefs.edit().putBoolean("rider_setup_done", true).apply()
                                 activeScreen = "HOME"
                                 Toast.makeText(context, "Profile saved", Toast.LENGTH_SHORT).show()
                             }, colors = ButtonDefaults.buttonColors(containerColor = GoldBright, contentColor = Color.Black)) {
@@ -878,82 +884,6 @@ fun CaptainSmartProApp() {
                 }
 
                 activeScreen == "GROUP" -> {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFF1A1E26)),
-                        border = BorderStroke(1.dp, GoldBronze)
-                    ) {
-                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Column {
-                                    Text("Captain Smart Pro Group", color = GoldBright, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-                                    Text(
-                                        text = if (groupCallActive) "Group Call Live • ${String.format("%02d:%02d", groupCallSeconds / 60, groupCallSeconds % 60)}" else if (groupCallInvited) "Admin invited all riders to group call" else "Name, Vehicle & Photo visible • Numbers hidden",
-                                        color = if (groupCallActive) Color(0xFF4ADE80) else TextMuted,
-                                        fontSize = 11.sp
-                                    )
-                                }
-                                Icon(Icons.Default.Groups, contentDescription = null, tint = GoldBright)
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                if (roleMode == "ADMIN") {
-                                    Button(
-                                        onClick = {
-                                            groupCallInvited = true
-                                            groupCallActive = true
-                                            groupCallJoined = true
-                                            CallForegroundService.start(context, "Captain Smart Pro Group Call", "Admin invited all riders")
-                                            db?.child("captain_smart_pro/group_call")?.setValue(
-                                                mapOf("invited" to true, "active" to true, "updatedAt" to System.currentTimeMillis())
-                                            )
-                                            Toast.makeText(context, "Group call invite sent to all riders", Toast.LENGTH_SHORT).show()
-                                        },
-                                        modifier = Modifier.weight(1f),
-                                        colors = ButtonDefaults.buttonColors(containerColor = GoldBright, contentColor = Color.Black)
-                                    ) { Text(if (groupCallActive) "Calling All" else "Invite All", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-                                } else {
-                                    Button(
-                                        onClick = {
-                                            groupCallJoined = true
-                                            groupCallActive = true
-                                            CallForegroundService.start(context, "Captain Smart Pro Group Call", "Connected as ${currentRider.name}")
-                                        },
-                                        modifier = Modifier.weight(1f),
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32), contentColor = Color.White)
-                                    ) { Text(if (groupCallJoined) "Joined" else "Join Call", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-                                }
-                                if (groupCallActive || groupCallJoined) {
-                                    Button(
-                                        onClick = {
-                                            groupCallJoined = false
-                                            groupCallActive = false
-                                            if (roleMode == "ADMIN") {
-                                                groupCallInvited = false
-                                                db?.child("captain_smart_pro/group_call")?.setValue(
-                                                    mapOf("invited" to false, "active" to false, "updatedAt" to System.currentTimeMillis())
-                                                )
-                                            }
-                                            CallForegroundService.stop(context)
-                                        },
-                                        modifier = Modifier.weight(1f),
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC62828), contentColor = Color.White)
-                                    ) { Text("Disconnect", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-                                }
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                riders.take(6).forEach { r ->
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
-                                        Box(
-                                            modifier = Modifier.size(34.dp).clip(CircleShape).background(GoldBronze),
-                                            contentAlignment = Alignment.Center
-                                        ) { Icon(Icons.Default.Person, contentDescription = null, tint = Color.Black, modifier = Modifier.size(20.dp)) }
-                                        Text(r.name.substringBefore(" "), color = TextLight, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(r.vehicle, color = GoldAccent, fontSize = 8.sp, maxLines = 1)
-                                    }
-                                }
-                            }
-                        }
-                    }
-
                     if (roleMode == "ADMIN") {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                             Text("Only Me (Lock Group Chat)", color = TextLight)
@@ -1095,6 +1025,32 @@ fun CaptainSmartProApp() {
                 }
 
                 roleMode == "RIDER" -> {
+                    Card(colors = CardDefaults.cardColors(containerColor = CardDark), border = BorderStroke(1.dp, GoldBronze)) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Box(
+                                    modifier = Modifier.size(54.dp).clip(CircleShape).background(GoldBronze)
+                                        .clickable { galleryPhotoLauncher.launch("image/*") },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.AddAPhoto, contentDescription = "Gallery Photo", tint = Color.Black)
+                                }
+                                Column(Modifier.weight(1f)) {
+                                    Text(currentRider.name, color = GoldBright, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                    Text("${currentRider.phone} • ${currentRider.vehicle}", color = TextLight, fontSize = 12.sp)
+                                    Text(
+                                        if (profilePhotoUri.isNotBlank()) "Gallery Photo Set" else "Tap photo to pick from gallery",
+                                        color = if (profilePhotoUri.isNotBlank()) Color(0xFF4ADE80) else TextMuted,
+                                        fontSize = 10.sp
+                                    )
+                                }
+                                OutlinedButton(onClick = { activeScreen = "ONBOARDING" }) {
+                                    Text("Edit ID", color = GoldBright, fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = { engineActive = true }, modifier = Modifier.weight(1f)) { Text("Activate Engine", fontSize = 11.sp) }
                         OutlinedButton(onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }, modifier = Modifier.weight(1f)) { Text("Accessibility", color = GoldBright, fontSize = 11.sp) }
