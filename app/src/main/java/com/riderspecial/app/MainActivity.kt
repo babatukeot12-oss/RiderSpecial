@@ -115,14 +115,14 @@ data class RideRecord(
 
 data class ChatItem(
     val id: String = "",
-    val channel: String = "GROUP", // GROUP (24h) or DIRECT (12h)
+    val channel: String = "GROUP",
     val senderName: String = "Rider",
     val senderPhone: String = "",
     val senderVehicle: String = "Bike",
     val senderPhotoUri: String = "",
     val text: String = "",
     val translatedText: String = "",
-    val mediaType: String = "TEXT", // TEXT, PHOTO, VIDEO, AUDIO
+    val mediaType: String = "TEXT",
     val mediaLabel: String = "",
     val fromAdmin: Boolean = false,
     val downloadable: Boolean = true,
@@ -353,7 +353,6 @@ fun CaptainSmartProApp(
         )
     }
 
-    // Admin Security: Password -> New Device Wife Name -> 7 wrong = 1h suspension
     var adminUnlocked by remember { mutableStateOf(false) }
     var adminPasswordPassed by remember { mutableStateOf(false) }
     var adminPinInput by remember { mutableStateOf("") }
@@ -361,7 +360,6 @@ fun CaptainSmartProApp(
     var failedAttempts by remember { mutableStateOf(prefs.getInt("failed_pin_count", 0)) }
     var suspendedUntil by remember { mutableStateOf(prefs.getLong("suspended_until", 0L)) }
 
-    // Rider Rules
     var autoAcceptOn by remember { mutableStateOf(prefs.getBoolean("auto_accept_on", false)) }
     var parcelModeOn by remember { mutableStateOf(prefs.getBoolean("parcel_on", false)) }
     var openRideMode by remember { mutableStateOf(prefs.getBoolean("open_ride_mode", false)) }
@@ -374,13 +372,11 @@ fun CaptainSmartProApp(
     var minFareFilterOn by remember { mutableStateOf(prefs.getBoolean("min_fare_filter_on", true)) }
     var minFareInput by remember { mutableStateOf(prefs.getString("min_fare", "100") ?: "100") }
 
-    // Onboarding
     var nameInput by remember { mutableStateOf(currentRider.name) }
     var phoneInput by remember { mutableStateOf(currentRider.phone) }
     var vehicleInput by remember { mutableStateOf(currentRider.vehicle) }
     var referrerInput by remember { mutableStateOf("") }
 
-    // Admin Controls (Permanent Notice - no 30m auto-delete)
     var noticeInput by remember { mutableStateOf("") }
     var plan1MInput by remember { mutableStateOf("49") }
     var discount1MInput by remember { mutableStateOf("0") }
@@ -393,7 +389,6 @@ fun CaptainSmartProApp(
     var upiInput by remember { mutableStateOf("captain.smart@upi") }
     var aboutInput by remember { mutableStateOf(config.aboutText) }
 
-    // Dialogs & Navigation
     var selectedRiderForDialog by remember { mutableStateOf<RiderAccount?>(null) }
     var selectedChatRiderKey by remember { mutableStateOf(initialRiderKey.orEmpty()) }
     var riderListFilter by remember { mutableStateOf("ALL") }
@@ -405,16 +400,13 @@ fun CaptainSmartProApp(
     var showAdminTrialDialog by remember { mutableStateOf(false) }
     var showAdminAboutDialog by remember { mutableStateOf(false) }
 
-    // Chat Media (Photo, Video upload, Audio recording)
     var chatInput by remember { mutableStateOf("") }
     var pendingMediaType by remember { mutableStateOf("TEXT") }
     var pendingMediaLabel by remember { mutableStateOf("") }
-    var pendingMediaUri by remember { mutableStateOf("") }
     var isRecordingMedia by remember { mutableStateOf(false) }
     var mediaRecorder by remember { mutableStateOf<MediaRecorder?>(null) }
     var tempMediaFile by remember { mutableStateOf<File?>(null) }
 
-    // Call State: IDLE -> RINGING -> CONNECTED -> ENDED (per-rider room)
     var activeCallRoomId by remember { mutableStateOf(riderKeyOf(currentRider.phone, deviceId)) }
     var callState by remember { mutableStateOf("IDLE") }
     var callCallerRole by remember { mutableStateOf("RIDER") }
@@ -454,7 +446,6 @@ fun CaptainSmartProApp(
             val mime = context.contentResolver.getType(uri) ?: ""
             pendingMediaType = if (mime.startsWith("video")) "VIDEO" else "PHOTO"
             pendingMediaLabel = uri.lastPathSegment ?: "media"
-            pendingMediaUri = uri.toString()
             Toast.makeText(context, "$pendingMediaType selected", Toast.LENGTH_SHORT).show()
         }
     }
@@ -463,14 +454,14 @@ fun CaptainSmartProApp(
 
     fun cleanupExpiredRidesAndChatsOnly() {
         val now = System.currentTimeMillis()
-        rides = rides.filter { !PlatformRuleEngine.isRideHistoryExpired12h(it.timestamp, now) }
+        rides = rides.filter { !PlatformRuleEngine.isExpiredByHours(it.timestamp, 12, now) }
         chats = chats.filter { it.expiresAt > now }
 
         db?.child("captain_smart_pro/rides_12h")?.limitToLast(250)?.addListenerForSingleValueEvent(object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
                 snapshot.children.forEach { child ->
                     val ts = child.child("timestamp").getValue(Long::class.java) ?: 0L
-                    if (PlatformRuleEngine.isRideHistoryExpired12h(ts, now)) child.ref.removeValue()
+                    if (PlatformRuleEngine.isExpiredByHours(ts, 12, now)) child.ref.removeValue()
                 }
             }
             override fun onCancelled(error: DatabaseError) {}
@@ -536,7 +527,6 @@ fun CaptainSmartProApp(
         activeScreen = "CALL"
     }
 
-    // Listen ONLY for verified original accepted rides from Accessibility Service
     val originalRideReceiver = remember {
         object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
@@ -544,7 +534,7 @@ fun CaptainSmartProApp(
                 val verified = intent.getBooleanExtra("verified_original", false)
                 val platform = intent.getStringExtra("platform") ?: "Rapido"
                 val fare = intent.getIntExtra("fare", 0).coerceAtLeast(0)
-                if (!PlatformRuleEngine.isValidOriginalRide(fare, platform, verified)) return
+                if (!verified || !PlatformRuleEngine.isRapidoPlatform(platform)) return
 
                 val now = System.currentTimeMillis()
                 val rec = RideRecord(
@@ -559,7 +549,7 @@ fun CaptainSmartProApp(
                     retryAttempts = intent.getIntExtra("retry_attempts", 1),
                     timestamp = now
                 )
-                rides = (listOf(rec) + rides).filter { !PlatformRuleEngine.isRideHistoryExpired12h(it.timestamp, now) }
+                rides = (listOf(rec) + rides).filter { !PlatformRuleEngine.isExpiredByHours(it.timestamp, 12, now) }
                 currentRider = currentRider.copy(
                     todayRides = currentRider.todayRides + 1,
                     todayEarnings = currentRider.todayEarnings + fare,
@@ -650,7 +640,7 @@ fun CaptainSmartProApp(
             override fun onDataChange(snapshot: DataSnapshot) {
                 val now = System.currentTimeMillis()
                 rides = snapshot.children.mapNotNull { it.getValue(RideRecord::class.java) }
-                    .filter { !PlatformRuleEngine.isRideHistoryExpired12h(it.timestamp, now) }
+                    .filter { !PlatformRuleEngine.isExpiredByHours(it.timestamp, 12, now) }
                     .sortedByDescending { it.timestamp }
             }
             override fun onCancelled(error: DatabaseError) {}
@@ -724,7 +714,8 @@ fun CaptainSmartProApp(
         }
     }
 
-    val badgeValidity = PlatformRuleEngine.formatValidityRemaining(currentRider.planExpiresAt)
+    val remHours = ((currentRider.planExpiresAt - System.currentTimeMillis()) / 3600_000L).coerceAtLeast(0L)
+    val badgeValidity = "${remHours / 24L}d ${remHours % 24L}h"
 
     val darkGoldScheme = darkColorScheme(
         primary = GoldBright,
@@ -973,7 +964,6 @@ fun CaptainSmartProApp(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Active Call Mini-Bar (lets user browse home/other screens during a call)
                 if (callState == "CONNECTED" && activeScreen != "CALL") {
                     Card(
                         colors = CardDefaults.cardColors(containerColor = Color(0xFF102A18)),
@@ -993,7 +983,6 @@ fun CaptainSmartProApp(
                     }
                 }
 
-                // TOP HEADER
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1105,7 +1094,6 @@ fun CaptainSmartProApp(
                     }
                 }
 
-                // Permanent Admin Notice (never auto-deleted unless Admin removes it)
                 if (config.pinnedNotice.isNotBlank()) {
                     Card(colors = CardDefaults.cardColors(containerColor = CardGoldTint), border = BorderStroke(1.dp, GoldBright)) {
                         Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -1223,7 +1211,7 @@ fun CaptainSmartProApp(
                     }
 
                     activeScreen == "PLANS" -> {
-                        val quotes = PlatformRuleEngine.buildPlanQuotes(
+                        val quotes: List<PlanQuote> = PlatformRuleEngine.buildPlanQuotes(
                             AdminSyncRules(
                                 upiId = config.upiId,
                                 price1M = config.price1M, discount1M = config.discount1M,
@@ -1233,7 +1221,7 @@ fun CaptainSmartProApp(
                             )
                         )
                         Text("Subscription Plans • Trial: ${config.trialDays}d • Validity: $badgeValidity", color = GoldBright, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                        quotes.forEach { q ->
+                        for (q in quotes) {
                             Card(colors = CardDefaults.cardColors(containerColor = CardGoldTint), border = BorderStroke(1.5.dp, GoldBright)) {
                                 Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Column {
@@ -1246,8 +1234,8 @@ fun CaptainSmartProApp(
                         }
                     }
 
-                    // CAPTAIN SMART GROUP (24h auto-delete, NO phone shown, Photo/Avatar + Vehicle icon, Only Me lock, Optional Call Join)
                     activeScreen == "GROUP_24H" -> {
+                        val now = System.currentTimeMillis()
                         val visibleRiders = if (roleMode == "ADMIN") riders else riders.filter { it.online }
                         Card(colors = CardDefaults.cardColors(containerColor = CardGoldTint), border = BorderStroke(1.dp, GoldBorder)) {
                             Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1295,7 +1283,7 @@ fun CaptainSmartProApp(
                             }
                         }
 
-                        chats.filter { it.channel == "GROUP" && !PlatformRuleEngine.isGroupChatExpired24h(it.timestamp) }.forEach { m ->
+                        chats.filter { it.channel == "GROUP" && !PlatformRuleEngine.isExpiredByHours(it.timestamp, 24, now) }.forEach { m ->
                             Card(colors = CardDefaults.cardColors(containerColor = CardDark), border = BorderStroke(1.dp, GoldBorder)) {
                                 Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Box(Modifier.size(34.dp).clip(CircleShape).background(CardGoldTint).border(1.dp, GoldBright, CircleShape), contentAlignment = Alignment.Center) {
@@ -1333,13 +1321,13 @@ fun CaptainSmartProApp(
                                     } else {
                                         runCatching { mediaRecorder?.stop(); mediaRecorder?.release() }
                                         mediaRecorder = null; isRecordingMedia = false
-                                        tempMediaFile?.let { saveMediaToGallery(context, it, "audio/mp4", "CSP_GroupAudio")?.let { u -> pendingMediaLabel = u.lastPathSegment ?: it.name; pendingMediaUri = u.toString() } }
+                                        tempMediaFile?.let { saveMediaToGallery(context, it, "audio/mp4", "CSP_GroupAudio")?.let { u -> pendingMediaLabel = u.lastPathSegment ?: it.name } }
                                     }
                                 },
                                 onSend = { item ->
                                     chats = chats + item
                                     db?.child("captain_smart_pro/chats/${item.id}")?.setValue(item)
-                                    chatInput = ""; pendingMediaType = "TEXT"; pendingMediaLabel = ""; pendingMediaUri = ""
+                                    chatInput = ""; pendingMediaType = "TEXT"; pendingMediaLabel = ""
                                 }
                             )
                         } else {
@@ -1348,8 +1336,9 @@ fun CaptainSmartProApp(
                     }
 
                     activeScreen == "DIRECT_CHAT" -> {
+                        val now = System.currentTimeMillis()
                         Text("Live Chat (12h Auto-Delete • Tap Rider to Open Account)", color = GoldBright, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        chats.filter { it.channel == "DIRECT" && !PlatformRuleEngine.isDirectChatExpired12h(it.timestamp) }.forEach { m ->
+                        chats.filter { it.channel == "DIRECT" && !PlatformRuleEngine.isExpiredByHours(it.timestamp, 12, now) }.forEach { m ->
                             Card(
                                 colors = CardDefaults.cardColors(containerColor = if (m.fromAdmin) CardGoldTint else CardDark),
                                 border = BorderStroke(1.dp, GoldBorder),
@@ -1398,7 +1387,7 @@ fun CaptainSmartProApp(
                                 } else {
                                     runCatching { mediaRecorder?.stop(); mediaRecorder?.release() }
                                     mediaRecorder = null; isRecordingMedia = false
-                                    tempMediaFile?.let { saveMediaToGallery(context, it, "audio/mp4", "CSP_ChatAudio")?.let { u -> pendingMediaLabel = u.lastPathSegment ?: it.name; pendingMediaUri = u.toString() } }
+                                    tempMediaFile?.let { saveMediaToGallery(context, it, "audio/mp4", "CSP_ChatAudio")?.let { u -> pendingMediaLabel = u.lastPathSegment ?: it.name } }
                                 }
                             },
                             onSend = { item ->
@@ -1414,14 +1403,15 @@ fun CaptainSmartProApp(
                                         targetRiderKey = riderKeyOf(item.senderPhone, "")
                                     )
                                 }
-                                chatInput = ""; pendingMediaType = "TEXT"; pendingMediaLabel = ""; pendingMediaUri = ""
+                                chatInput = ""; pendingMediaType = "TEXT"; pendingMediaLabel = ""
                             }
                         )
                     }
 
                     activeScreen == "HISTORY" -> {
+                        val now = System.currentTimeMillis()
                         val fmt = remember { SimpleDateFormat("hh:mm a", Locale.getDefault()) }
-                        val list = rides.filter { !PlatformRuleEngine.isRideHistoryExpired12h(it.timestamp) }
+                        val list = rides.filter { !PlatformRuleEngine.isExpiredByHours(it.timestamp, 12, now) }
                         Text("12h Ride History (${list.size})", color = GoldBright, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                         list.forEach { r ->
                             Card(colors = CardDefaults.cardColors(containerColor = CardGoldTint), border = BorderStroke(1.5.dp, GoldBorder)) {
