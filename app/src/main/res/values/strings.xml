@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Captain Smart Pro</string>
-    <string name="accessibility_service_description">Captain Smart Pro auto-accept service for incoming rides and orders.</string>
+    <string name="accessibility_service_description">Captain Smart Pro auto-accept and screen rule service.</string>
+    <string name="admin_qr_title">Admin Payment QR</string>
+    <string name="ride_accepted_default">Ride accepted</string>
+    <string name="ride_accepted_hi">राइड एक्सेप्ट हो गई</string>
+    <string name="ride_accepted_ta">ரைடு ஏற்கப்பட்டது</string>
+    <string name="ride_accepted_bn">রাইড গ্রহণ করা হয়েছে</string>
+    <string name="ride_accepted_as">ৰাইড গ্ৰহণ কৰা হ\'ল</string>
 </resources>
