@@ -169,6 +169,39 @@ data class AppConfig(
     val twitterUrl: String = "https://x.com"
 )
 
+private data class MainPlanQuote(
+    val label: String,
+    val discountPercent: Int,
+    val finalPrice: Int
+)
+
+private fun buildMainPlanQuotes(cfg: AppConfig): List<MainPlanQuote> {
+    fun calc(price: Int, off: Int): Int {
+        val safeOff = off.coerceIn(0, 90)
+        return (price.coerceAtLeast(0) * (100 - safeOff)) / 100
+    }
+    return listOf(
+        MainPlanQuote("1 Month Plan", cfg.discount1M, calc(cfg.price1M, cfg.discount1M)),
+        MainPlanQuote("2 Month Plan", cfg.discount2M, calc(cfg.price2M, cfg.discount2M)),
+        MainPlanQuote("3 Month Plan", cfg.discount3M, calc(cfg.price3M, cfg.discount3M))
+    )
+}
+
+private fun isExpiredHours(timestampMs: Long, ttlHours: Int, nowMs: Long = System.currentTimeMillis()): Boolean {
+    if (timestampMs <= 0L) return false
+    return (nowMs - timestampMs) >= ttlHours.coerceAtLeast(1) * 3600_000L
+}
+
+private fun sanitizePhoneKey(phone: String, fallbackDeviceId: String): String {
+    val digits = phone.filter { it.isDigit() }
+    return if (digits.length >= 10) digits.takeLast(10) else fallbackDeviceId
+}
+
+private fun isRapidoName(platform: String): Boolean {
+    val p = platform.trim().lowercase(Locale.ROOT)
+    return p == "rapido" || p.contains("rapido")
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -182,9 +215,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
-
-private fun riderKeyOf(phone: String, fallbackDeviceId: String): String =
-    PlatformRuleEngine.sanitizePhoneKey(phone, fallbackDeviceId)
 
 private fun saveMediaToGallery(context: Context, tempFile: File, mime: String, prefix: String): Uri? {
     if (!tempFile.exists()) return null
@@ -407,7 +437,7 @@ fun CaptainSmartProApp(
     var mediaRecorder by remember { mutableStateOf<MediaRecorder?>(null) }
     var tempMediaFile by remember { mutableStateOf<File?>(null) }
 
-    var activeCallRoomId by remember { mutableStateOf(riderKeyOf(currentRider.phone, deviceId)) }
+    var activeCallRoomId by remember { mutableStateOf(sanitizePhoneKey(currentRider.phone, deviceId)) }
     var callState by remember { mutableStateOf("IDLE") }
     var callCallerRole by remember { mutableStateOf("RIDER") }
     var callSeconds by remember { mutableStateOf(0) }
@@ -454,14 +484,14 @@ fun CaptainSmartProApp(
 
     fun cleanupExpiredRidesAndChatsOnly() {
         val now = System.currentTimeMillis()
-        rides = rides.filter { !PlatformRuleEngine.isExpiredByHours(it.timestamp, 12, now) }
+        rides = rides.filter { !isExpiredHours(it.timestamp, 12, now) }
         chats = chats.filter { it.expiresAt > now }
 
         db?.child("captain_smart_pro/rides_12h")?.limitToLast(250)?.addListenerForSingleValueEvent(object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
                 snapshot.children.forEach { child ->
                     val ts = child.child("timestamp").getValue(Long::class.java) ?: 0L
-                    if (PlatformRuleEngine.isExpiredByHours(ts, 12, now)) child.ref.removeValue()
+                    if (isExpiredHours(ts, 12, now)) child.ref.removeValue()
                 }
             }
             override fun onCancelled(error: DatabaseError) {}
@@ -534,7 +564,7 @@ fun CaptainSmartProApp(
                 val verified = intent.getBooleanExtra("verified_original", false)
                 val platform = intent.getStringExtra("platform") ?: "Rapido"
                 val fare = intent.getIntExtra("fare", 0).coerceAtLeast(0)
-                if (!verified || !PlatformRuleEngine.isRapidoPlatform(platform)) return
+                if (!verified || !isRapidoName(platform)) return
 
                 val now = System.currentTimeMillis()
                 val rec = RideRecord(
@@ -549,14 +579,14 @@ fun CaptainSmartProApp(
                     retryAttempts = intent.getIntExtra("retry_attempts", 1),
                     timestamp = now
                 )
-                rides = (listOf(rec) + rides).filter { !PlatformRuleEngine.isExpiredByHours(it.timestamp, 12, now) }
+                rides = (listOf(rec) + rides).filter { !isExpiredHours(it.timestamp, 12, now) }
                 currentRider = currentRider.copy(
                     todayRides = currentRider.todayRides + 1,
                     todayEarnings = currentRider.todayEarnings + fare,
                     totalAllTimeRides = currentRider.totalAllTimeRides + 1,
                     totalAllTimeEarnings = currentRider.totalAllTimeEarnings + fare
                 )
-                val key = riderKeyOf(currentRider.phone, deviceId)
+                val key = sanitizePhoneKey(currentRider.phone, deviceId)
                 db?.child("captain_smart_pro/rides_12h/${rec.id}")?.setValue(rec)
                 db?.child("captain_smart_pro/riders/$key")?.setValue(currentRider)
                 speak("Ride accepted")
@@ -621,13 +651,13 @@ fun CaptainSmartProApp(
             override fun onDataChange(snapshot: DataSnapshot) {
                 val list = snapshot.children.mapNotNull { it.getValue(RiderAccount::class.java) }
                 riders = list
-                val myKey = riderKeyOf(currentRider.phone, deviceId)
-                list.firstOrNull { riderKeyOf(it.phone, it.id) == myKey }?.let {
+                val myKey = sanitizePhoneKey(currentRider.phone, deviceId)
+                list.firstOrNull { sanitizePhoneKey(it.phone, it.id) == myKey }?.let {
                     currentRider = it
                     prefs.edit().putLong("plan_expires_at", it.planExpiresAt).apply()
                 }
                 if (selectedChatRiderKey.isNotBlank() && selectedRiderForDialog == null && roleMode == "ADMIN" && adminUnlocked) {
-                    list.firstOrNull { riderKeyOf(it.phone, it.id) == selectedChatRiderKey }?.let {
+                    list.firstOrNull { sanitizePhoneKey(it.phone, it.id) == selectedChatRiderKey }?.let {
                         selectedRiderForDialog = it
                         selectedChatRiderKey = ""
                     }
@@ -640,7 +670,7 @@ fun CaptainSmartProApp(
             override fun onDataChange(snapshot: DataSnapshot) {
                 val now = System.currentTimeMillis()
                 rides = snapshot.children.mapNotNull { it.getValue(RideRecord::class.java) }
-                    .filter { !PlatformRuleEngine.isExpiredByHours(it.timestamp, 12, now) }
+                    .filter { !isExpiredHours(it.timestamp, 12, now) }
                     .sortedByDescending { it.timestamp }
             }
             override fun onCancelled(error: DatabaseError) {}
@@ -652,7 +682,7 @@ fun CaptainSmartProApp(
                 val fresh = snapshot.children.mapNotNull { it.getValue(ChatItem::class.java) }.filter { it.expiresAt > now }
                 fresh.lastOrNull()?.let { latest ->
                     if (latest.channel == "DIRECT" && !latest.fromAdmin && roleMode == "ADMIN") {
-                        val key = riderKeyOf(latest.senderPhone, "")
+                        val key = sanitizePhoneKey(latest.senderPhone, "")
                         pushSystemNotification(
                             context = context,
                             title = "Rider Message • ${latest.senderName}",
@@ -891,7 +921,7 @@ fun CaptainSmartProApp(
         }
 
         selectedRiderForDialog?.let { r ->
-            val rKey = riderKeyOf(r.phone, r.id)
+            val rKey = sanitizePhoneKey(r.phone, r.id)
             val dLeft = ((r.planExpiresAt - System.currentTimeMillis()) / (24L * 3600_000L)).coerceAtLeast(0L)
             var directMsg by remember(rKey) { mutableStateOf("") }
             AlertDialog(
@@ -1080,7 +1110,7 @@ fun CaptainSmartProApp(
                             DropdownMenuItem(text = { Text("👥 Captain Smart Group (24h)", color = GoldBright) }, onClick = { menuExpanded = false; activeScreen = "GROUP_24H" })
                             DropdownMenuItem(text = { Text("📞 Admin Call", color = TextWhite) }, onClick = {
                                 menuExpanded = false
-                                startRingCall(riderKeyOf(currentRider.phone, deviceId), "RIDER")
+                                startRingCall(sanitizePhoneKey(currentRider.phone, deviceId), "RIDER")
                             })
                             DropdownMenuItem(text = { Text("▶️ Activate Engine", color = TextWhite) }, onClick = { menuExpanded = false; autoAcceptOn = true; prefs.edit().putBoolean("auto_accept_on", true).apply() })
                             DropdownMenuItem(text = { Text("🎁 Refer & Earn (Code = Mobile)", color = TextWhite) }, onClick = { menuExpanded = false; activeScreen = "ONBOARDING" })
@@ -1179,8 +1209,8 @@ fun CaptainSmartProApp(
                                     }
                                 }
                                 Button(onClick = {
-                                    val refKey = PlatformRuleEngine.sanitizePhoneKey(referrerInput, "")
-                                    val bonusMs = PlatformRuleEngine.computeReferralBonusMs(config.referBonusDays, refKey.isNotBlank())
+                                    val refKey = sanitizePhoneKey(referrerInput, "")
+                                    val bonusMs = if (refKey.isNotBlank()) config.referBonusDays.coerceAtLeast(0) * 24L * 3600_000L else 0L
                                     val trialMs = config.trialDays.coerceAtLeast(0) * 24L * 3600_000L
                                     val baseExpiry = currentRider.planExpiresAt.coerceAtLeast(System.currentTimeMillis() + trialMs)
                                     val updated = currentRider.copy(
@@ -1197,10 +1227,10 @@ fun CaptainSmartProApp(
                                         .putString("rider_vehicle", updated.vehicle)
                                         .putLong("plan_expires_at", updated.planExpiresAt)
                                         .putBoolean("rider_setup_done", true).apply()
-                                    val myKey = riderKeyOf(updated.phone, deviceId)
+                                    val myKey = sanitizePhoneKey(updated.phone, deviceId)
                                     db?.child("captain_smart_pro/riders/$myKey")?.setValue(updated)
                                     if (refKey.isNotBlank()) {
-                                        riders.firstOrNull { riderKeyOf(it.phone, it.id) == refKey }?.let { refRider ->
+                                        riders.firstOrNull { sanitizePhoneKey(it.phone, it.id) == refKey }?.let { refRider ->
                                             db?.child("captain_smart_pro/riders/$refKey/planExpiresAt")?.setValue(refRider.planExpiresAt + bonusMs)
                                         }
                                     }
@@ -1211,17 +1241,9 @@ fun CaptainSmartProApp(
                     }
 
                     activeScreen == "PLANS" -> {
-                        val quotes: List<PlanQuote> = PlatformRuleEngine.buildPlanQuotes(
-                            AdminSyncRules(
-                                upiId = config.upiId,
-                                price1M = config.price1M, discount1M = config.discount1M,
-                                price2M = config.price2M, discount2M = config.discount2M,
-                                price3M = config.price3M, discount3M = config.discount3M,
-                                referBonusDays = config.referBonusDays, trialDays = config.trialDays
-                            )
-                        )
+                        val quotes = buildMainPlanQuotes(config)
                         Text("Subscription Plans • Trial: ${config.trialDays}d • Validity: $badgeValidity", color = GoldBright, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                        for (q in quotes) {
+                        quotes.forEach { q ->
                             Card(colors = CardDefaults.cardColors(containerColor = CardGoldTint), border = BorderStroke(1.5.dp, GoldBright)) {
                                 Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Column {
@@ -1283,7 +1305,7 @@ fun CaptainSmartProApp(
                             }
                         }
 
-                        chats.filter { it.channel == "GROUP" && !PlatformRuleEngine.isExpiredByHours(it.timestamp, 24, now) }.forEach { m ->
+                        chats.filter { it.channel == "GROUP" && !isExpiredHours(it.timestamp, 24, now) }.forEach { m ->
                             Card(colors = CardDefaults.cardColors(containerColor = CardDark), border = BorderStroke(1.dp, GoldBorder)) {
                                 Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Box(Modifier.size(34.dp).clip(CircleShape).background(CardGoldTint).border(1.dp, GoldBright, CircleShape), contentAlignment = Alignment.Center) {
@@ -1338,14 +1360,14 @@ fun CaptainSmartProApp(
                     activeScreen == "DIRECT_CHAT" -> {
                         val now = System.currentTimeMillis()
                         Text("Live Chat (12h Auto-Delete • Tap Rider to Open Account)", color = GoldBright, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        chats.filter { it.channel == "DIRECT" && !PlatformRuleEngine.isExpiredByHours(it.timestamp, 12, now) }.forEach { m ->
+                        chats.filter { it.channel == "DIRECT" && !isExpiredHours(it.timestamp, 12, now) }.forEach { m ->
                             Card(
                                 colors = CardDefaults.cardColors(containerColor = if (m.fromAdmin) CardGoldTint else CardDark),
                                 border = BorderStroke(1.dp, GoldBorder),
                                 modifier = Modifier.fillMaxWidth().clickable {
                                     if (roleMode == "ADMIN" && adminUnlocked && !m.fromAdmin) {
-                                        val key = riderKeyOf(m.senderPhone, "")
-                                        selectedRiderForDialog = riders.firstOrNull { riderKeyOf(it.phone, it.id) == key }
+                                        val key = sanitizePhoneKey(m.senderPhone, "")
+                                        selectedRiderForDialog = riders.firstOrNull { sanitizePhoneKey(it.phone, it.id) == key }
                                             ?: RiderAccount(name = m.senderName, phone = m.senderPhone, vehicle = m.senderVehicle)
                                     }
                                 }
@@ -1400,7 +1422,7 @@ fun CaptainSmartProApp(
                                         body = item.text.ifBlank { "${item.mediaType}: ${item.mediaLabel}" },
                                         notifId = 2002,
                                         openScreen = "DIRECT_CHAT",
-                                        targetRiderKey = riderKeyOf(item.senderPhone, "")
+                                        targetRiderKey = sanitizePhoneKey(item.senderPhone, "")
                                     )
                                 }
                                 chatInput = ""; pendingMediaType = "TEXT"; pendingMediaLabel = ""
@@ -1411,7 +1433,7 @@ fun CaptainSmartProApp(
                     activeScreen == "HISTORY" -> {
                         val now = System.currentTimeMillis()
                         val fmt = remember { SimpleDateFormat("hh:mm a", Locale.getDefault()) }
-                        val list = rides.filter { !PlatformRuleEngine.isExpiredByHours(it.timestamp, 12, now) }
+                        val list = rides.filter { !isExpiredHours(it.timestamp, 12, now) }
                         Text("12h Ride History (${list.size})", color = GoldBright, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                         list.forEach { r ->
                             Card(colors = CardDefaults.cardColors(containerColor = CardGoldTint), border = BorderStroke(1.5.dp, GoldBorder)) {
@@ -1518,7 +1540,7 @@ fun CaptainSmartProApp(
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             OutlinedButton(onClick = {
-                                val key = riderKeyOf(currentRider.phone, deviceId)
+                                val key = sanitizePhoneKey(currentRider.phone, deviceId)
                                 db?.child("captain_smart_pro/riders/$key/online")?.setValue(true)
                                 Toast.makeText(context, "Live GPS synced", Toast.LENGTH_SHORT).show()
                             }, border = BorderStroke(1.dp, GoldBorder), modifier = Modifier.weight(1f)) { Text("📍 SHARE LOCATION", color = TextWhite, fontSize = 10.sp) }
