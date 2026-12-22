@@ -9,7 +9,6 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.location.LocationManager
 import android.media.MediaRecorder
@@ -72,17 +71,17 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-// Light + Gold Palette (no dark/black background)
-private val BgLight = Color(0xFFF7F5EE)
-private val CardWhite = Color(0xFFFFFFFF)
-private val CardGoldTint = Color(0xFFFFF7DC)
-private val GoldBright = Color(0xFFC5961C)
-private val GoldAccent = Color(0xFF9E740E)
+// Blue + Gold + White Palette (no dark/black background, no 3D/HD text)
+private val BlueBg = Color(0xFF0F2A5E)
+private val BlueCard = Color(0xFF183B7A)
+private val BlueSoft = Color(0xFF234D9B)
+private val GoldBright = Color(0xFFE5B83B)
+private val GoldAccent = Color(0xFFFFD56B)
 private val GoldBorder = Color(0xFFD4AF37)
-private val TextDark = Color(0xFF16181D)
-private val TextMuted = Color(0xFF5D6470)
+private val TextWhite = Color(0xFFFFFFFF)
+private val TextLightMuted = Color(0xFFDCE6FA)
 private val GreenSave = Color(0xFF1E8E3E)
-private val RedAlert = Color(0xFFC62828)
+private val RedAlert = Color(0xFFD93025)
 
 private const val EXTRA_OPEN_SCREEN = "csp_open_screen"
 private const val EXTRA_TARGET_RIDER_KEY = "csp_target_rider_key"
@@ -181,6 +180,166 @@ data class AppConfig(
     val instagramUrl: String = "https://instagram.com",
     val twitterUrl: String = "https://x.com"
 )
+
+// Safe Firebase parsers to prevent CustomClassMapper String-to-Object crashes
+private fun DataSnapshot.str(key: String, def: String = ""): String {
+    val v = child(key).value
+    return when (v) {
+        is String -> v
+        is Number -> v.toString()
+        else -> def
+    }
+}
+
+private fun DataSnapshot.longVal(key: String, def: Long = 0L): Long {
+    val v = child(key).value
+    return when (v) {
+        is Long -> v
+        is Int -> v.toLong()
+        is Double -> v.toLong()
+        is String -> v.toLongOrNull() ?: def
+        else -> def
+    }
+}
+
+private fun DataSnapshot.intVal(key: String, def: Int = 0): Int = longVal(key, def.toLong()).toInt()
+
+private fun DataSnapshot.doubleVal(key: String, def: Double = 0.0): Double {
+    val v = child(key).value
+    return when (v) {
+        is Double -> v
+        is Float -> v.toDouble()
+        is Long -> v.toDouble()
+        is Int -> v.toDouble()
+        is String -> v.toDoubleOrNull() ?: def
+        else -> def
+    }
+}
+
+private fun DataSnapshot.boolVal(key: String, def: Boolean = false): Boolean {
+    val v = child(key).value
+    return when (v) {
+        is Boolean -> v
+        is String -> v.equals("true", ignoreCase = true)
+        else -> def
+    }
+}
+
+private fun parseRiderSafe(snap: DataSnapshot): RiderAccount? {
+    if (snap.value !is Map<*, *>) return null
+    return runCatching {
+        RiderAccount(
+            id = snap.str("id", snap.key ?: ""),
+            name = snap.str("name"),
+            phone = snap.str("phone", snap.key ?: ""),
+            vehicle = snap.str("vehicle", "Bike").ifBlank { "Bike" },
+            photoUri = snap.str("photoUri"),
+            referredBy = snap.str("referredBy"),
+            planExpiresAt = snap.longVal("planExpiresAt"),
+            paymentStatus = snap.str("paymentStatus", "ACTIVE"),
+            blocked = snap.boolVal("blocked"),
+            referBonusDays = snap.intVal("referBonusDays", 5),
+            online = snap.boolVal("online", true),
+            lastLat = snap.doubleVal("lastLat", 27.4728),
+            lastLng = snap.doubleVal("lastLng", 94.9120),
+            todayRides = snap.intVal("todayRides"),
+            todayEarnings = snap.intVal("todayEarnings"),
+            totalAllTimeRides = snap.intVal("totalAllTimeRides"),
+            totalAllTimeEarnings = snap.intVal("totalAllTimeEarnings")
+        )
+    }.getOrNull()
+}
+
+private fun parseRideSafe(snap: DataSnapshot): RideRecord? {
+    if (snap.value !is Map<*, *>) return null
+    return runCatching {
+        RideRecord(
+            id = snap.str("id", snap.key ?: ""),
+            platform = snap.str("platform", "Rapido"),
+            pickupPlace = snap.str("pickupPlace", "Dibrugarh Town"),
+            dropPlace = snap.str("dropPlace", "AMCH"),
+            pickupKm = snap.doubleVal("pickupKm"),
+            dropKm = snap.doubleVal("dropKm"),
+            fare = snap.intVal("fare"),
+            parcelMode = snap.boolVal("parcelMode"),
+            retryAttempts = snap.intVal("retryAttempts", 1),
+            timestamp = snap.longVal("timestamp", System.currentTimeMillis())
+        )
+    }.getOrNull()
+}
+
+private fun parseChatSafe(snap: DataSnapshot): ChatItem? {
+    if (snap.value !is Map<*, *>) return null
+    return runCatching {
+        val ts = snap.longVal("timestamp", System.currentTimeMillis())
+        ChatItem(
+            id = snap.str("id", snap.key ?: ""),
+            channel = snap.str("channel", "GROUP"),
+            senderName = snap.str("senderName", "Rider"),
+            senderPhone = snap.str("senderPhone"),
+            senderVehicle = snap.str("senderVehicle", "Bike"),
+            senderPhotoUri = snap.str("senderPhotoUri"),
+            text = snap.str("text"),
+            translatedText = snap.str("translatedText"),
+            mediaType = snap.str("mediaType", "TEXT"),
+            mediaLabel = snap.str("mediaLabel"),
+            mediaUri = snap.str("mediaUri"),
+            paymentPlanLabel = snap.str("paymentPlanLabel"),
+            paymentDays = snap.intVal("paymentDays", 30),
+            paymentStatus = snap.str("paymentStatus", "NONE"),
+            isApology = snap.boolVal("isApology"),
+            fromAdmin = snap.boolVal("fromAdmin"),
+            downloadable = snap.boolVal("downloadable", true),
+            timestamp = ts,
+            expiresAt = snap.longVal("expiresAt", ts + 24L * 3600_000L)
+        )
+    }.getOrNull()
+}
+
+private fun parseConfigSafe(snap: DataSnapshot, fallback: AppConfig): AppConfig {
+    if (snap.value !is Map<*, *>) return fallback
+    return runCatching {
+        fallback.copy(
+            upiId = snap.str("upiId", fallback.upiId),
+            qrCodeUri = snap.str("qrCodeUri", fallback.qrCodeUri),
+            price1M = snap.intVal("price1M", fallback.price1M),
+            discount1M = snap.intVal("discount1M", fallback.discount1M),
+            price2M = snap.intVal("price2M", fallback.price2M),
+            discount2M = snap.intVal("discount2M", fallback.discount2M),
+            price3M = snap.intVal("price3M", fallback.price3M),
+            discount3M = snap.intVal("discount3M", fallback.discount3M),
+            trialDays = snap.intVal("trialDays", fallback.trialDays),
+            referBonusDays = snap.intVal("referBonusDays", fallback.referBonusDays),
+            aboutText = snap.str("aboutText", fallback.aboutText),
+            pinnedNotice = snap.str("pinnedNotice", fallback.pinnedNotice),
+            language = snap.str("language", fallback.language),
+            targetEarning = snap.intVal("targetEarning", fallback.targetEarning),
+            autoAcceptEnabled = snap.boolVal("autoAcceptEnabled", fallback.autoAcceptEnabled),
+            openRideMode = snap.boolVal("openRideMode", fallback.openRideMode),
+            aiHelpEnabled = snap.boolVal("aiHelpEnabled", fallback.aiHelpEnabled),
+            aiHelpLeft = snap.intVal("aiHelpLeft", fallback.aiHelpLeft),
+            pickupFilterOn = snap.boolVal("pickupFilterOn", fallback.pickupFilterOn),
+            pickupKm = snap.doubleVal("pickupKm", fallback.pickupKm),
+            dropFilterOn = snap.boolVal("dropFilterOn", fallback.dropFilterOn),
+            dropKm = snap.doubleVal("dropKm", fallback.dropKm),
+            minFareFilterOn = snap.boolVal("minFareFilterOn", fallback.minFareFilterOn),
+            minFare = snap.intVal("minFare", fallback.minFare),
+            onlyRapido = snap.boolVal("onlyRapido", fallback.onlyRapido),
+            playSoundTts = snap.boolVal("playSoundTts", fallback.playSoundTts),
+            parcelDefault = snap.boolVal("parcelDefault", fallback.parcelDefault),
+            adminCallRecording = snap.boolVal("adminCallRecording", fallback.adminCallRecording),
+            groupOnlyAdminCanSend = snap.boolVal("groupOnlyAdminCanSend", fallback.groupOnlyAdminCanSend),
+            groupCallInviteActive = snap.boolVal("groupCallInviteActive", fallback.groupCallInviteActive),
+            adminOnline = snap.boolVal("adminOnline", fallback.adminOnline),
+            facebookUrl = snap.str("facebookUrl", fallback.facebookUrl),
+            whatsappUrl = snap.str("whatsappUrl", fallback.whatsappUrl),
+            telegramUrl = snap.str("telegramUrl", fallback.telegramUrl),
+            youtubeUrl = snap.str("youtubeUrl", fallback.youtubeUrl),
+            instagramUrl = snap.str("instagramUrl", fallback.instagramUrl),
+            twitterUrl = snap.str("twitterUrl", fallback.twitterUrl)
+        )
+    }.getOrElse { fallback }
+}
 
 private data class MainPlanQuote(
     val label: String,
@@ -364,7 +523,7 @@ private fun LocalUriPreview(uriString: String, modifier: Modifier = Modifier) {
     if (bitmap != null) {
         Image(bitmap = bitmap.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = modifier)
     } else {
-        Box(modifier.background(Brush.verticalGradient(listOf(CardGoldTint, CardWhite))), contentAlignment = Alignment.Center) {
+        Box(modifier.background(Brush.verticalGradient(listOf(BlueCard, BlueBg))), contentAlignment = Alignment.Center) {
             Icon(Icons.Default.QrCode2, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(44.dp))
         }
     }
@@ -388,7 +547,7 @@ private fun VehicleSculptedBadge(vehicle: String, photoUri: String = "", sizeDp:
             .size(sizeDp.dp)
             .shadow(4.dp, RoundedCornerShape(12.dp))
             .clip(RoundedCornerShape(12.dp))
-            .background(Brush.verticalGradient(listOf(CardGoldTint, CardWhite)))
+            .background(Brush.verticalGradient(listOf(BlueSoft, BlueBg)))
             .border(1.5.dp, GoldBorder, RoundedCornerShape(12.dp))
             .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
         contentAlignment = Alignment.Center
@@ -515,21 +674,23 @@ fun CaptainSmartProApp(
     DisposableEffect(Unit) {
         val engine = TextToSpeech(context) { status -> if (status == TextToSpeech.SUCCESS) tts?.language = Locale("en", "IN") }
         tts = engine
-        onDispose { engine.stop(); engine.shutdown(); voiceManager.release() }
+        onDispose { runCatching { engine.stop(); engine.shutdown() }; runCatching { voiceManager.release() } }
     }
 
     fun speak(msg: String) {
         if (config.playSoundTts) {
-            tts?.language = when (config.language) {
-                "Hindi" -> Locale("hi", "IN")
-                "Bengali" -> Locale("bn", "IN")
-                "Tamil" -> Locale("ta", "IN")
-                "Telugu" -> Locale("te", "IN")
-                "Kannada" -> Locale("kn", "IN")
-                "Malayalam" -> Locale("ml", "IN")
-                else -> Locale("en", "IN")
+            runCatching {
+                tts?.language = when (config.language) {
+                    "Hindi" -> Locale("hi", "IN")
+                    "Bengali" -> Locale("bn", "IN")
+                    "Tamil" -> Locale("ta", "IN")
+                    "Telugu" -> Locale("te", "IN")
+                    "Kannada" -> Locale("kn", "IN")
+                    "Malayalam" -> Locale("ml", "IN")
+                    else -> Locale("en", "IN")
+                }
+                tts?.speak(msg, TextToSpeech.QUEUE_FLUSH, null, "csp_tts_${System.currentTimeMillis()}")
             }
-            tts?.speak(msg, TextToSpeech.QUEUE_FLUSH, null, "csp_tts_${System.currentTimeMillis()}")
         }
     }
 
@@ -726,13 +887,17 @@ fun CaptainSmartProApp(
         chats = chats.filter { it.expiresAt > now }
         db?.child("captain_smart_pro/rides_12h")?.limitToLast(250)?.addListenerForSingleValueEvent(object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
-                snapshot.children.forEach { if (isExpiredHours(it.child("timestamp").getValue(Long::class.java) ?: 0L, 12, now)) it.ref.removeValue() }
+                runCatching {
+                    snapshot.children.forEach { if (isExpiredHours(it.longVal("timestamp"), 12, now)) it.ref.removeValue() }
+                }
             }
             override fun onCancelled(error: DatabaseError) {}
         })
         db?.child("captain_smart_pro/chats")?.limitToLast(300)?.addListenerForSingleValueEvent(object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
-                snapshot.children.forEach { val exp = it.child("expiresAt").getValue(Long::class.java) ?: 0L; if (exp > 0L && now >= exp) it.ref.removeValue() }
+                runCatching {
+                    snapshot.children.forEach { val exp = it.longVal("expiresAt"); if (exp > 0L && now >= exp) it.ref.removeValue() }
+                }
             }
             override fun onCancelled(error: DatabaseError) {}
         })
@@ -841,8 +1006,9 @@ fun CaptainSmartProApp(
 
         db?.child("captain_smart_pro/config")?.addValueEventListener(object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
-                if (System.currentTimeMillis() < configDirtyUntil) return
-                snapshot.getValue(AppConfig::class.java)?.let { remote ->
+                runCatching {
+                    if (System.currentTimeMillis() < configDirtyUntil) return
+                    val remote = parseConfigSafe(snapshot, config)
                     val lockedLang = prefs.getString("saved_language", remote.language) ?: remote.language
                     val lockedQr = remote.qrCodeUri.ifBlank { prefs.getString("saved_qr_uri", "") ?: "" }
                     config = remote.copy(language = lockedLang, qrCodeUri = lockedQr)
@@ -854,17 +1020,19 @@ fun CaptainSmartProApp(
 
         db?.child("captain_smart_pro/riders")?.limitToLast(1000)?.addValueEventListener(object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
-                val list = snapshot.children.mapNotNull { it.getValue(RiderAccount::class.java) }
-                riders = list
-                val myKey = sanitizePhoneKey(currentRider.phone, deviceId)
-                val match = list.firstOrNull { sanitizePhoneKey(it.phone, it.id) == myKey }
-                if (match != null) {
-                    val mergedExpiry = maxOf(match.planExpiresAt, prefs.getLong("plan_expires_at", 0L))
-                    currentRider = match.copy(planExpiresAt = mergedExpiry)
-                    prefs.edit().putLong("plan_expires_at", mergedExpiry).putBoolean("rider_setup_done", true).apply()
-                }
-                if (selectedChatRiderKey.isNotBlank() && selectedRiderForDialog == null && roleMode == "ADMIN" && adminUnlocked) {
-                    list.firstOrNull { sanitizePhoneKey(it.phone, it.id) == selectedChatRiderKey }?.let { selectedRiderForDialog = it; selectedChatRiderKey = "" }
+                runCatching {
+                    val list = snapshot.children.mapNotNull { parseRiderSafe(it) }
+                    riders = list
+                    val myKey = sanitizePhoneKey(currentRider.phone, deviceId)
+                    val match = list.firstOrNull { sanitizePhoneKey(it.phone, it.id) == myKey }
+                    if (match != null) {
+                        val mergedExpiry = maxOf(match.planExpiresAt, prefs.getLong("plan_expires_at", 0L))
+                        currentRider = match.copy(planExpiresAt = mergedExpiry)
+                        prefs.edit().putLong("plan_expires_at", mergedExpiry).putBoolean("rider_setup_done", true).apply()
+                    }
+                    if (selectedChatRiderKey.isNotBlank() && selectedRiderForDialog == null && roleMode == "ADMIN" && adminUnlocked) {
+                        list.firstOrNull { sanitizePhoneKey(it.phone, it.id) == selectedChatRiderKey }?.let { selectedRiderForDialog = it; selectedChatRiderKey = "" }
+                    }
                 }
             }
             override fun onCancelled(error: DatabaseError) {}
@@ -872,23 +1040,27 @@ fun CaptainSmartProApp(
 
         db?.child("captain_smart_pro/rides_12h")?.limitToLast(250)?.addValueEventListener(object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
-                val now = System.currentTimeMillis()
-                rides = snapshot.children.mapNotNull { it.getValue(RideRecord::class.java) }.filter { !isExpiredHours(it.timestamp, 12, now) }.sortedByDescending { it.timestamp }
+                runCatching {
+                    val now = System.currentTimeMillis()
+                    rides = snapshot.children.mapNotNull { parseRideSafe(it) }.filter { !isExpiredHours(it.timestamp, 12, now) }.sortedByDescending { it.timestamp }
+                }
             }
             override fun onCancelled(error: DatabaseError) {}
         })
 
         db?.child("captain_smart_pro/chats")?.limitToLast(300)?.addValueEventListener(object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
-                val now = System.currentTimeMillis()
-                val fresh = snapshot.children.mapNotNull { it.getValue(ChatItem::class.java) }.filter { it.expiresAt > now }
-                fresh.lastOrNull()?.let { latest ->
-                    if (latest.channel == "DIRECT" && !latest.fromAdmin && roleMode == "ADMIN") {
-                        val tag = if (latest.isApology) "Apology" else if (latest.paymentPlanLabel.isNotBlank()) "Payment (${latest.paymentPlanLabel})" else "Message"
-                        pushSystemNotification(context, "$tag • ${latest.senderName}", latest.text.ifBlank { "${latest.mediaType}: ${latest.mediaLabel}" }, 2001, "DIRECT_CHAT", sanitizePhoneKey(latest.senderPhone, ""))
+                runCatching {
+                    val now = System.currentTimeMillis()
+                    val fresh = snapshot.children.mapNotNull { parseChatSafe(it) }.filter { it.expiresAt > now }
+                    fresh.lastOrNull()?.let { latest ->
+                        if (latest.channel == "DIRECT" && !latest.fromAdmin && roleMode == "ADMIN") {
+                            val tag = if (latest.isApology) "Apology" else if (latest.paymentPlanLabel.isNotBlank()) "Payment (${latest.paymentPlanLabel})" else "Message"
+                            pushSystemNotification(context, "$tag • ${latest.senderName}", latest.text.ifBlank { "${latest.mediaType}: ${latest.mediaLabel}" }, 2001, "DIRECT_CHAT", sanitizePhoneKey(latest.senderPhone, ""))
+                        }
                     }
+                    chats = fresh.sortedBy { it.timestamp }
                 }
-                chats = fresh.sortedBy { it.timestamp }
             }
             override fun onCancelled(error: DatabaseError) {}
         })
@@ -898,13 +1070,15 @@ fun CaptainSmartProApp(
         if (activeCallRoomId.isBlank()) return@LaunchedEffect
         db?.child("captain_smart_pro/calls/$activeCallRoomId")?.addValueEventListener(object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
-                val state = snapshot.child("state").getValue(String::class.java) ?: "IDLE"
-                val caller = snapshot.child("callerRole").getValue(String::class.java) ?: "RIDER"
-                callCallerRole = caller
-                when (state) {
-                    "RINGING" -> { callState = "RINGING"; if (caller != roleMode) startRingtone() }
-                    "CONNECTED" -> { stopRingtone(); callState = "CONNECTED"; CallForegroundService.start(context, "Captain Smart Pro Call", "Connected"); if (roleMode == "ADMIN") startCallRecorder() }
-                    "ENDED", "DECLINED", "IDLE" -> { stopRingtone(); callState = "IDLE"; stopCallRecorderAndSave(); CallForegroundService.stop(context) }
+                runCatching {
+                    val state = snapshot.str("state", "IDLE")
+                    val caller = snapshot.str("callerRole", "RIDER")
+                    callCallerRole = caller
+                    when (state) {
+                        "RINGING" -> { callState = "RINGING"; if (caller != roleMode) startRingtone() }
+                        "CONNECTED" -> { stopRingtone(); callState = "CONNECTED"; CallForegroundService.start(context, "Captain Smart Pro Call", "Connected"); if (roleMode == "ADMIN") startCallRecorder() }
+                        "ENDED", "DECLINED", "IDLE" -> { stopRingtone(); callState = "IDLE"; stopCallRecorderAndSave(); CallForegroundService.stop(context) }
+                    }
                 }
             }
             override fun onCancelled(error: DatabaseError) {}
@@ -912,7 +1086,7 @@ fun CaptainSmartProApp(
     }
 
     LaunchedEffect(callState) { callSeconds = 0; while (callState == "CONNECTED") { kotlinx.coroutines.delay(1000L); callSeconds += 1 } }
-    DisposableEffect(Unit) { onDispose { stopRingtone(); voiceManager.release() } }
+    DisposableEffect(Unit) { onDispose { stopRingtone(); runCatching { voiceManager.release() } } }
 
     LaunchedEffect(planExpiredForRider, hasActivePlan) {
         if (planExpiredForRider && activeScreen == "HOME") {
@@ -923,22 +1097,22 @@ fun CaptainSmartProApp(
     val remHours = ((currentRider.planExpiresAt - System.currentTimeMillis()) / 3600_000L).coerceAtLeast(0L)
     val badgeValidity = "${remHours / 24L}d ${remHours % 24L}h"
 
-    val lightGoldScheme = lightColorScheme(
-        primary = GoldBright, onPrimary = Color.White, secondary = GoldAccent, onSecondary = Color.White,
-        background = BgLight, onBackground = TextDark, surface = CardWhite, onSurface = TextDark
+    val blueGoldScheme = darkColorScheme(
+        primary = GoldBright, onPrimary = BlueBg, secondary = GoldAccent, onSecondary = BlueBg,
+        background = BlueBg, onBackground = TextWhite, surface = BlueCard, onSurface = TextWhite
     )
 
-    MaterialTheme(colorScheme = lightGoldScheme) {
+    MaterialTheme(colorScheme = blueGoldScheme) {
         if (showLanguageDialog) {
             val indianLangs = listOf("English", "Hindi", "Assamese", "Bengali", "Marathi", "Tamil", "Telugu", "Kannada", "Malayalam", "Gujarati", "Punjabi", "Odia", "Urdu")
             AlertDialog(
-                onDismissRequest = { showLanguageDialog = false }, containerColor = CardWhite,
+                onDismissRequest = { showLanguageDialog = false }, containerColor = BlueCard,
                 title = { Text("Indian Languages", color = GoldAccent, fontWeight = FontWeight.Bold) },
                 text = {
                     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         indianLangs.forEach { chosen ->
                             TextButton(onClick = { setLanguage(chosen); showLanguageDialog = false }) {
-                                Text(if (chosen == config.language) "● $chosen" else chosen, color = if (chosen == config.language) GoldAccent else TextDark)
+                                Text(if (chosen == config.language) "● $chosen" else chosen, color = if (chosen == config.language) GoldAccent else TextWhite)
                             }
                         }
                     }
@@ -949,35 +1123,35 @@ fun CaptainSmartProApp(
 
         if (showAboutDialog) {
             AlertDialog(
-                onDismissRequest = { showAboutDialog = false }, containerColor = CardWhite,
+                onDismissRequest = { showAboutDialog = false }, containerColor = BlueCard,
                 title = { Text(tr("about", lang), color = GoldAccent, fontWeight = FontWeight.Bold) },
-                text = { Text(config.aboutText, color = TextDark, fontSize = 14.sp) },
+                text = { Text(config.aboutText, color = TextWhite, fontSize = 14.sp) },
                 confirmButton = { TextButton(onClick = { showAboutDialog = false }) { Text("CLOSE", color = GoldAccent) } }
             )
         }
 
         if (showAdminPlanDialog) {
             AlertDialog(
-                onDismissRequest = { showAdminPlanDialog = false }, containerColor = CardWhite,
+                onDismissRequest = { showAdminPlanDialog = false }, containerColor = BlueCard,
                 title = { Text("Plan Prices, Discounts, UPI & QR", color = GoldAccent, fontWeight = FontWeight.Bold) },
                 text = {
                     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(value = upiInput, onValueChange = { upiInput = it }, label = { Text("UPI ID") }, singleLine = true)
+                        OutlinedTextField(value = upiInput, onValueChange = { upiInput = it }, label = { Text("UPI ID", color = TextLightMuted) }, singleLine = true)
                         LocalUriPreview(qrUriInput, Modifier.fillMaxWidth().height(130.dp).clip(RoundedCornerShape(10.dp)).border(1.dp, GoldBorder, RoundedCornerShape(10.dp)))
                         OutlinedButton(onClick = { adminQrLauncher.launch("image/*") }, border = BorderStroke(1.dp, GoldBorder), modifier = Modifier.fillMaxWidth()) {
                             Text(if (qrUriInput.isNotBlank()) "Change QR Scanner" else "Upload QR Scanner", color = GoldAccent, fontSize = 11.sp)
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutlinedTextField(value = plan1MInput, onValueChange = { plan1MInput = it }, label = { Text("1M ₹") }, singleLine = true, modifier = Modifier.weight(1f))
-                            OutlinedTextField(value = discount1MInput, onValueChange = { discount1MInput = it }, label = { Text("1M %") }, singleLine = true, modifier = Modifier.weight(1f))
+                            OutlinedTextField(value = plan1MInput, onValueChange = { plan1MInput = it }, label = { Text("1M ₹", color = TextLightMuted) }, singleLine = true, modifier = Modifier.weight(1f))
+                            OutlinedTextField(value = discount1MInput, onValueChange = { discount1MInput = it }, label = { Text("1M %", color = TextLightMuted) }, singleLine = true, modifier = Modifier.weight(1f))
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutlinedTextField(value = plan2MInput, onValueChange = { plan2MInput = it }, label = { Text("2M ₹") }, singleLine = true, modifier = Modifier.weight(1f))
-                            OutlinedTextField(value = discount2MInput, onValueChange = { discount2MInput = it }, label = { Text("2M %") }, singleLine = true, modifier = Modifier.weight(1f))
+                            OutlinedTextField(value = plan2MInput, onValueChange = { plan2MInput = it }, label = { Text("2M ₹", color = TextLightMuted) }, singleLine = true, modifier = Modifier.weight(1f))
+                            OutlinedTextField(value = discount2MInput, onValueChange = { discount2MInput = it }, label = { Text("2M %", color = TextLightMuted) }, singleLine = true, modifier = Modifier.weight(1f))
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutlinedTextField(value = plan3MInput, onValueChange = { plan3MInput = it }, label = { Text("3M ₹") }, singleLine = true, modifier = Modifier.weight(1f))
-                            OutlinedTextField(value = discount3MInput, onValueChange = { discount3MInput = it }, label = { Text("3M %") }, singleLine = true, modifier = Modifier.weight(1f))
+                            OutlinedTextField(value = plan3MInput, onValueChange = { plan3MInput = it }, label = { Text("3M ₹", color = TextLightMuted) }, singleLine = true, modifier = Modifier.weight(1f))
+                            OutlinedTextField(value = discount3MInput, onValueChange = { discount3MInput = it }, label = { Text("3M %", color = TextLightMuted) }, singleLine = true, modifier = Modifier.weight(1f))
                         }
                     }
                 },
@@ -992,24 +1166,24 @@ fun CaptainSmartProApp(
                             )
                         )
                         showAdminPlanDialog = false; speak("Plans and QR saved"); Toast.makeText(context, "Plans & QR updated", Toast.LENGTH_SHORT).show()
-                    }, colors = ButtonDefaults.buttonColors(containerColor = GoldBright, contentColor = Color.White)) { Text("SAVE") }
+                    }, colors = ButtonDefaults.buttonColors(containerColor = GoldBright, contentColor = BlueBg)) { Text("SAVE", fontWeight = FontWeight.Bold) }
                 },
-                dismissButton = { TextButton(onClick = { showAdminPlanDialog = false }) { Text("CANCEL", color = TextMuted) } }
+                dismissButton = { TextButton(onClick = { showAdminPlanDialog = false }) { Text("CANCEL", color = TextLightMuted) } }
             )
         }
 
         if (showAdminSocialDialog) {
             AlertDialog(
-                onDismissRequest = { showAdminSocialDialog = false }, containerColor = CardWhite,
+                onDismissRequest = { showAdminSocialDialog = false }, containerColor = BlueCard,
                 title = { Text("Edit Social Media Links", color = GoldAccent, fontWeight = FontWeight.Bold) },
                 text = {
                     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedTextField(value = fbInput, onValueChange = { fbInput = it }, label = { Text("Facebook URL") }, singleLine = true)
-                        OutlinedTextField(value = waInput, onValueChange = { waInput = it }, label = { Text("WhatsApp URL") }, singleLine = true)
-                        OutlinedTextField(value = tgInput, onValueChange = { tgInput = it }, label = { Text("Telegram URL") }, singleLine = true)
-                        OutlinedTextField(value = ytInput, onValueChange = { ytInput = it }, label = { Text("YouTube URL") }, singleLine = true)
-                        OutlinedTextField(value = igInput, onValueChange = { igInput = it }, label = { Text("Instagram URL") }, singleLine = true)
-                        OutlinedTextField(value = xInput, onValueChange = { xInput = it }, label = { Text("Twitter / X URL") }, singleLine = true)
+                        OutlinedTextField(value = fbInput, onValueChange = { fbInput = it }, label = { Text("Facebook URL", color = TextLightMuted) }, singleLine = true)
+                        OutlinedTextField(value = waInput, onValueChange = { waInput = it }, label = { Text("WhatsApp URL", color = TextLightMuted) }, singleLine = true)
+                        OutlinedTextField(value = tgInput, onValueChange = { tgInput = it }, label = { Text("Telegram URL", color = TextLightMuted) }, singleLine = true)
+                        OutlinedTextField(value = ytInput, onValueChange = { ytInput = it }, label = { Text("YouTube URL", color = TextLightMuted) }, singleLine = true)
+                        OutlinedTextField(value = igInput, onValueChange = { igInput = it }, label = { Text("Instagram URL", color = TextLightMuted) }, singleLine = true)
+                        OutlinedTextField(value = xInput, onValueChange = { xInput = it }, label = { Text("Twitter / X URL", color = TextLightMuted) }, singleLine = true)
                     }
                 },
                 confirmButton = {
@@ -1022,70 +1196,70 @@ fun CaptainSmartProApp(
                             )
                         )
                         showAdminSocialDialog = false; speak("Social links updated")
-                    }, colors = ButtonDefaults.buttonColors(containerColor = GoldBright, contentColor = Color.White)) { Text("SAVE") }
+                    }, colors = ButtonDefaults.buttonColors(containerColor = GoldBright, contentColor = BlueBg)) { Text("SAVE", fontWeight = FontWeight.Bold) }
                 }
             )
         }
 
         if (showAdminReferDialog) {
             AlertDialog(
-                onDismissRequest = { showAdminReferDialog = false }, containerColor = CardWhite,
+                onDismissRequest = { showAdminReferDialog = false }, containerColor = BlueCard,
                 title = { Text("Refer & Earn Settings", color = GoldAccent, fontWeight = FontWeight.Bold) },
-                text = { OutlinedTextField(value = referBonusInput, onValueChange = { referBonusInput = it }, label = { Text("Bonus Days (New & Referrer)") }, singleLine = true) },
+                text = { OutlinedTextField(value = referBonusInput, onValueChange = { referBonusInput = it }, label = { Text("Bonus Days (New & Referrer)", color = TextLightMuted) }, singleLine = true) },
                 confirmButton = {
                     Button(onClick = {
                         persistConfig(config.copy(referBonusDays = referBonusInput.toIntOrNull() ?: config.referBonusDays))
                         showAdminReferDialog = false; speak("Referral bonus saved")
-                    }, colors = ButtonDefaults.buttonColors(containerColor = GoldBright, contentColor = Color.White)) { Text("SAVE") }
+                    }, colors = ButtonDefaults.buttonColors(containerColor = GoldBright, contentColor = BlueBg)) { Text("SAVE", fontWeight = FontWeight.Bold) }
                 }
             )
         }
 
         if (showAdminTrialDialog) {
             AlertDialog(
-                onDismissRequest = { showAdminTrialDialog = false }, containerColor = CardWhite,
+                onDismissRequest = { showAdminTrialDialog = false }, containerColor = BlueCard,
                 title = { Text("Free Trial Days", color = GoldAccent, fontWeight = FontWeight.Bold) },
-                text = { OutlinedTextField(value = trialDaysInput, onValueChange = { trialDaysInput = it }, label = { Text("Trial Days") }, singleLine = true) },
+                text = { OutlinedTextField(value = trialDaysInput, onValueChange = { trialDaysInput = it }, label = { Text("Trial Days", color = TextLightMuted) }, singleLine = true) },
                 confirmButton = {
                     Button(onClick = {
                         persistConfig(config.copy(trialDays = trialDaysInput.toIntOrNull() ?: config.trialDays))
                         showAdminTrialDialog = false; speak("Free trial saved")
-                    }, colors = ButtonDefaults.buttonColors(containerColor = GoldBright, contentColor = Color.White)) { Text("SAVE") }
+                    }, colors = ButtonDefaults.buttonColors(containerColor = GoldBright, contentColor = BlueBg)) { Text("SAVE", fontWeight = FontWeight.Bold) }
                 }
             )
         }
 
         if (showAdminAboutDialog) {
             AlertDialog(
-                onDismissRequest = { showAdminAboutDialog = false }, containerColor = CardWhite,
+                onDismissRequest = { showAdminAboutDialog = false }, containerColor = BlueCard,
                 title = { Text("Edit About Text", color = GoldAccent, fontWeight = FontWeight.Bold) },
-                text = { OutlinedTextField(value = aboutInput, onValueChange = { aboutInput = it }, label = { Text("About Text (Visible to All Riders)") }) },
+                text = { OutlinedTextField(value = aboutInput, onValueChange = { aboutInput = it }, label = { Text("About Text (Visible to All Riders)", color = TextLightMuted) }) },
                 confirmButton = {
                     Button(onClick = {
                         persistConfig(config.copy(aboutText = aboutInput.trim().ifBlank { config.aboutText }))
                         showAdminAboutDialog = false; speak("About text updated")
-                    }, colors = ButtonDefaults.buttonColors(containerColor = GoldBright, contentColor = Color.White)) { Text("SAVE") }
+                    }, colors = ButtonDefaults.buttonColors(containerColor = GoldBright, contentColor = BlueBg)) { Text("SAVE", fontWeight = FontWeight.Bold) }
                 }
             )
         }
 
         if (callState == "RINGING" && callCallerRole != roleMode) {
             AlertDialog(
-                onDismissRequest = {}, containerColor = CardGoldTint,
+                onDismissRequest = {}, containerColor = BlueSoft,
                 title = { Text("Incoming Call from $callCallerRole", color = GoldAccent, fontWeight = FontWeight.ExtraBold) },
-                text = { Text("Room: $activeCallRoomId", color = TextDark) },
+                text = { Text("Room: $activeCallRoomId", color = TextWhite) },
                 confirmButton = {
                     Button(onClick = {
                         stopRingtone(); db?.child("captain_smart_pro/calls/$activeCallRoomId/state")?.setValue("CONNECTED")
                         callState = "CONNECTED"; CallForegroundService.start(context, "Captain Smart Pro Call", "Connected")
                         if (roleMode == "ADMIN") startCallRecorder(); speak("Call connected"); activeScreen = "CALL"
-                    }, colors = ButtonDefaults.buttonColors(containerColor = GreenSave, contentColor = Color.White)) { Text("ACCEPT") }
+                    }, colors = ButtonDefaults.buttonColors(containerColor = GreenSave, contentColor = TextWhite)) { Text("ACCEPT") }
                 },
                 dismissButton = {
                     Button(onClick = {
                         stopRingtone(); db?.child("captain_smart_pro/calls/$activeCallRoomId/state")?.setValue("DECLINED")
                         callState = "IDLE"; speak("Call declined")
-                    }, colors = ButtonDefaults.buttonColors(containerColor = RedAlert, contentColor = Color.White)) { Text("DECLINE") }
+                    }, colors = ButtonDefaults.buttonColors(containerColor = RedAlert, contentColor = TextWhite)) { Text("DECLINE") }
                 }
             )
         }
@@ -1096,20 +1270,20 @@ fun CaptainSmartProApp(
             var directMsg by remember(rKey) { mutableStateOf("") }
             var customDaysInput by remember(rKey) { mutableStateOf("30") }
             AlertDialog(
-                onDismissRequest = { selectedRiderForDialog = null }, containerColor = CardWhite,
+                onDismissRequest = { selectedRiderForDialog = null }, containerColor = BlueCard,
                 title = { Text("${r.name} • ${r.phone}", color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 15.sp) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("${r.vehicle} • ${if (r.blocked) "BLOCKED" else if (r.online) "Online" else "Offline"} • ${dLeft}d", color = TextMuted, fontSize = 11.sp)
-                        Text("GPS: ${r.lastLat}, ${r.lastLng}", color = GreenSave, fontSize = 11.sp)
+                        Text("${r.vehicle} • ${if (r.blocked) "BLOCKED" else if (r.online) "Online" else "Offline"} • ${dLeft}d", color = TextLightMuted, fontSize = 11.sp)
+                        Text("GPS: ${r.lastLat}, ${r.lastLng}", color = GoldAccent, fontSize = 11.sp)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Button(onClick = { selectedRiderForDialog = null; startRingCall(rKey, "ADMIN") }, colors = ButtonDefaults.buttonColors(containerColor = GoldBright, contentColor = Color.White), modifier = Modifier.weight(1f)) { Text("Ring", fontSize = 11.sp) }
-                            OutlinedButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:${r.lastLat},${r.lastLng}?q=${r.lastLat},${r.lastLng}"))) }, modifier = Modifier.weight(1f)) { Text("Track GPS", color = TextDark, fontSize = 11.sp) }
+                            Button(onClick = { selectedRiderForDialog = null; startRingCall(rKey, "ADMIN") }, colors = ButtonDefaults.buttonColors(containerColor = GoldBright, contentColor = BlueBg), modifier = Modifier.weight(1f)) { Text("Ring", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                            OutlinedButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:${r.lastLat},${r.lastLng}?q=${r.lastLat},${r.lastLng}"))) }, modifier = Modifier.weight(1f)) { Text("Track GPS", color = TextWhite, fontSize = 11.sp) }
                         }
-                        OutlinedTextField(value = customDaysInput, onValueChange = { customDaysInput = it }, label = { Text("Days") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = customDaysInput, onValueChange = { customDaysInput = it }, label = { Text("Days", color = TextLightMuted) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Button(onClick = { approveRiderPayment(r, customDaysInput.toIntOrNull() ?: 30); selectedRiderForDialog = null }, colors = ButtonDefaults.buttonColors(containerColor = GreenSave, contentColor = Color.White), modifier = Modifier.weight(1f)) { Text("Approve", fontSize = 10.sp) }
-                            Button(onClick = { rejectFakePayment(r); selectedRiderForDialog = null }, colors = ButtonDefaults.buttonColors(containerColor = RedAlert, contentColor = Color.White), modifier = Modifier.weight(1f)) { Text("Fake Cancel", fontSize = 10.sp) }
+                            Button(onClick = { approveRiderPayment(r, customDaysInput.toIntOrNull() ?: 30); selectedRiderForDialog = null }, colors = ButtonDefaults.buttonColors(containerColor = GreenSave, contentColor = TextWhite), modifier = Modifier.weight(1f)) { Text("Approve", fontSize = 10.sp) }
+                            Button(onClick = { rejectFakePayment(r); selectedRiderForDialog = null }, colors = ButtonDefaults.buttonColors(containerColor = RedAlert, contentColor = TextWhite), modifier = Modifier.weight(1f)) { Text("Fake Cancel", fontSize = 10.sp) }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             OutlinedButton(onClick = {
@@ -1122,30 +1296,30 @@ fun CaptainSmartProApp(
                                 speak("Account deleted"); selectedRiderForDialog = null
                             }, modifier = Modifier.weight(1f)) { Text("Delete ID", color = RedAlert, fontSize = 10.sp) }
                         }
-                        OutlinedTextField(value = directMsg, onValueChange = { directMsg = it }, placeholder = { Text("Send message...") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = directMsg, onValueChange = { directMsg = it }, placeholder = { Text("Send message...", color = TextLightMuted) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         Button(onClick = {
                             if (directMsg.isNotBlank()) {
                                 val now = System.currentTimeMillis()
                                 val item = ChatItem(id = "d_$now", channel = "DIRECT", senderName = "Admin", senderPhone = r.phone, text = directMsg.trim(), fromAdmin = true, timestamp = now, expiresAt = now + 12L * 3600_000L)
                                 db?.child("captain_smart_pro/chats/${item.id}")?.setValue(item); directMsg = ""; speak("Message sent")
                             }
-                        }, colors = ButtonDefaults.buttonColors(containerColor = GoldBright, contentColor = Color.White), modifier = Modifier.fillMaxWidth()) { Text("Send Message", fontSize = 11.sp) }
+                        }, colors = ButtonDefaults.buttonColors(containerColor = GoldBright, contentColor = BlueBg), modifier = Modifier.fillMaxWidth()) { Text("Send Message", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
                     }
                 },
                 confirmButton = { TextButton(onClick = { selectedRiderForDialog = null }) { Text("CLOSE", color = GoldAccent) } }
             )
         }
 
-        Scaffold(containerColor = BgLight) { pad ->
+        Scaffold(containerColor = BlueBg) { pad ->
             Column(
                 modifier = Modifier.fillMaxSize().padding(pad).padding(horizontal = 8.dp, vertical = 6.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 if (callState == "CONNECTED" && activeScreen != "CALL") {
-                    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F5E9)), border = BorderStroke(1.dp, GreenSave), modifier = Modifier.fillMaxWidth().clickable { activeScreen = "CALL" }) {
+                    Card(colors = CardDefaults.cardColors(containerColor = GreenSave), border = BorderStroke(1.dp, GoldBorder), modifier = Modifier.fillMaxWidth().clickable { activeScreen = "CALL" }) {
                         Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("● Call Active ${String.format("%02d:%02d", callSeconds / 60, callSeconds % 60)}", color = GreenSave, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            Text("END", color = RedAlert, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable {
+                            Text("● Call Active ${String.format("%02d:%02d", callSeconds / 60, callSeconds % 60)}", color = TextWhite, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text("END", color = TextWhite, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable {
                                 stopRingtone(); callState = "IDLE"; db?.child("captain_smart_pro/calls/$activeCallRoomId/state")?.setValue("ENDED")
                                 stopCallRecorderAndSave(); CallForegroundService.stop(context); speak("Call ended")
                             })
@@ -1156,7 +1330,7 @@ fun CaptainSmartProApp(
                 // Header
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Surface(
-                        color = CardGoldTint, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.5.dp, GoldBorder),
+                        color = BlueCard, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.5.dp, GoldBorder),
                         modifier = Modifier.shadow(3.dp, RoundedCornerShape(10.dp)).clickable {
                             roleMode = if (roleMode == "ADMIN") "RIDER" else "ADMIN"
                             activeScreen = if (roleMode == "RIDER" && !hasActivePlan && riderSetupDone) "PLANS" else "HOME"
@@ -1165,7 +1339,7 @@ fun CaptainSmartProApp(
                     ) {
                         Row(Modifier.padding(horizontal = 9.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.Shield, null, tint = GoldAccent, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(4.dp)); Text("ADMIN", color = TextDark, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.width(4.dp)); Text("ADMIN", color = TextWhite, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     }
 
@@ -1173,20 +1347,20 @@ fun CaptainSmartProApp(
                         VehicleSculptedBadge(currentRider.vehicle, currentRider.photoUri, 38) { activeScreen = "ONBOARDING" }
                         Column(Modifier.weight(1f)) {
                             Text("Captain Smart Pro", color = GoldAccent, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, maxLines = 1)
-                            Text("${currentRider.name.ifBlank { "New Rider" }} • ID:${currentRider.phone.ifBlank { "-" }} • $badgeValidity", color = TextDark, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(if (config.adminOnline) "● Admin Online" else "● Admin Offline", color = if (config.adminOnline) GreenSave else RedAlert, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text("${currentRider.name.ifBlank { "New Rider" }} • ID:${currentRider.phone.ifBlank { "-" }} • $badgeValidity", color = TextWhite, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(if (config.adminOnline) "● Admin Online" else "● Admin Offline", color = if (config.adminOnline) GoldAccent else RedAlert, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
-                        Surface(color = CardGoldTint, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.5.dp, GoldBorder), modifier = Modifier.clickable { menuExpanded = true }) {
+                        Surface(color = BlueCard, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.5.dp, GoldBorder), modifier = Modifier.clickable { menuExpanded = true }) {
                             Icon(Icons.Default.MoreVert, null, tint = GoldAccent, modifier = Modifier.padding(8.dp))
                         }
                     } else {
                         Column(Modifier.weight(1f)) {
                             Text("Captain Smart Pro", color = GoldAccent, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, maxLines = 1)
-                            Text(if (config.adminOnline) "● Admin Online • $networkStatus" else "● Admin Offline • $networkStatus", color = if (config.adminOnline) GreenSave else RedAlert, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text(if (config.adminOnline) "● Admin Online • $networkStatus" else "● Admin Offline • $networkStatus", color = if (config.adminOnline) GoldAccent else RedAlert, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
                         Surface(
-                            color = if (callState == "IDLE") CardGoldTint else RedAlert, shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, if (callState == "IDLE") GoldBorder else RedAlert),
+                            color = if (callState == "IDLE") BlueCard else RedAlert, shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, GoldBorder),
                             modifier = Modifier.clickable {
                                 if (callState == "IDLE") {
                                     val nextOnline = !config.adminOnline
@@ -1199,42 +1373,42 @@ fun CaptainSmartProApp(
                                 }
                             }
                         ) {
-                            Text(if (callState != "IDLE") "CALL OFF" else if (config.adminOnline) "ONLINE" else "OFFLINE", color = if (callState != "IDLE") Color.White else if (config.adminOnline) GreenSave else RedAlert, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 9.dp, vertical = 8.dp))
+                            Text(if (callState != "IDLE") "CALL OFF" else if (config.adminOnline) "ONLINE" else "OFFLINE", color = TextWhite, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 9.dp, vertical = 8.dp))
                         }
-                        Surface(color = CardGoldTint, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.5.dp, GoldBorder), modifier = Modifier.clickable { menuExpanded = true }) {
+                        Surface(color = BlueCard, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.5.dp, GoldBorder), modifier = Modifier.clickable { menuExpanded = true }) {
                             Icon(Icons.Default.MoreVert, null, tint = GoldAccent, modifier = Modifier.padding(8.dp))
                         }
                     }
 
-                    DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }, containerColor = CardWhite) {
+                    DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }, containerColor = BlueCard) {
                         if (roleMode == "ADMIN" && adminUnlocked) {
                             DropdownMenuItem(text = { Text("👥 ${tr("group_chat", lang)}", color = GoldAccent) }, onClick = { menuExpanded = false; activeScreen = "GROUP_24H" })
-                            DropdownMenuItem(text = { Text("💳 Subscription & Riders", color = TextDark) }, onClick = { menuExpanded = false; riderListFilter = "ALL"; activeScreen = "RIDER_LIST" })
-                            DropdownMenuItem(text = { Text("🏷️ Plans, Discounts, UPI & QR", color = TextDark) }, onClick = { menuExpanded = false; showAdminPlanDialog = true })
-                            DropdownMenuItem(text = { Text("🔗 Social Media Links", color = TextDark) }, onClick = { menuExpanded = false; showAdminSocialDialog = true })
-                            DropdownMenuItem(text = { Text("🎁 Refer & Earn Settings", color = TextDark) }, onClick = { menuExpanded = false; showAdminReferDialog = true })
-                            DropdownMenuItem(text = { Text("⏳ Free Trial Days", color = TextDark) }, onClick = { menuExpanded = false; showAdminTrialDialog = true })
-                            DropdownMenuItem(text = { Text("✏️ Edit About Text", color = TextDark) }, onClick = { menuExpanded = false; showAdminAboutDialog = true })
-                            DropdownMenuItem(text = { Text("💬 ${tr("live_chat", lang)}", color = TextDark) }, onClick = { menuExpanded = false; activeScreen = "DIRECT_CHAT" })
-                            DropdownMenuItem(text = { Text("🌐 ${tr("language", lang)} ($lang)", color = TextDark) }, onClick = { menuExpanded = false; showLanguageDialog = true })
+                            DropdownMenuItem(text = { Text("💳 Subscription & Riders", color = TextWhite) }, onClick = { menuExpanded = false; riderListFilter = "ALL"; activeScreen = "RIDER_LIST" })
+                            DropdownMenuItem(text = { Text("🏷️ Plans, Discounts, UPI & QR", color = TextWhite) }, onClick = { menuExpanded = false; showAdminPlanDialog = true })
+                            DropdownMenuItem(text = { Text("🔗 Social Media Links", color = TextWhite) }, onClick = { menuExpanded = false; showAdminSocialDialog = true })
+                            DropdownMenuItem(text = { Text("🎁 Refer & Earn Settings", color = TextWhite) }, onClick = { menuExpanded = false; showAdminReferDialog = true })
+                            DropdownMenuItem(text = { Text("⏳ Free Trial Days", color = TextWhite) }, onClick = { menuExpanded = false; showAdminTrialDialog = true })
+                            DropdownMenuItem(text = { Text("✏️ Edit About Text", color = TextWhite) }, onClick = { menuExpanded = false; showAdminAboutDialog = true })
+                            DropdownMenuItem(text = { Text("💬 ${tr("live_chat", lang)}", color = TextWhite) }, onClick = { menuExpanded = false; activeScreen = "DIRECT_CHAT" })
+                            DropdownMenuItem(text = { Text("🌐 ${tr("language", lang)} ($lang)", color = TextWhite) }, onClick = { menuExpanded = false; showLanguageDialog = true })
                             DropdownMenuItem(text = { Text("🏍️ Rider Panel", color = GoldAccent) }, onClick = { menuExpanded = false; roleMode = "RIDER"; activeScreen = if (hasActivePlan) "HOME" else "PLANS" })
                         } else if (roleMode == "RIDER") {
                             DropdownMenuItem(text = { Text("🏷️ ${tr("plans", lang)} & QR", color = GoldAccent) }, onClick = { menuExpanded = false; activeScreen = "PLANS" })
-                            DropdownMenuItem(text = { Text("💬 ${tr("live_chat", lang)}", color = TextDark) }, onClick = { menuExpanded = false; activeScreen = "DIRECT_CHAT" })
+                            DropdownMenuItem(text = { Text("💬 ${tr("live_chat", lang)}", color = TextWhite) }, onClick = { menuExpanded = false; activeScreen = "DIRECT_CHAT" })
                             if (hasActivePlan && !isBlockedRider) {
                                 DropdownMenuItem(text = { Text("👥 ${tr("group_chat", lang)}", color = GoldAccent) }, onClick = { menuExpanded = false; activeScreen = "GROUP_24H" })
-                                DropdownMenuItem(text = { Text("📞 ${tr("admin_call", lang)}", color = TextDark) }, onClick = { menuExpanded = false; startRingCall(sanitizePhoneKey(currentRider.phone, deviceId), "RIDER") })
-                                DropdownMenuItem(text = { Text("🎁 ${tr("refer_earn", lang)} (+${config.referBonusDays}d)", color = TextDark) }, onClick = { menuExpanded = false; activeScreen = "REFER" })
-                                DropdownMenuItem(text = { Text("📜 ${tr("history", lang)}", color = TextDark) }, onClick = { menuExpanded = false; activeScreen = "HISTORY" })
-                                DropdownMenuItem(text = { Text("🌐 ${tr("language", lang)} ($lang)", color = TextDark) }, onClick = { menuExpanded = false; showLanguageDialog = true })
-                                DropdownMenuItem(text = { Text("ℹ️ ${tr("about", lang)}", color = TextDark) }, onClick = { menuExpanded = false; showAboutDialog = true })
+                                DropdownMenuItem(text = { Text("📞 ${tr("admin_call", lang)}", color = TextWhite) }, onClick = { menuExpanded = false; startRingCall(sanitizePhoneKey(currentRider.phone, deviceId), "RIDER") })
+                                DropdownMenuItem(text = { Text("🎁 ${tr("refer_earn", lang)} (+${config.referBonusDays}d)", color = TextWhite) }, onClick = { menuExpanded = false; activeScreen = "REFER" })
+                                DropdownMenuItem(text = { Text("📜 ${tr("history", lang)}", color = TextWhite) }, onClick = { menuExpanded = false; activeScreen = "HISTORY" })
+                                DropdownMenuItem(text = { Text("🌐 ${tr("language", lang)} ($lang)", color = TextWhite) }, onClick = { menuExpanded = false; showLanguageDialog = true })
+                                DropdownMenuItem(text = { Text("ℹ️ ${tr("about", lang)}", color = TextWhite) }, onClick = { menuExpanded = false; showAboutDialog = true })
                             }
                         }
                     }
                 }
 
                 if (config.pinnedNotice.isNotBlank()) {
-                    Card(colors = CardDefaults.cardColors(containerColor = CardGoldTint), border = BorderStroke(1.dp, GoldBorder)) {
+                    Card(colors = CardDefaults.cardColors(containerColor = BlueCard), border = BorderStroke(1.dp, GoldBorder)) {
                         Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text(config.pinnedNotice, color = GoldAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                             if (roleMode == "ADMIN" && adminUnlocked) {
@@ -1247,7 +1421,7 @@ fun CaptainSmartProApp(
                 if (activeScreen != "HOME" && !(planExpiredForRider && activeScreen == "PLANS") && !isBlockedRider) {
                     OutlinedButton(onClick = { activeScreen = "HOME"; speak("Home") }, border = BorderStroke(1.dp, GoldBorder), modifier = Modifier.height(36.dp)) {
                         Icon(Icons.Default.ArrowBack, null, tint = GoldAccent, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp)); Text(tr("back", lang), color = GoldAccent, fontSize = 12.sp)
+                        Spacer(Modifier.width(4.dp)); Text(tr("back", lang), color = TextWhite, fontSize = 12.sp)
                     }
                 }
 
@@ -1255,14 +1429,14 @@ fun CaptainSmartProApp(
                     roleMode == "ADMIN" && !adminUnlocked -> {
                         if (isSuspended1h) {
                             val minsLeft = ((suspendedUntil - System.currentTimeMillis()) / 60_000L).coerceAtLeast(1L)
-                            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFFFEBEE)), border = BorderStroke(1.dp, RedAlert)) {
-                                Text("Suspended for 1 hour ($minsLeft min left) due to 7 wrong password attempts.", color = RedAlert, modifier = Modifier.padding(14.dp))
+                            Card(colors = CardDefaults.cardColors(containerColor = RedAlert), border = BorderStroke(1.dp, GoldBorder)) {
+                                Text("Suspended for 1 hour ($minsLeft min left) due to 7 wrong password attempts.", color = TextWhite, modifier = Modifier.padding(14.dp))
                             }
                         } else if (!adminPasswordPassed) {
-                            Card(colors = CardDefaults.cardColors(containerColor = CardWhite), border = BorderStroke(1.dp, GoldBorder)) {
+                            Card(colors = CardDefaults.cardColors(containerColor = BlueCard), border = BorderStroke(1.dp, GoldBorder)) {
                                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Text("Admin Password", color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                                    OutlinedTextField(value = adminPinInput, onValueChange = { adminPinInput = it }, label = { Text("Enter Password") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+                                    OutlinedTextField(value = adminPinInput, onValueChange = { adminPinInput = it }, label = { Text("Enter Password", color = TextLightMuted) }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
                                     Button(onClick = {
                                         if (adminPinInput.trim() == "dinakeot1990") {
                                             failedAttempts = 0; prefs.edit().putInt("failed_pin_count", 0).apply(); adminPinInput = ""
@@ -1272,30 +1446,30 @@ fun CaptainSmartProApp(
                                             if (failedAttempts >= 7) { suspendedUntil = System.currentTimeMillis() + 3600_000L; prefs.edit().putLong("suspended_until", suspendedUntil).apply() }
                                             speak("Wrong password"); Toast.makeText(context, "Wrong password ($failedAttempts/7)", Toast.LENGTH_SHORT).show()
                                         }
-                                    }, colors = ButtonDefaults.buttonColors(containerColor = GoldBright, contentColor = Color.White), modifier = Modifier.fillMaxWidth()) { Text("CONTINUE", fontWeight = FontWeight.Bold) }
+                                    }, colors = ButtonDefaults.buttonColors(containerColor = GoldBright, contentColor = BlueBg), modifier = Modifier.fillMaxWidth()) { Text("CONTINUE", fontWeight = FontWeight.Bold) }
                                 }
                             }
                         } else {
-                            Card(colors = CardDefaults.cardColors(containerColor = CardWhite), border = BorderStroke(1.dp, GoldBorder)) {
+                            Card(colors = CardDefaults.cardColors(containerColor = BlueCard), border = BorderStroke(1.dp, GoldBorder)) {
                                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Text("New Device Verification", color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                                    Text("What is your wife name?", color = TextDark)
-                                    OutlinedTextField(value = adminWifeAnswer, onValueChange = { adminWifeAnswer = it }, label = { Text("Answer") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                    Text("What is your wife name?", color = TextWhite)
+                                    OutlinedTextField(value = adminWifeAnswer, onValueChange = { adminWifeAnswer = it }, label = { Text("Answer", color = TextLightMuted) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                                     Button(onClick = {
                                         if (adminWifeAnswer.trim().equals("Bobita Gowala Keot", ignoreCase = true)) {
                                             prefs.edit().putBoolean("admin_dev_$deviceId", true).apply(); adminWifeAnswer = ""; adminPasswordPassed = false; adminUnlocked = true; speak("Admin verified")
                                         } else { speak("Incorrect answer"); Toast.makeText(context, "Incorrect answer", Toast.LENGTH_SHORT).show() }
-                                    }, colors = ButtonDefaults.buttonColors(containerColor = GoldBright, contentColor = Color.White), modifier = Modifier.fillMaxWidth()) { Text("VERIFY & OPEN ADMIN", fontWeight = FontWeight.Bold) }
+                                    }, colors = ButtonDefaults.buttonColors(containerColor = GoldBright, contentColor = BlueBg), modifier = Modifier.fillMaxWidth()) { Text("VERIFY & OPEN ADMIN", fontWeight = FontWeight.Bold) }
                                 }
                             }
                         }
                     }
 
                     isBlockedRider -> {
-                        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFFFEBEE)), border = BorderStroke(1.5.dp, RedAlert)) {
+                        Card(colors = CardDefaults.cardColors(containerColor = BlueCard), border = BorderStroke(1.5.dp, RedAlert)) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("Account Blocked by Admin", color = RedAlert, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
-                                Text("Send an apology with photo, video, audio recording, or message. Admin will review and unblock your account.", color = TextDark, fontSize = 12.sp)
+                                Text("Account Blocked by Admin", color = GoldAccent, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                                Text("Send an apology with photo, video, audio recording, or message. Admin will review and unblock your account.", color = TextWhite, fontSize = 12.sp)
                                 ChatComposer(
                                     context = context, channel = "DIRECT", ttlHours = 24,
                                     senderName = currentRider.name.ifBlank { "Rider" }, senderPhone = currentRider.phone,
@@ -1329,25 +1503,25 @@ fun CaptainSmartProApp(
                     }
 
                     activeScreen == "ONBOARDING" -> {
-                        Card(colors = CardDefaults.cardColors(containerColor = CardWhite), border = BorderStroke(1.5.dp, GoldBorder), modifier = Modifier.shadow(4.dp, RoundedCornerShape(12.dp))) {
+                        Card(colors = CardDefaults.cardColors(containerColor = BlueCard), border = BorderStroke(1.5.dp, GoldBorder), modifier = Modifier.shadow(4.dp, RoundedCornerShape(12.dp))) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                                 Text("Rider Registration (One Number = One ID)", color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                                 Box(
                                     modifier = Modifier.size(64.dp).align(Alignment.CenterHorizontally).clip(CircleShape)
-                                        .background(CardGoldTint).border(2.dp, if (photoInput.isNotBlank()) GreenSave else GoldBorder, CircleShape)
+                                        .background(BlueSoft).border(2.dp, if (photoInput.isNotBlank()) GreenSave else GoldBorder, CircleShape)
                                         .clickable { galleryProfileLauncher.launch("image/*") },
                                     contentAlignment = Alignment.Center
-                                ) { Icon(if (photoInput.isNotBlank()) Icons.Default.CheckCircle else Icons.Default.AddAPhoto, null, tint = if (photoInput.isNotBlank()) GreenSave else GoldAccent, modifier = Modifier.size(28.dp)) }
-                                OutlinedTextField(value = nameInput, onValueChange = { nameInput = it }, label = { Text("Full Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                                OutlinedTextField(value = phoneInput, onValueChange = { phoneInput = it.filter { ch -> ch.isDigit() }.take(10) }, label = { Text("10-Digit Mobile Number (ID) *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                                OutlinedTextField(value = referrerInput, onValueChange = { referrerInput = it.filter { ch -> ch.isDigit() }.take(10) }, label = { Text("Referrer Mobile (Optional +${config.referBonusDays}d)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                ) { Icon(if (photoInput.isNotBlank()) Icons.Default.CheckCircle else Icons.Default.AddAPhoto, null, tint = GoldAccent, modifier = Modifier.size(28.dp)) }
+                                OutlinedTextField(value = nameInput, onValueChange = { nameInput = it }, label = { Text("Full Name *", color = TextLightMuted) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                OutlinedTextField(value = phoneInput, onValueChange = { phoneInput = it.filter { ch -> ch.isDigit() }.take(10) }, label = { Text("10-Digit Mobile Number (ID) *", color = TextLightMuted) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                OutlinedTextField(value = referrerInput, onValueChange = { referrerInput = it.filter { ch -> ch.isDigit() }.take(10) }, label = { Text("Referrer Mobile (Optional +${config.referBonusDays}d)", color = TextLightMuted) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     listOf("Bike", "Scooty", "EV Scooty", "Auto", "E-Rickshaw", "Cab").forEach { v ->
                                         val selected = vehicleInput == v
-                                        Surface(color = if (selected) GoldBright else CardGoldTint, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.5.dp, if (selected) GoldAccent else GoldBorder), modifier = Modifier.clickable { vehicleInput = v; speak(v) }) {
+                                        Surface(color = if (selected) GoldBright else BlueSoft, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.5.dp, if (selected) GoldAccent else GoldBorder), modifier = Modifier.clickable { vehicleInput = v; speak(v) }) {
                                             Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                                 VehicleSculptedBadge(v, "", 22)
-                                                Text(v, color = if (selected) Color.White else TextDark, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                                Text(v, color = if (selected) BlueBg else TextWhite, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                             }
                                         }
                                     }
@@ -1384,50 +1558,41 @@ fun CaptainSmartProApp(
                                             syncLiveLocationOnce(); speak("Account saved"); activeScreen = if (updated.planExpiresAt > System.currentTimeMillis()) "HOME" else "PLANS"
                                         }
                                     }
-                                }, colors = ButtonDefaults.buttonColors(containerColor = GoldBright, contentColor = Color.White), modifier = Modifier.fillMaxWidth()) { Text("SAVE & OPEN APP", fontWeight = FontWeight.Bold) }
+                                }, colors = ButtonDefaults.buttonColors(containerColor = GoldBright, contentColor = BlueBg), modifier = Modifier.fillMaxWidth()) { Text("SAVE & OPEN APP", fontWeight = FontWeight.Bold) }
                             }
                         }
                     }
 
                     activeScreen == "PLANS" -> {
                         val quotes = buildMainPlanQuotes(config)
-                        Card(colors = CardDefaults.cardColors(containerColor = CardGoldTint), border = BorderStroke(1.5.dp, GoldBorder), modifier = Modifier.shadow(4.dp, RoundedCornerShape(12.dp))) {
+                        Card(colors = CardDefaults.cardColors(containerColor = BlueCard), border = BorderStroke(1.5.dp, GoldBorder), modifier = Modifier.shadow(4.dp, RoundedCornerShape(12.dp))) {
                             Column(Modifier.fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(if (planExpiredForRider) "Subscription Expired — Recharge Needed" else "${tr("plans", lang)} • $badgeValidity", color = if (planExpiredForRider) RedAlert else GoldAccent, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-                                Text("UPI ID: ${config.upiId}", color = TextDark, fontSize = 12.sp)
+                                Text(if (planExpiredForRider) "Subscription Expired — Recharge Needed" else "${tr("plans", lang)} • $badgeValidity", color = GoldAccent, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                                Text("UPI ID: ${config.upiId}", color = TextWhite, fontSize = 12.sp)
                                 LocalUriPreview(config.qrCodeUri, Modifier.size(160.dp).clip(RoundedCornerShape(12.dp)).border(1.5.dp, GoldBorder, RoundedCornerShape(12.dp)))
                                 if (planExpiredForRider) {
-                                    Button(onClick = { speak("Closing app"); onCloseApp() }, colors = ButtonDefaults.buttonColors(containerColor = RedAlert, contentColor = Color.White), modifier = Modifier.fillMaxWidth()) { Text("CLOSE APP", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                                    Button(onClick = { speak("Closing app"); onCloseApp() }, colors = ButtonDefaults.buttonColors(containerColor = RedAlert, contentColor = TextWhite), modifier = Modifier.fillMaxWidth()) { Text("CLOSE APP", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
                                 }
                             }
                         }
                         quotes.forEach { q ->
-                            Card(colors = CardDefaults.cardColors(containerColor = CardWhite), border = BorderStroke(1.5.dp, GoldBorder), modifier = Modifier.shadow(3.dp, RoundedCornerShape(12.dp))) {
+                            Card(colors = CardDefaults.cardColors(containerColor = BlueSoft), border = BorderStroke(1.5.dp, GoldBorder), modifier = Modifier.shadow(3.dp, RoundedCornerShape(12.dp))) {
                                 Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                         Text(q.label, color = GoldAccent, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-                                        Surface(color = GreenSave, shape = RoundedCornerShape(6.dp)) { Text("${q.discountPercent}% OFF", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)) }
+                                        Surface(color = GreenSave, shape = RoundedCornerShape(6.dp)) { Text("${q.discountPercent}% OFF", color = TextWhite, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)) }
                                     }
-                                    Text("Base ₹${q.basePrice} → Final ₹${q.finalPrice} • +${q.daysToAdd}d", color = TextDark, fontSize = 12.sp)
+                                    Text("Base ₹${q.basePrice} → Final ₹${q.finalPrice} • +${q.daysToAdd}d", color = TextWhite, fontSize = 12.sp)
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Button(onClick = { selectedPlanForProof = "${q.label} (₹${q.finalPrice})"; selectedPlanDays = q.daysToAdd; openUpiPaymentChooser(context, config.upiId, "Captain Smart Pro", q.finalPrice, q.label) }, colors = ButtonDefaults.buttonColors(containerColor = GreenSave, contentColor = Color.White), modifier = Modifier.weight(1f)) { Text("Pay UPI ₹${q.finalPrice}", fontWeight = FontWeight.Bold, fontSize = 11.sp) }
+                                        Button(onClick = { selectedPlanForProof = "${q.label} (₹${q.finalPrice})"; selectedPlanDays = q.daysToAdd; openUpiPaymentChooser(context, config.upiId, "Captain Smart Pro", q.finalPrice, q.label) }, colors = ButtonDefaults.buttonColors(containerColor = GreenSave, contentColor = TextWhite), modifier = Modifier.weight(1f)) { Text("Pay UPI ₹${q.finalPrice}", fontWeight = FontWeight.Bold, fontSize = 11.sp) }
                                         Button(onClick = {
                                             selectedPlanForProof = "${q.label} (₹${q.finalPrice})"; selectedPlanDays = q.daysToAdd
                                             val rKey = sanitizePhoneKey(currentRider.phone, deviceId)
                                             db?.child("captain_smart_pro/riders/$rKey/paymentStatus")?.setValue("PENDING")
                                             pushSystemNotification(context, "Payment Proof Requested", "${currentRider.name} selected ${q.label}", 2099, "DIRECT_CHAT", rKey)
                                             activeScreen = "DIRECT_CHAT"
-                                        }, colors = ButtonDefaults.buttonColors(containerColor = GoldBright, contentColor = Color.White), modifier = Modifier.weight(1f)) { Text(tr("send_proof", lang), fontWeight = FontWeight.Bold, fontSize = 11.sp) }
+                                        }, colors = ButtonDefaults.buttonColors(containerColor = GoldBright, contentColor = BlueBg), modifier = Modifier.weight(1f)) { Text(tr("send_proof", lang), fontWeight = FontWeight.Bold, fontSize = 11.sp) }
                                     }
-                                }
-                            }
-                        }
-                        if (planExpiredForRider) {
-                            Card(colors = CardDefaults.cardColors(containerColor = CardGoldTint), border = BorderStroke(1.5.dp, GoldBorder), modifier = Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Box(modifier = Modifier.size(54.dp).clip(CircleShape).background(CardWhite).border(1.5.dp, GoldBorder, CircleShape), contentAlignment = Alignment.Center) { Icon(Icons.Default.WorkspacePremium, null, tint = GoldAccent, modifier = Modifier.size(28.dp)) }
-                                    Text("Recharge & Unlock Captain Smart Pro", color = GoldAccent, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, textAlign = TextAlign.Center)
-                                    Text("Complete your recharge and send screenshot to Admin to activate your plan. Enjoy fast auto-accept, live GPS, group chat, and full fleet benefits.", color = TextDark, fontSize = 12.sp, textAlign = TextAlign.Center)
                                 }
                             }
                         }
@@ -1435,16 +1600,16 @@ fun CaptainSmartProApp(
 
                     activeScreen == "REFER" -> {
                         val myCode = currentRider.phone.ifBlank { "Set Mobile in Profile" }
-                        Card(colors = CardDefaults.cardColors(containerColor = CardGoldTint), border = BorderStroke(1.5.dp, GoldBorder), modifier = Modifier.shadow(4.dp, RoundedCornerShape(12.dp))) {
+                        Card(colors = CardDefaults.cardColors(containerColor = BlueCard), border = BorderStroke(1.5.dp, GoldBorder), modifier = Modifier.shadow(4.dp, RoundedCornerShape(12.dp))) {
                             Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Box(modifier = Modifier.size(64.dp).clip(CircleShape).background(CardWhite).border(2.dp, GoldBorder, CircleShape), contentAlignment = Alignment.Center) { Icon(Icons.Default.CardGiftcard, null, tint = GoldAccent, modifier = Modifier.size(34.dp)) }
+                                Box(modifier = Modifier.size(64.dp).clip(CircleShape).background(BlueSoft).border(2.dp, GoldBorder, CircleShape), contentAlignment = Alignment.Center) { Icon(Icons.Default.CardGiftcard, null, tint = GoldAccent, modifier = Modifier.size(34.dp)) }
                                 Text(tr("refer_earn", lang), color = GoldAccent, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
-                                Text("New & Referrer both get +${config.referBonusDays} Free Days", color = TextDark, fontSize = 13.sp, textAlign = TextAlign.Center)
-                                Surface(color = CardWhite, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, GoldBorder)) { Text("Code: $myCode", color = GoldAccent, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) }
+                                Text("New & Referrer both get +${config.referBonusDays} Free Days", color = TextWhite, fontSize = 13.sp, textAlign = TextAlign.Center)
+                                Surface(color = BlueSoft, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, GoldBorder)) { Text("Code: $myCode", color = GoldAccent, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) }
                                 Button(onClick = {
                                     val share = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, "Join Captain Smart Pro with refer code $myCode and get +${config.referBonusDays} free days!") }
                                     context.startActivity(Intent.createChooser(share, "Share Refer Code")); speak("Sharing refer code")
-                                }, colors = ButtonDefaults.buttonColors(containerColor = GoldBright, contentColor = Color.White), modifier = Modifier.fillMaxWidth()) { Text("SHARE REFER CODE", fontWeight = FontWeight.Bold) }
+                                }, colors = ButtonDefaults.buttonColors(containerColor = GoldBright, contentColor = BlueBg), modifier = Modifier.fillMaxWidth()) { Text("SHARE REFER CODE", fontWeight = FontWeight.Bold) }
                             }
                         }
                     }
@@ -1453,15 +1618,15 @@ fun CaptainSmartProApp(
                         val now = System.currentTimeMillis()
                         val myId = currentRider.phone.ifBlank { "-" }
                         val visibleRiders = if (roleMode == "ADMIN") riders else riders.filter { it.online }
-                        Card(colors = CardDefaults.cardColors(containerColor = CardGoldTint), border = BorderStroke(1.dp, GoldBorder)) {
+                        Card(colors = CardDefaults.cardColors(containerColor = BlueCard), border = BorderStroke(1.dp, GoldBorder)) {
                             Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text("Captain Smart Pro Group • Your ID: $myId", color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     visibleRiders.forEach { r ->
-                                        Surface(color = CardWhite, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, GoldBorder)) {
+                                        Surface(color = BlueSoft, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, GoldBorder)) {
                                             Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                                 VehicleSculptedBadge(r.vehicle, r.photoUri, 20)
-                                                Text(r.name, color = TextDark, fontSize = 11.sp)
+                                                Text(r.name, color = TextWhite, fontSize = 11.sp)
                                             }
                                         }
                                     }
@@ -1472,7 +1637,7 @@ fun CaptainSmartProApp(
                                             val next = !config.groupCallInviteActive; config = config.copy(groupCallInviteActive = next)
                                             db?.child("captain_smart_pro/config/groupCallInviteActive")?.setValue(next)
                                             if (next) CallForegroundService.start(context, "Group Audio Call", "Admin invited riders") else CallForegroundService.stop(context)
-                                        }, colors = ButtonDefaults.buttonColors(containerColor = GoldBright, contentColor = Color.White)) { Text(if (config.groupCallInviteActive) "End Group Call" else "Invite Group Call", fontSize = 11.sp) }
+                                        }, colors = ButtonDefaults.buttonColors(containerColor = GoldBright, contentColor = BlueBg)) { Text(if (config.groupCallInviteActive) "End Group Call" else "Invite Group Call", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
                                         OutlinedButton(onClick = {
                                             val next = !config.groupOnlyAdminCanSend; config = config.copy(groupOnlyAdminCanSend = next)
                                             db?.child("captain_smart_pro/config/groupOnlyAdminCanSend")?.setValue(next)
@@ -1481,19 +1646,19 @@ fun CaptainSmartProApp(
                                         Button(onClick = {
                                             groupCallJoined = !groupCallJoined
                                             if (groupCallJoined) CallForegroundService.start(context, "Group Audio Call", "Joined group call") else CallForegroundService.stop(context)
-                                        }, colors = ButtonDefaults.buttonColors(containerColor = GreenSave, contentColor = Color.White)) { Text(if (groupCallJoined) "Leave Call" else "Join Group Call", fontSize = 11.sp) }
+                                        }, colors = ButtonDefaults.buttonColors(containerColor = GreenSave, contentColor = TextWhite)) { Text(if (groupCallJoined) "Leave Call" else "Join Group Call", fontSize = 11.sp) }
                                     }
                                 }
                             }
                         }
                         chats.filter { it.channel == "GROUP" && !isExpiredHours(it.timestamp, 24, now) }.forEach { m ->
-                            Card(colors = CardDefaults.cardColors(containerColor = CardWhite), border = BorderStroke(1.dp, GoldBorder)) {
+                            Card(colors = CardDefaults.cardColors(containerColor = BlueCard), border = BorderStroke(1.dp, GoldBorder)) {
                                 Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     VehicleSculptedBadge(m.senderVehicle, m.senderPhotoUri, 34)
                                     Column(Modifier.weight(1f)) {
                                         Text(if (m.fromAdmin) "Admin • ${m.mediaType}" else "${m.senderName} • ${m.mediaType}", color = GoldAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                        if (m.text.isNotBlank()) Text(m.text, color = TextDark, fontSize = 13.sp)
-                                        if (m.mediaLabel.isNotBlank()) Text("${m.mediaType}: ${m.mediaLabel} (24h)", color = GreenSave, fontSize = 11.sp)
+                                        if (m.text.isNotBlank()) Text(m.text, color = TextWhite, fontSize = 13.sp)
+                                        if (m.mediaLabel.isNotBlank()) Text("${m.mediaType}: ${m.mediaLabel} (24h)", color = TextLightMuted, fontSize = 11.sp)
                                     }
                                 }
                             }
@@ -1534,16 +1699,16 @@ fun CaptainSmartProApp(
                             val matchedRider = riders.firstOrNull { sanitizePhoneKey(it.phone, it.id) == rKey }
                                 ?: RiderAccount(name = m.senderName, phone = m.senderPhone, vehicle = m.senderVehicle)
                             Card(
-                                colors = CardDefaults.cardColors(containerColor = if (m.isApology) Color(0xFFFFEBEE) else if (m.fromAdmin) CardGoldTint else CardWhite),
+                                colors = CardDefaults.cardColors(containerColor = if (m.isApology) RedAlert else if (m.fromAdmin) BlueSoft else BlueCard),
                                 border = BorderStroke(1.dp, GoldBorder),
                                 modifier = Modifier.fillMaxWidth().clickable { if (roleMode == "ADMIN" && adminUnlocked && !m.fromAdmin) selectedRiderForDialog = matchedRider }
                             ) {
                                 Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(if (m.fromAdmin) "Admin" else "${m.senderName} (${m.senderPhone}) • ${if (m.isApology) "APOLOGY" else m.paymentStatus}", color = GoldAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                    if (m.paymentPlanLabel.isNotBlank()) Text("Tag: ${m.paymentPlanLabel}", color = TextDark, fontSize = 11.sp)
-                                    if (m.text.isNotBlank()) Text(m.text, color = TextDark, fontSize = 13.sp)
+                                    if (m.paymentPlanLabel.isNotBlank()) Text("Tag: ${m.paymentPlanLabel}", color = TextWhite, fontSize = 11.sp)
+                                    if (m.text.isNotBlank()) Text(m.text, color = TextWhite, fontSize = 13.sp)
                                     if (m.mediaLabel.isNotBlank()) {
-                                        Text("[${m.mediaType}] ${m.mediaLabel}", color = GreenSave, fontSize = 11.sp)
+                                        Text("[${m.mediaType}] ${m.mediaLabel}", color = TextLightMuted, fontSize = 11.sp)
                                         if (m.mediaUri.isNotBlank()) {
                                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                                 TextButton(onClick = {
@@ -1558,17 +1723,17 @@ fun CaptainSmartProApp(
                                                 TextButton(onClick = {
                                                     val saved = downloadUriToGallery(context, m.mediaUri, m.mediaType)
                                                     Toast.makeText(context, if (saved != null) "Downloaded to gallery" else "Download failed", Toast.LENGTH_SHORT).show()
-                                                }) { Text("Download", color = GreenSave, fontSize = 10.sp) }
+                                                }) { Text("Download", color = TextWhite, fontSize = 10.sp) }
                                             }
                                         }
                                     }
                                     if (roleMode == "ADMIN" && adminUnlocked && !m.fromAdmin) {
                                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                             if (m.isApology) {
-                                                Button(onClick = { db?.child("captain_smart_pro/riders/$rKey/blocked")?.setValue(false); speak("Rider unblocked") }, colors = ButtonDefaults.buttonColors(containerColor = GreenSave, contentColor = Color.White), modifier = Modifier.weight(1f)) { Text("Unblock", fontSize = 10.sp) }
+                                                Button(onClick = { db?.child("captain_smart_pro/riders/$rKey/blocked")?.setValue(false); speak("Rider unblocked") }, colors = ButtonDefaults.buttonColors(containerColor = GreenSave, contentColor = TextWhite), modifier = Modifier.weight(1f)) { Text("Unblock", fontSize = 10.sp) }
                                             } else {
-                                                Button(onClick = { approveRiderPayment(matchedRider, m.paymentDays.coerceAtLeast(30), m.id) }, colors = ButtonDefaults.buttonColors(containerColor = GreenSave, contentColor = Color.White), modifier = Modifier.weight(1f)) { Text("Approve", fontSize = 10.sp) }
-                                                Button(onClick = { rejectFakePayment(matchedRider, m.id) }, colors = ButtonDefaults.buttonColors(containerColor = RedAlert, contentColor = Color.White), modifier = Modifier.weight(1f)) { Text("Fake Cancel", fontSize = 10.sp) }
+                                                Button(onClick = { approveRiderPayment(matchedRider, m.paymentDays.coerceAtLeast(30), m.id) }, colors = ButtonDefaults.buttonColors(containerColor = GreenSave, contentColor = TextWhite), modifier = Modifier.weight(1f)) { Text("Approve", fontSize = 10.sp) }
+                                                Button(onClick = { rejectFakePayment(matchedRider, m.id) }, colors = ButtonDefaults.buttonColors(containerColor = RedAlert, contentColor = TextWhite), modifier = Modifier.weight(1f)) { Text("Fake Cancel", fontSize = 10.sp) }
                                             }
                                         }
                                     }
@@ -1614,29 +1779,29 @@ fun CaptainSmartProApp(
                         val list = rides.filter { !isExpiredHours(it.timestamp, 12, now) }
                         Text("${tr("history", lang)} (${list.size})", color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                         list.forEach { r ->
-                            Card(colors = CardDefaults.cardColors(containerColor = CardGoldTint), border = BorderStroke(1.5.dp, GoldBorder)) {
+                            Card(colors = CardDefaults.cardColors(containerColor = BlueCard), border = BorderStroke(1.5.dp, GoldBorder)) {
                                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     Text("${r.platform} • ₹${r.fare} • ${fmt.format(Date(r.timestamp))}", color = GoldAccent, fontWeight = FontWeight.Bold)
-                                    Text("Pickup: ${r.pickupPlace} (${r.pickupKm} km) → Drop: ${r.dropPlace} (${r.dropKm} km)", color = TextDark, fontSize = 12.sp)
-                                    Text("Retries: ${r.retryAttempts} • ${if (r.parcelMode) "Parcel" else "Ride"}", color = GreenSave, fontSize = 11.sp)
+                                    Text("Pickup: ${r.pickupPlace} (${r.pickupKm} km) → Drop: ${r.dropPlace} (${r.dropKm} km)", color = TextWhite, fontSize = 12.sp)
+                                    Text("Retries: ${r.retryAttempts} • ${if (r.parcelMode) "Parcel" else "Ride"}", color = TextLightMuted, fontSize = 11.sp)
                                 }
                             }
                         }
                     }
 
                     activeScreen == "CALL" -> {
-                        Card(colors = CardDefaults.cardColors(containerColor = CardWhite), border = BorderStroke(1.dp, GoldBorder)) {
+                        Card(colors = CardDefaults.cardColors(containerColor = BlueCard), border = BorderStroke(1.dp, GoldBorder)) {
                             Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Text(if (callState == "RINGING") "Ringing..." else "Live Audio Call", color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                                Text(if (callState == "CONNECTED") String.format("%02d:%02d", callSeconds / 60, callSeconds % 60) else "Waiting for Accept", color = if (callState == "CONNECTED") GreenSave else GoldAccent, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                                Text(if (callState == "CONNECTED") String.format("%02d:%02d", callSeconds / 60, callSeconds % 60) else "Waiting for Accept", color = TextWhite, fontSize = 26.sp, fontWeight = FontWeight.Bold)
                                 if (roleMode == "ADMIN" && callRecordingActive) Text("Admin Recording ON", color = GoldAccent, fontSize = 11.sp)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedButton(onClick = { speakerOn = !speakerOn; voiceManager.setSpeakerEnabled(speakerOn); speak(if (speakerOn) "Speaker on" else "Speaker off") }) { Text(if (speakerOn) "Speaker ON" else "Speaker OFF", color = TextDark, fontSize = 11.sp) }
-                                    if (roleMode == "ADMIN") OutlinedButton(onClick = { callMuted = !callMuted; voiceManager.setMicMuted(callMuted); speak(if (callMuted) "Muted" else "Unmuted") }) { Text(if (callMuted) "Unmute" else "Mute", color = TextDark, fontSize = 11.sp) }
+                                    OutlinedButton(onClick = { speakerOn = !speakerOn; voiceManager.setSpeakerEnabled(speakerOn); speak(if (speakerOn) "Speaker on" else "Speaker off") }) { Text(if (speakerOn) "Speaker ON" else "Speaker OFF", color = TextWhite, fontSize = 11.sp) }
+                                    if (roleMode == "ADMIN") OutlinedButton(onClick = { callMuted = !callMuted; voiceManager.setMicMuted(callMuted); speak(if (callMuted) "Muted" else "Unmuted") }) { Text(if (callMuted) "Unmute" else "Mute", color = TextWhite, fontSize = 11.sp) }
                                     Button(onClick = {
                                         stopRingtone(); callState = "IDLE"; db?.child("captain_smart_pro/calls/$activeCallRoomId/state")?.setValue("ENDED")
                                         stopCallRecorderAndSave(); CallForegroundService.stop(context); speak("Call disconnected"); activeScreen = "HOME"
-                                    }, colors = ButtonDefaults.buttonColors(containerColor = RedAlert, contentColor = Color.White)) { Text("Disconnect", fontSize = 11.sp) }
+                                    }, colors = ButtonDefaults.buttonColors(containerColor = RedAlert, contentColor = TextWhite)) { Text("Disconnect", fontSize = 11.sp) }
                                 }
                                 OutlinedButton(onClick = { activeScreen = "HOME" }, border = BorderStroke(1.dp, GoldBorder)) { Text("Use Home Screen During Call", color = GoldAccent, fontSize = 11.sp) }
                             }
@@ -1656,16 +1821,16 @@ fun CaptainSmartProApp(
                         }
                         OutlinedTextField(
                             value = riderSearchQuery, onValueChange = { riderSearchQuery = it },
-                            placeholder = { Text("Search rider by name or mobile...") }, singleLine = true, modifier = Modifier.fillMaxWidth()
+                            placeholder = { Text("Search rider by name or mobile...", color = TextLightMuted) }, singleLine = true, modifier = Modifier.fillMaxWidth()
                         )
                         Text("$riderListFilter Riders (${list.size})", color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                         list.forEach { r ->
-                            Card(colors = CardDefaults.cardColors(containerColor = CardWhite), border = BorderStroke(1.dp, GoldBorder), modifier = Modifier.fillMaxWidth().clickable { selectedRiderForDialog = r }) {
+                            Card(colors = CardDefaults.cardColors(containerColor = BlueCard), border = BorderStroke(1.dp, GoldBorder), modifier = Modifier.fillMaxWidth().clickable { selectedRiderForDialog = r }) {
                                 Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                     VehicleSculptedBadge(r.vehicle, r.photoUri, 42)
                                     Column(Modifier.weight(1f)) {
                                         Text("${r.name} • ${r.phone}", color = GoldAccent, fontWeight = FontWeight.Bold)
-                                        Text("${r.vehicle} • ${if (r.blocked) "BLOCKED" else if (r.online) "Online" else "Offline"} • Today ₹${r.todayEarnings}", color = TextMuted, fontSize = 11.sp)
+                                        Text("${r.vehicle} • ${if (r.blocked) "BLOCKED" else if (r.online) "Online" else "Offline"} • Today ₹${r.todayEarnings}", color = TextWhite, fontSize = 11.sp)
                                     }
                                     Icon(Icons.Default.MoreVert, null, tint = GoldAccent)
                                 }
@@ -1679,36 +1844,36 @@ fun CaptainSmartProApp(
                             StatBox(tr("total_rides", lang), "${currentRider.totalAllTimeRides}", "₹${currentRider.totalAllTimeEarnings}", Modifier.weight(1f)) { activeScreen = "HISTORY" }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                            OutlinedButton(onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); speak("Accessibility settings") }, border = BorderStroke(1.dp, GoldBorder), modifier = Modifier.weight(1f).height(34.dp), contentPadding = PaddingValues(2.dp)) { Text(tr("accessibility", lang), color = TextDark, fontSize = 9.sp, maxLines = 1) }
-                            OutlinedButton(onClick = { context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); speak("Battery settings") }, border = BorderStroke(1.dp, GoldBorder), modifier = Modifier.weight(1f).height(34.dp), contentPadding = PaddingValues(2.dp)) { Text(tr("battery", lang), color = TextDark, fontSize = 9.sp, maxLines = 1) }
-                            OutlinedButton(onClick = { context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))); speak("Overlay settings") }, border = BorderStroke(1.dp, GoldBorder), modifier = Modifier.weight(1f).height(34.dp), contentPadding = PaddingValues(2.dp)) { Text(tr("overlay", lang), color = TextDark, fontSize = 9.sp, maxLines = 1) }
+                            OutlinedButton(onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); speak("Accessibility settings") }, border = BorderStroke(1.dp, GoldBorder), modifier = Modifier.weight(1f).height(34.dp), contentPadding = PaddingValues(2.dp)) { Text(tr("accessibility", lang), color = TextWhite, fontSize = 9.sp, maxLines = 1) }
+                            OutlinedButton(onClick = { context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); speak("Battery settings") }, border = BorderStroke(1.dp, GoldBorder), modifier = Modifier.weight(1f).height(34.dp), contentPadding = PaddingValues(2.dp)) { Text(tr("battery", lang), color = TextWhite, fontSize = 9.sp, maxLines = 1) }
+                            OutlinedButton(onClick = { context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))); speak("Overlay settings") }, border = BorderStroke(1.dp, GoldBorder), modifier = Modifier.weight(1f).height(34.dp), contentPadding = PaddingValues(2.dp)) { Text(tr("overlay", lang), color = TextWhite, fontSize = 9.sp, maxLines = 1) }
                         }
-                        Card(colors = CardDefaults.cardColors(containerColor = CardWhite), border = BorderStroke(1.5.dp, GoldBorder), modifier = Modifier.shadow(3.dp, RoundedCornerShape(12.dp))) {
+                        Card(colors = CardDefaults.cardColors(containerColor = BlueCard), border = BorderStroke(1.5.dp, GoldBorder), modifier = Modifier.shadow(3.dp, RoundedCornerShape(12.dp))) {
                             Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                                 Column(Modifier.weight(1f)) {
                                     Text("⚡ Rapido • $batteryPct% • $networkStatus", color = GoldAccent, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-                                    Text(if (autoAcceptOn) "● Auto-Accept + Retry ON" else "❚❚ Standby", color = if (autoAcceptOn) GreenSave else TextMuted, fontSize = 11.sp)
+                                    Text(if (autoAcceptOn) "● Auto-Accept + Retry ON" else "❚❚ Standby", color = TextWhite, fontSize = 11.sp)
                                 }
                                 Button(
                                     onClick = { autoAcceptOn = !autoAcceptOn; syncAutoAcceptPrefs(); speak(if (autoAcceptOn) "Auto accept on" else "Auto accept off") },
-                                    colors = ButtonDefaults.buttonColors(containerColor = if (autoAcceptOn) GreenSave else CardGoldTint, contentColor = if (autoAcceptOn) Color.White else GoldAccent),
+                                    colors = ButtonDefaults.buttonColors(containerColor = if (autoAcceptOn) GreenSave else GoldBright, contentColor = if (autoAcceptOn) TextWhite else BlueBg),
                                     border = BorderStroke(1.5.dp, GoldBorder), shape = RoundedCornerShape(10.dp), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                                 ) { Text(if (autoAcceptOn) "AUTO ON" else "AUTO OFF", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                            OutlinedButton(onClick = { syncLiveLocationOnce(); speak("Live location shared"); Toast.makeText(context, "GPS synced", Toast.LENGTH_SHORT).show() }, border = BorderStroke(1.dp, GoldBorder), modifier = Modifier.weight(1f).height(34.dp), contentPadding = PaddingValues(2.dp)) { Text("📍 GPS LIVE", color = TextDark, fontSize = 10.sp) }
+                            OutlinedButton(onClick = { syncLiveLocationOnce(); speak("Live location shared"); Toast.makeText(context, "GPS synced", Toast.LENGTH_SHORT).show() }, border = BorderStroke(1.dp, GoldBorder), modifier = Modifier.weight(1f).height(34.dp), contentPadding = PaddingValues(2.dp)) { Text("📍 GPS LIVE", color = TextWhite, fontSize = 10.sp) }
                             OutlinedButton(onClick = { parcelModeOn = !parcelModeOn; syncAutoAcceptPrefs(); speak(if (parcelModeOn) "Parcel mode on" else "Parcel mode off") }, border = BorderStroke(1.dp, GoldBorder), modifier = Modifier.weight(1f).height(34.dp), contentPadding = PaddingValues(2.dp)) { Text(if (parcelModeOn) "📦 PARCEL ON" else "📦 PARCEL OFF", color = GoldAccent, fontSize = 10.sp) }
                             OutlinedButton(onClick = { openRideMode = !openRideMode; speak(if (openRideMode) "Open ride mode on" else "Open ride mode off") }, border = BorderStroke(1.dp, GoldBorder), modifier = Modifier.weight(1f).height(34.dp), contentPadding = PaddingValues(2.dp)) { Text(if (openRideMode) "OPEN ON" else "OPEN OFF", color = GoldAccent, fontSize = 10.sp) }
                         }
-                        Card(colors = CardDefaults.cardColors(containerColor = CardWhite), border = BorderStroke(1.dp, GoldBorder)) {
+                        Card(colors = CardDefaults.cardColors(containerColor = BlueCard), border = BorderStroke(1.dp, GoldBorder)) {
                             Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                 RuleRow("Pickup Max (Km)", pickupKmInput, { pickupKmInput = it }, pickupFilterOn) { pickupFilterOn = it; speak(if (it) "Pickup filter on" else "Pickup filter off") }
                                 RuleRow("Drop Max (Km)", dropKmInput, { dropKmInput = it }, dropFilterOn) { dropFilterOn = it; speak(if (it) "Drop filter on" else "Drop filter off") }
                                 RuleRow("Min Fare + Tip (₹)", minFareInput, { minFareInput = it }, minFareFilterOn) { minFareFilterOn = it; speak(if (it) "Min fare on" else "Min fare off") }
                                 ToggleRow("Only Rapido", onlyRapidoOn) { onlyRapidoOn = it; speak(if (it) "Only Rapido on" else "Only Rapido off") }
                                 ToggleRow("Play Sound / TTS", config.playSoundTts) { config = config.copy(playSoundTts = it); speak(if (it) "Sound on" else "Sound off") }
-                                Button(onClick = { syncAutoAcceptPrefs(); speak("Preferences saved"); Toast.makeText(context, "Saved", Toast.LENGTH_SHORT).show() }, colors = ButtonDefaults.buttonColors(containerColor = GreenSave, contentColor = Color.White), modifier = Modifier.fillMaxWidth().height(38.dp)) { Text(tr("save_prefs", lang), fontWeight = FontWeight.Bold, fontSize = 11.sp) }
+                                Button(onClick = { syncAutoAcceptPrefs(); speak("Preferences saved"); Toast.makeText(context, "Saved", Toast.LENGTH_SHORT).show() }, colors = ButtonDefaults.buttonColors(containerColor = GreenSave, contentColor = TextWhite), modifier = Modifier.fillMaxWidth().height(38.dp)) { Text(tr("save_prefs", lang), fontWeight = FontWeight.Bold, fontSize = 11.sp) }
                             }
                         }
                         SocialRow(config) { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it))); speak("Opening link") } }
@@ -1731,16 +1896,16 @@ fun CaptainSmartProApp(
                             StatBox("Today", "$todayRidesSum", "₹$todayEarningSum", Modifier.weight(1f)) { activeScreen = "HISTORY" }
                             StatBox("All-Time", "$totalRides", "₹$totalEarning", Modifier.weight(1f)) { activeScreen = "HISTORY" }
                         }
-                        Card(colors = CardDefaults.cardColors(containerColor = CardWhite), border = BorderStroke(1.dp, GoldBorder)) {
+                        Card(colors = CardDefaults.cardColors(containerColor = BlueCard), border = BorderStroke(1.dp, GoldBorder)) {
                             Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text("Publish Notice (Stays Until Removed)", color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                OutlinedTextField(value = noticeInput, onValueChange = { noticeInput = it }, placeholder = { Text("Type notice here...") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                OutlinedTextField(value = noticeInput, onValueChange = { noticeInput = it }, placeholder = { Text("Type notice here...", color = TextLightMuted) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Button(onClick = {
                                         if (noticeInput.isNotBlank()) { val clean = noticeInput.trim(); config = config.copy(pinnedNotice = clean); configDirtyUntil = System.currentTimeMillis() + 6000L; db?.child("captain_smart_pro/config/pinnedNotice")?.setValue(clean); noticeInput = ""; speak("Notice published") }
-                                    }, colors = ButtonDefaults.buttonColors(containerColor = CardGoldTint, contentColor = GoldAccent), border = BorderStroke(1.dp, GoldBorder), modifier = Modifier.weight(1f)) { Text("PUBLISH", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-                                    Button(onClick = { showAdminPlanDialog = true }, colors = ButtonDefaults.buttonColors(containerColor = CardGoldTint, contentColor = GoldAccent), border = BorderStroke(1.dp, GoldBorder), modifier = Modifier.weight(1f)) { Text("UPI & QR", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-                                    Button(onClick = { showAdminSocialDialog = true }, colors = ButtonDefaults.buttonColors(containerColor = CardGoldTint, contentColor = GoldAccent), border = BorderStroke(1.dp, GoldBorder), modifier = Modifier.weight(1f)) { Text("LINKS", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                    }, colors = ButtonDefaults.buttonColors(containerColor = GoldBright, contentColor = BlueBg), modifier = Modifier.weight(1f)) { Text("PUBLISH", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                    Button(onClick = { showAdminPlanDialog = true }, colors = ButtonDefaults.buttonColors(containerColor = BlueSoft, contentColor = GoldAccent), border = BorderStroke(1.dp, GoldBorder), modifier = Modifier.weight(1f)) { Text("UPI & QR", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                    Button(onClick = { showAdminSocialDialog = true }, colors = ButtonDefaults.buttonColors(containerColor = BlueSoft, contentColor = GoldAccent), border = BorderStroke(1.dp, GoldBorder), modifier = Modifier.weight(1f)) { Text("LINKS", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
                                 }
                             }
                         }
@@ -1765,9 +1930,9 @@ private fun ChatComposer(
             OutlinedButton(onClick = onPickMedia, border = BorderStroke(1.dp, GoldBorder), modifier = Modifier.weight(1f)) { Text("Photo / Video", color = GoldAccent, fontSize = 11.sp) }
             OutlinedButton(onClick = onToggleRecord, border = BorderStroke(1.dp, if (isRecording) RedAlert else GoldBorder), modifier = Modifier.weight(1f)) { Text(if (isRecording) "Stop Rec" else "Audio Rec", color = if (isRecording) RedAlert else GoldAccent, fontSize = 11.sp) }
         }
-        if (mediaLabel.isNotBlank()) Text("Ready ($mediaType): $mediaLabel", color = GreenSave, fontSize = 11.sp)
+        if (mediaLabel.isNotBlank()) Text("Ready ($mediaType): $mediaLabel", color = GoldAccent, fontSize = 11.sp)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(value = chatInput, onValueChange = onInput, placeholder = { Text(if (isApology) "Apology..." else "Write message...") }, modifier = Modifier.weight(1f))
+            OutlinedTextField(value = chatInput, onValueChange = onInput, placeholder = { Text(if (isApology) "Apology..." else "Write message...", color = TextLightMuted) }, modifier = Modifier.weight(1f))
             Button(onClick = {
                 if (chatInput.isNotBlank() || mediaLabel.isNotBlank()) {
                     val now = System.currentTimeMillis()
@@ -1783,35 +1948,35 @@ private fun ChatComposer(
                     )
                     Toast.makeText(context, "Sent (${ttlHours}h auto-delete)", Toast.LENGTH_SHORT).show()
                 }
-            }, colors = ButtonDefaults.buttonColors(containerColor = GoldBright, contentColor = Color.White)) { Text("Send", fontWeight = FontWeight.Bold) }
+            }, colors = ButtonDefaults.buttonColors(containerColor = GoldBright, contentColor = BlueBg)) { Text("Send", fontWeight = FontWeight.Bold) }
         }
     }
 }
 
 @Composable
 private fun RuleRow(label: String, value: String, onValue: (String) -> Unit, checked: Boolean, onToggle: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().background(CardGoldTint, RoundedCornerShape(8.dp)).border(1.dp, GoldBorder, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(label, color = TextDark, fontSize = 11.sp, modifier = Modifier.weight(1f))
+    Row(Modifier.fillMaxWidth().background(BlueSoft, RoundedCornerShape(8.dp)).border(1.dp, GoldBorder, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(label, color = TextWhite, fontSize = 11.sp, modifier = Modifier.weight(1f))
         OutlinedTextField(value = value, onValueChange = onValue, singleLine = true, modifier = Modifier.width(68.dp).height(46.dp))
-        Switch(checked = checked, onCheckedChange = onToggle, colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = GreenSave))
+        Switch(checked = checked, onCheckedChange = onToggle, colors = SwitchDefaults.colors(checkedThumbColor = TextWhite, checkedTrackColor = GreenSave))
     }
 }
 
 @Composable
 private fun ToggleRow(label: String, checked: Boolean, onToggle: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().background(CardGoldTint, RoundedCornerShape(8.dp)).border(1.dp, GoldBorder, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, color = TextDark, fontSize = 11.sp)
-        Switch(checked = checked, onCheckedChange = onToggle, colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = GreenSave))
+    Row(Modifier.fillMaxWidth().background(BlueSoft, RoundedCornerShape(8.dp)).border(1.dp, GoldBorder, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, color = TextWhite, fontSize = 11.sp)
+        Switch(checked = checked, onCheckedChange = onToggle, colors = SwitchDefaults.colors(checkedThumbColor = TextWhite, checkedTrackColor = GreenSave))
     }
 }
 
 @Composable
 private fun StatBox(title: String, value: String, sub: String, modifier: Modifier, onClick: () -> Unit = {}) {
-    Card(colors = CardDefaults.cardColors(containerColor = CardGoldTint), border = BorderStroke(1.dp, GoldBorder), modifier = modifier.shadow(2.dp, RoundedCornerShape(10.dp)).clickable { onClick() }) {
+    Card(colors = CardDefaults.cardColors(containerColor = BlueCard), border = BorderStroke(1.dp, GoldBorder), modifier = modifier.shadow(2.dp, RoundedCornerShape(10.dp)).clickable { onClick() }) {
         Column(Modifier.fillMaxWidth().padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(title, color = TextDark, fontSize = 10.sp, maxLines = 1)
+            Text(title, color = TextWhite, fontSize = 10.sp, maxLines = 1)
             Text(value, color = GoldAccent, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
-            Text(sub, color = TextMuted, fontSize = 9.sp)
+            Text(sub, color = TextLightMuted, fontSize = 9.sp)
         }
     }
 }
