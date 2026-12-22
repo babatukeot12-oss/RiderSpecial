@@ -2,294 +2,228 @@ package com.riderspecial.app
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.Context
 import android.content.Intent
 import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import com.google.firebase.database.DataSnapshot
-import com.google.firebase.database.DatabaseError
-import com.google.firebase.database.FirebaseDatabase
-import com.google.firebase.database.ValueEventListener
-import java.util.regex.Pattern
+import java.util.Locale
 
 class RideAutoAcceptService : AccessibilityService() {
 
-    private val handler = Handler(Looper.getMainLooper())
-    private val db by lazy { FirebaseDatabase.getInstance() }
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var retryRunnable: Runnable? = null
+    private var retryCount = 0
+    private var lastHandledSignature = ""
+    private var lastHandledAtMs = 0L
 
-    private var riderMobile: String = ""
-    private var autoAcceptEnabled: Boolean = false
-    private var openRideMode: Boolean = false
-
-    private var pickupFilterOn: Boolean = false
-    private var maxPickupKm: Double = 1.0
-
-    private var dropFilterOn: Boolean = false
-    private var maxDropKm: Double = 4.0
-
-    private var minFareFilterOn: Boolean = true
-    private var minFareAmount: Int = 100
-
-    private var lastEventTime: Long = 0L
-    private var lastAcceptedSignature: String = ""
-    private var lastAcceptedAt: Long = 0L
-
-    companion object {
-        private const val TAG = "CaptainSwanAutoAccept"
-        private const val TWELVE_HOURS_MS = 12L * 60L * 60L * 1000L
-        private const val THROTTLE_MS = 350L
-    }
-
-    override fun onServiceConnected() {
-        super.onServiceConnected()
-        loadPrefsAndSyncConfig()
-    }
-
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        loadPrefsAndSyncConfig()
-        return super.onStartCommand(intent, flags, startId)
-    }
-
-    private fun loadPrefsAndSyncConfig() {
-        val prefs = getSharedPreferences("captain_swan_prefs", MODE_PRIVATE)
-        riderMobile = prefs.getString("rider_mobile", "") ?: ""
-        autoAcceptEnabled = prefs.getBoolean("auto_accept_enabled", false)
-        openRideMode = prefs.getBoolean("open_ride_mode", false)
-
-        pickupFilterOn = prefs.getBoolean("pickup_filter_on", false)
-        maxPickupKm = prefs.getFloat("max_pickup_km", 1.0f).toDouble()
-
-        dropFilterOn = prefs.getBoolean("drop_filter_on", false)
-        maxDropKm = prefs.getFloat("max_drop_km", 4.0f).toDouble()
-
-        minFareFilterOn = prefs.getBoolean("min_fare_filter_on", true)
-        minFareAmount = prefs.getInt("min_fare_amount", 100)
-
-        if (riderMobile.isNotBlank()) {
-            db.reference.child("riders").child(riderMobile).child("rules")
-                .addListenerForSingleValueEvent(object : ValueEventListener {
-                    override fun onDataChange(snapshot: DataSnapshot) {
-                        if (!snapshot.exists()) return
-                        autoAcceptEnabled = snapshot.child("autoAccept").getValue(Boolean::class.java) ?: autoAcceptEnabled
-                        openRideMode = snapshot.child("openRideMode").getValue(Boolean::class.java) ?: openRideMode
-                        pickupFilterOn = snapshot.child("pickupFilterOn").getValue(Boolean::class.java) ?: pickupFilterOn
-                        maxPickupKm = snapshot.child("maxPickupKm").getValue(Double::class.java) ?: maxPickupKm
-                        dropFilterOn = snapshot.child("dropFilterOn").getValue(Boolean::class.java) ?: dropFilterOn
-                        maxDropKm = snapshot.child("maxDropKm").getValue(Double::class.java) ?: maxDropKm
-                        minFareFilterOn = snapshot.child("minFareFilterOn").getValue(Boolean::class.java) ?: minFareFilterOn
-                        minFareAmount = snapshot.child("minFareAmount").getValue(Int::class.java) ?: minFareAmount
-                    }
-
-                    override fun onCancelled(error: DatabaseError) {
-                        Log.w(TAG, "Rule sync skipped: ${error.message}")
-                    }
-                })
-        }
-    }
+    private val acceptKeywords = listOf(
+        "accept", "accept ride", "accept order",
+        "स्वीकार", "राइड स्वीकार", "ऑर्डर स्वीकार",
+        "গ্রহণ", "গ্ৰহণ", "স্বীকাৰ",
+        "ஏற்க", "ஏற்றுக்கொள்", "பயணத்தை ஏற்க",
+        "అంగీకరించు", "రైడ్ అంగీకరించు",
+        "ಒಪ್ಪಿಕೊಳ್ಳಿ", "ಅಂಗೀಕರಿಸಿ",
+        "അംഗീകരിക്കുക", "സ്വീകരിക്കുക",
+        "स्वीकारा", "मान्य करा",
+        "સ્વીકારો", "મંજૂર કરો",
+        "ਸਵੀਕਾਰ ਕਰੋ",
+        "গ্রহণ করুন", "গ্ৰহণ কৰক"
+    )
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
-        val now = System.currentTimeMillis()
-        if (now - lastEventTime < THROTTLE_MS) return
-        lastEventTime = now
 
-        if (!autoAcceptEnabled) return
-        if (event.packageName?.toString() == packageName) return
+        val prefs = getSharedPreferences("csp_prefs", Context.MODE_PRIVATE)
+        val autoAcceptOn = prefs.getBoolean("auto_accept_on", false)
+        val planExpiresAt = prefs.getLong("plan_expires_at", 0L)
+        if (!autoAcceptOn || planExpiresAt <= System.currentTimeMillis()) return
+
+        val pkg = (event.packageName?.toString() ?: "").lowercase(Locale.ROOT)
+        val onlyRapido = prefs.getBoolean("only_rapido", true)
+        if (onlyRapido && pkg.isNotBlank() && !pkg.contains("rapido")) return
 
         val root = rootInActiveWindow ?: return
-        try {
-            inspectScreenForRide(root, now)
-        } finally {
-            root.recycle()
-        }
-    }
-
-    private fun inspectScreenForRide(root: AccessibilityNodeInfo, now: Long) {
         val texts = mutableListOf<String>()
-        var acceptNode: AccessibilityNodeInfo? = null
+        collectTexts(root, texts)
+        val joinedText = texts.joinToString(" | ")
 
-        collectNodes(root, texts) { node ->
-            val label = ((node.text?.toString() ?: "") + " " + (node.contentDescription?.toString() ?: "")).trim()
-            if (acceptNode == null && isAcceptButtonLabel(label) && node.isEnabled) {
-                acceptNode = node
-            }
+        val parsed = parseRideTelemetry(joinedText)
+        val parcelMode = prefs.getBoolean("parcel_on", false)
+        val isParcelRide = joinedText.lowercase(Locale.ROOT).contains("parcel") ||
+            joinedText.lowercase(Locale.ROOT).contains("package") ||
+            joinedText.contains("पार्सल")
+
+        if (parcelMode && !isParcelRide && joinedText.lowercase(Locale.ROOT).contains("passenger")) {
+            return
         }
 
-        if (acceptNode == null || texts.isEmpty()) return
+        val pickupFilterOn = prefs.getBoolean("pickup_filter_on", false)
+        val maxPickupKm = prefs.getString("pickup_km", "50")?.toDoubleOrNull() ?: 50.0
+        val dropFilterOn = prefs.getBoolean("drop_filter_on", false)
+        val maxDropKm = prefs.getString("drop_km", "100")?.toDoubleOrNull() ?: 100.0
+        val minFareFilterOn = prefs.getBoolean("min_fare_filter_on", false)
+        val minFare = prefs.getString("min_fare", "50")?.toIntOrNull() ?: 50
 
-        val combinedText = texts.joinToString(" | ")
-        val fare = extractFare(texts)
-        val pickupKm = extractPickupKm(texts)
-        val dropKm = extractDropKm(texts)
-        val routeInfo = extractRoute(texts)
+        if (pickupFilterOn && parsed.pickupKm > 0.0 && maxPickupKm > 0.0 && parsed.pickupKm > maxPickupKm) return
+        if (dropFilterOn && parsed.dropKm > 0.0 && maxDropKm > 0.0 && parsed.dropKm > maxDropKm) return
+        if (minFareFilterOn && parsed.totalFare > 0 && parsed.totalFare < minFare) return
 
-        if (!openRideMode) {
-            if (pickupFilterOn && pickupKm != null && pickupKm > maxPickupKm) return
-            if (dropFilterOn && dropKm != null && dropKm > maxDropKm) return
-            if (minFareFilterOn && fare != null && fare < minFareAmount) return
+        val targetNode = findAcceptNode(root) ?: return
+        val signature = "${parsed.pickupKm}_${parsed.dropKm}_${parsed.totalFare}_${targetNode.text}"
+        val now = System.currentTimeMillis()
+
+        if (signature != lastHandledSignature || (now - lastHandledAtMs) > 4000L) {
+            lastHandledSignature = signature
+            lastHandledAtMs = now
+            retryCount = 0
         }
 
-        val signature = "${fare ?: 0}_${pickupKm ?: 0.0}_${dropKm ?: 0.0}_${routeInfo.take(40)}"
-        if (signature == lastAcceptedSignature && (now - lastAcceptedAt) < 4000L) return
-
-        val clicked = performNodeClick(acceptNode!!)
-        if (clicked) {
-            lastAcceptedSignature = signature
-            lastAcceptedAt = now
-            recordAcceptedRide12h(
-                acceptedAt = now,
-                fare = fare ?: 0,
-                pickupKm = pickupKm ?: 0.0,
-                dropKm = dropKm ?: 0.0,
-                routeSummary = routeInfo.ifBlank { combinedText.take(120) }
-            )
+        cancelPendingRetries()
+        // 0.00ms immediate attempt
+        if (tryClickNodeOrGesture(targetNode)) {
+            sendVerifiedAccepted(parsed, parcelMode, retryCount + 1)
+            return
         }
+
+        // Continuous fast retry loop (1ms, 2ms, 3ms... up to 60 attempts)
+        scheduleRetryLoop(parsed, parcelMode)
     }
 
-    private fun collectNodes(
-        node: AccessibilityNodeInfo,
-        texts: MutableList<String>,
-        onCandidate: (AccessibilityNodeInfo) -> Unit
-    ) {
-        val rawText = node.text?.toString()?.trim()
-        if (!rawText.isNullOrEmpty()) {
-            texts.add(rawText)
-        }
-        onCandidate(node)
+    private fun scheduleRetryLoop(parsed: RideTelemetry, parcelMode: Boolean) {
+        retryRunnable = object : Runnable {
+            override fun run() {
+                val prefs = getSharedPreferences("csp_prefs", Context.MODE_PRIVATE)
+                if (!prefs.getBoolean("auto_accept_on", false)) return
 
+                val root = rootInActiveWindow
+                val node = if (root != null) findAcceptNode(root) else null
+                retryCount += 1
+
+                if (node != null && tryClickNodeOrGesture(node)) {
+                    sendVerifiedAccepted(parsed, parcelMode, retryCount)
+                    return
+                }
+
+                if (retryCount < 60) {
+                    val delayMs = retryCount.coerceIn(1, 25).toLong()
+                    mainHandler.postDelayed(this, delayMs)
+                }
+            }
+        }
+        mainHandler.postDelayed(retryRunnable!!, 1L)
+    }
+
+    private fun cancelPendingRetries() {
+        retryRunnable?.let { mainHandler.removeCallbacks(it) }
+        retryRunnable = null
+    }
+
+    private fun tryClickNodeOrGesture(node: AccessibilityNodeInfo): Boolean {
+        if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            return true
+        }
+        var parent = node.parent
+        var depth = 0
+        while (parent != null && depth < 4) {
+            if (parent.isClickable && parent.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                return true
+            }
+            parent = parent.parent
+            depth++
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            val rect = Rect()
+            node.getBoundsInScreen(rect)
+            if (rect.width() > 0 && rect.height() > 0) {
+                val cx = rect.exactCenterX()
+                val cy = rect.exactCenterY()
+                val path = Path().apply { moveTo(cx, cy) }
+                val gesture = GestureDescription.Builder()
+                    .addStroke(GestureDescription.StrokeDescription(path, 0L, 16L))
+                    .build()
+                return dispatchGesture(gesture, null, null)
+            }
+        }
+        return false
+    }
+
+    private fun findAcceptNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst()
+            val label = (current.text?.toString() ?: current.contentDescription?.toString() ?: "")
+                .trim()
+                .lowercase(Locale.ROOT)
+            if (label.isNotEmpty() && acceptKeywords.any { kw -> label == kw || label.contains(kw) }) {
+                return current
+            }
+            for (i in 0 until current.childCount) {
+                current.getChild(i)?.let { queue.add(it) }
+            }
+        }
+        return null
+    }
+
+    private fun collectTexts(node: AccessibilityNodeInfo, out: MutableList<String>) {
+        node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
+        node.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
         for (i in 0 until node.childCount) {
-            val child = node.getChild(i) ?: continue
-            collectNodes(child, texts, onCandidate)
-            child.recycle()
+            node.getChild(i)?.let { collectTexts(it, out) }
         }
     }
 
-    private fun isAcceptButtonLabel(label: String): Boolean {
-        val lower = label.lowercase()
-        return lower.contains("accept") ||
-            lower.contains("book") ||
-            lower.contains("confirm") ||
-            lower.contains("स्वीकार") ||
-            lower.contains("एक्सेप्ट")
+    private data class RideTelemetry(
+        val pickupKm: Double = 0.0,
+        val dropKm: Double = 0.0,
+        val totalFare: Int = 0
+    )
+
+    private fun parseRideTelemetry(text: String): RideTelemetry {
+        val kmMatches = Regex("""(\d+(?:\.\d+)?)\s*(?:km|KM|किमी|கி\.மீ|కి\.మీ|ಕಿ\.ಮೀ)""")
+            .findAll(text)
+            .mapNotNull { it.groupValues.getOrNull(1)?.toDoubleOrNull() }
+            .toList()
+        val pickupKm = kmMatches.getOrNull(0) ?: 0.0
+        val dropKm = kmMatches.getOrNull(1) ?: 0.0
+
+        val fareMatches = Regex("""(?:₹|Rs\.?|INR)\s*(\d+)""")
+            .findAll(text)
+            .mapNotNull { it.groupValues.getOrNull(1)?.toIntOrNull() }
+            .toList()
+        val totalFare = fareMatches.maxOrNull() ?: 0
+
+        return RideTelemetry(pickupKm = pickupKm, dropKm = dropKm, totalFare = totalFare)
     }
 
-    private fun extractFare(texts: List<String>): Int? {
-        val farePattern = Pattern.compile("(?:₹|rs\\.?|inr)\\s*(\\d+(?:\\.\\d+)?)", Pattern.CASE_INSENSITIVE)
-        for (line in texts) {
-            val matcher = farePattern.matcher(line)
-            if (matcher.find()) {
-                return matcher.group(1)?.toDoubleOrNull()?.toInt()
-            }
+    private fun sendVerifiedAccepted(parsed: RideTelemetry, parcelMode: Boolean, attempts: Int) {
+        val intent = Intent("com.riderspecial.app.ACTION_RIDE_ACCEPTED").apply {
+            setPackage(packageName)
+            putExtra("verified_original", true)
+            putExtra("platform", "Rapido")
+            putExtra("ride_id", "rapido_${System.currentTimeMillis()}")
+            putExtra("pickup_km", parsed.pickupKm)
+            putExtra("drop_km", parsed.dropKm)
+            putExtra("fare", parsed.totalFare)
+            putExtra("tip", 0)
+            putExtra("parcel_mode", parcelMode)
+            putExtra("retry_attempts", attempts)
         }
-        return null
-    }
-
-    private fun extractPickupKm(texts: List<String>): Double? {
-        val pickupPattern = Pattern.compile("(?:pickup|pick\\s*up|away|from).*?(\\d+(?:\\.\\d+)?)\\s*km", Pattern.CASE_INSENSITIVE)
-        for (line in texts) {
-            val matcher = pickupPattern.matcher(line)
-            if (matcher.find()) {
-                return matcher.group(1)?.toDoubleOrNull()
-            }
-        }
-        return null
-    }
-
-    private fun extractDropKm(texts: List<String>): Double? {
-        val dropPattern = Pattern.compile("(?:drop|trip|distance|total).*?(\\d+(?:\\.\\d+)?)\\s*km", Pattern.CASE_INSENSITIVE)
-        for (line in texts) {
-            val matcher = dropPattern.matcher(line)
-            if (matcher.find()) {
-                return matcher.group(1)?.toDoubleOrNull()
-            }
-        }
-        return null
-    }
-
-    private fun extractRoute(texts: List<String>): String {
-        val meaningful = texts.filter {
-            it.length in 4..90 &&
-                !it.equals("accept", ignoreCase = true) &&
-                !it.matches(Regex("^[₹0-9.,\\s]+$"))
-        }
-        return meaningful.take(3).joinToString(" -> ")
-    }
-
-    private fun performNodeClick(node: AccessibilityNodeInfo): Boolean {
-        var current: AccessibilityNodeInfo? = node
-        while (current != null) {
-            if (current.isClickable) {
-                val clicked = current.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                if (clicked) return true
-            }
-            current = current.parent
-        }
-
-        val bounds = Rect()
-        node.getBoundsInScreen(bounds)
-        if (bounds.isEmpty() || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
-
-        val x = bounds.exactCenterX()
-        val y = bounds.exactCenterY()
-        val clickPath = Path().apply { moveTo(x, y) }
-        val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(clickPath, 0L, 60L))
-            .build()
-
-        return dispatchGesture(gesture, null, null)
-    }
-
-    private fun recordAcceptedRide12h(
-        acceptedAt: Long,
-        fare: Int,
-        pickupKm: Double,
-        dropKm: Double,
-        routeSummary: String
-    ) {
-        if (riderMobile.isBlank()) return
-
-        val expiryAt = acceptedAt + TWELVE_HOURS_MS
-        val historyRef = db.reference.child("ride_history_12h").child(riderMobile)
-
-        val ridePayload = mapOf(
-            "amount" to fare,
-            "pickupKm" to pickupKm,
-            "dropKm" to dropKm,
-            "route" to routeSummary,
-            "acceptedAt" to acceptedAt,
-            "expiresAt" to expiryAt
-        )
-
-        historyRef.push().setValue(ridePayload)
-
-        // Purge expired items older than 12 hours to keep storage light
-        handler.post {
-            historyRef.orderByChild("expiresAt").endAt(acceptedAt.toDouble())
-                .addListenerForSingleValueEvent(object : ValueEventListener {
-                    override fun onDataChange(snapshot: DataSnapshot) {
-                        for (child in snapshot.children) {
-                            child.ref.removeValue()
-                        }
-                    }
-
-                    override fun onCancelled(error: DatabaseError) {
-                        Log.w(TAG, "12h cleanup skipped: ${error.message}")
-                    }
-                })
-        }
+        sendBroadcast(intent)
+        cancelPendingRetries()
     }
 
     override fun onInterrupt() {
-        handler.removeCallbacksAndMessages(null)
+        cancelPendingRetries()
     }
 
     override fun onDestroy() {
+        cancelPendingRetries()
         super.onDestroy()
-        handler.removeCallbacksAndMessages(null)
     }
 }
