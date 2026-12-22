@@ -11,7 +11,7 @@ android {
 
     defaultConfig {
         applicationId = "com.riderspecial.app"
-        minSdk = 24
+        minSdk = 26
         targetSdk = 35
         versionCode = 1
         versionName = "2.0"
