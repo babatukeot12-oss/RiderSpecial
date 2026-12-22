@@ -3,64 +3,84 @@ package com.riderspecial.app
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
 import android.media.AudioManager
-import android.media.Ringtone
-import android.media.RingtoneManager
 import android.os.Build
-import com.google.firebase.database.DataSnapshot
-import com.google.firebase.database.DatabaseError
-import com.google.firebase.database.FirebaseDatabase
-import com.google.firebase.database.ValueEventListener
 
-/**
- * Signaling & audio-route manager for Rider <-> Admin and Group audio calls.
- * Keeps call room state synced in Firebase while wiring AudioManager speaker/mute
- * and phone-style ringtone alerts.
- */
 class WebRtcVoiceManager(private val context: Context) {
 
-    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-    private val db = runCatching { FirebaseDatabase.getInstance().reference }.getOrNull()
-    private var ringtone: Ringtone? = null
-    private var callListener: ValueEventListener? = null
+    private val audioManager: AudioManager? =
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
-    fun startRinging() {
-        stopRinging()
-        runCatching {
-            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-            ringtone = RingtoneManager.getRingtone(context, uri)?.apply {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                    audioAttributes = AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                }
-                play()
-            }
-        }
-    }
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var isSpeakerOn = true
+    private var isMuted = false
+    private var sessionActive = false
 
-    fun stopRinging() {
+    fun startVoiceSession(speakerEnabled: Boolean = true) {
+        sessionActive = true
+        isSpeakerOn = speakerEnabled
+        isMuted = false
+
         runCatching {
-            if (ringtone?.isPlaying == true) {
-                ringtone?.stop()
-            }
+            val am = audioManager ?: return
+            am.mode = AudioManager.MODE_IN_COMMUNICATION
+            requestAudioFocus(am)
+            applySpeakerRouting(am, speakerEnabled)
+            am.isMicrophoneMute = false
         }
-        ringtone = null
     }
 
     fun setSpeakerEnabled(enabled: Boolean) {
-        val am = audioManager ?: return
-        am.mode = AudioManager.MODE_IN_COMMUNICATION
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val devices = am.availableCommunicationDevices
-            val target = if (enabled) {
-                devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
-            } else {
-                devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
+        isSpeakerOn = enabled
+        runCatching {
+            val am = audioManager ?: return
+            if (am.mode != AudioManager.MODE_IN_COMMUNICATION) {
+                am.mode = AudioManager.MODE_IN_COMMUNICATION
             }
-            if (target != null) {
-                am.setCommunicationDevice(target)
+            applySpeakerRouting(am, enabled)
+        }
+    }
+
+    fun setMicMuted(muted: Boolean) {
+        isMuted = muted
+        runCatching {
+            audioManager?.isMicrophoneMute = muted
+        }
+    }
+
+    fun isSpeakerEnabled(): Boolean = isSpeakerOn
+
+    fun isMicMuted(): Boolean = isMuted
+
+    fun release() {
+        sessionActive = false
+        isMuted = false
+        runCatching {
+            val am = audioManager ?: return
+            am.isMicrophoneMute = false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                am.clearCommunicationDevice()
+            } else {
+                @Suppress("DEPRECATION")
+                am.isSpeakerphoneOn = false
+            }
+            abandonAudioFocus(am)
+            am.mode = AudioManager.MODE_NORMAL
+        }
+    }
+
+    private fun applySpeakerRouting(am: AudioManager, enabled: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (enabled) {
+                val speaker = am.availableCommunicationDevices.firstOrNull {
+                    it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                }
+                if (speaker != null) {
+                    am.setCommunicationDevice(speaker)
+                }
+            } else {
+                am.clearCommunicationDevice()
             }
         } else {
             @Suppress("DEPRECATION")
@@ -68,73 +88,35 @@ class WebRtcVoiceManager(private val context: Context) {
         }
     }
 
-    fun setMicMuted(muted: Boolean) {
-        audioManager?.isMicrophoneMute = muted
-    }
-
-    fun startCallSession(
-        roomId: String,
-        callerRole: String,
-        targetId: String,
-        isGroupCall: Boolean = false
-    ) {
-        val payload = mapOf(
-            "roomId" to roomId,
-            "callerRole" to callerRole,
-            "targetId" to targetId,
-            "isGroupCall" to isGroupCall,
-            "state" to "RINGING",
-            "updatedAt" to System.currentTimeMillis()
-        )
-        db?.child("captain_smart_pro/calls/$roomId")?.setValue(payload)
-    }
-
-    fun acceptCallSession(roomId: String) {
-        stopRinging()
-        db?.child("captain_smart_pro/calls/$roomId")?.updateChildren(
-            mapOf(
-                "state" to "CONNECTED",
-                "connectedAt" to System.currentTimeMillis()
+    private fun requestAudioFocus(am: AudioManager) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+                .setAudioAttributes(attrs)
+                .setAcceptsDelayedFocusGain(true)
+                .build()
+            audioFocusRequest = req
+            am.requestAudioFocus(req)
+        } else {
+            @Suppress("DEPRECATION")
+            am.requestAudioFocus(
+                null,
+                AudioManager.STREAM_VOICE_CALL,
+                AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE
             )
-        )
-    }
-
-    fun endCallSession(roomId: String) {
-        stopRinging()
-        audioManager?.mode = AudioManager.MODE_NORMAL
-        audioManager?.isMicrophoneMute = false
-        db?.child("captain_smart_pro/calls/$roomId")?.updateChildren(
-            mapOf(
-                "state" to "ENDED",
-                "endedAt" to System.currentTimeMillis()
-            )
-        )
-    }
-
-    fun observeCallRoom(roomId: String, onStateChanged: (String) -> Unit) {
-        val ref = db?.child("captain_smart_pro/calls/$roomId/state") ?: return
-        callListener?.let { ref.removeEventListener(it) }
-        val listener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                val state = snapshot.getValue(String::class.java) ?: "IDLE"
-                if (state == "RINGING") {
-                    startRinging()
-                } else {
-                    stopRinging()
-                }
-                onStateChanged(state)
-            }
-
-            override fun onCancelled(error: DatabaseError) {}
         }
-        callListener = listener
-        ref.addValueEventListener(listener)
     }
 
-    fun release() {
-        stopRinging()
-        audioManager?.mode = AudioManager.MODE_NORMAL
-        audioManager?.isMicrophoneMute = false
+    private fun abandonAudioFocus(am: AudioManager) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+            audioFocusRequest = null
+        } else {
+            @Suppress("DEPRECATION")
+            am.abandonAudioFocus(null)
+        }
     }
 }
-
