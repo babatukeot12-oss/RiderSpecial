@@ -12,6 +12,7 @@ import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,7 +32,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,13 +48,13 @@ private val LockedGray = Color(0xFF4A5568)
 
 enum class MediaKind { TEXT, PHOTO, VIDEO, AUDIO_REC, AUDIO_CALL }
 
-enum class VehicleType(val label: String, val icon: ImageVector) {
-    BIKE("Bike", Icons.Default.TwoWheeler),
-    SCOOTY("Scooty", Icons.Default.Moped),
-    EV_SCOOTY("EV Scooty", Icons.Default.ElectricScooter),
-    AUTO("Auto", Icons.Default.LocalTaxi),
-    CAB("Cab", Icons.Default.DirectionsCar),
-    E_RICKSHAW("E-Rickshaw", Icons.Default.AirportShuttle)
+enum class VehicleType(val label: String, @DrawableRes val iconRes: Int) {
+    BIKE("Bike", android.R.drawable.ic_menu_directions),
+    SCOOTY("Scooty", android.R.drawable.ic_menu_directions),
+    EV_SCOOTY("EV Scooty", android.R.drawable.ic_menu_directions),
+    AUTO("Auto", android.R.drawable.ic_menu_directions),
+    CAB("Cab", android.R.drawable.ic_menu_directions),
+    E_RICKSHAW("E-Rickshaw", android.R.drawable.ic_menu_directions)
 }
 
 data class RiderRecord(
@@ -587,7 +587,7 @@ private fun GroupChatPanel(
                         .background(NavyCard)
                         .padding(8.dp)
                 ) {
-                    Icon(r.vehicle.icon, contentDescription = null, tint = GoldPrimary)
+                    Icon(Icons.Default.DirectionsBike, contentDescription = null, tint = GoldPrimary)
                     Text(r.name, color = Color.White, fontSize = 11.sp, maxLines = 1)
                     Text(r.vehicle.label, color = Color.LightGray, fontSize = 10.sp)
                 }
