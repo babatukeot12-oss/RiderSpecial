@@ -99,7 +99,6 @@ class CaptainSmartAccessibilityService : AccessibilityService(), TextToSpeech.On
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
 
-        // Hard Gate: Plan expired or not approved -> block all auto-accept & announce once
         if (!AutoAcceptGateConfig.isPlanActive) {
             stopRetryLoop()
             announceOnce("locked", "Plan khatam hai. Recharge karein.")
@@ -122,7 +121,6 @@ class CaptainSmartAccessibilityService : AccessibilityService(), TextToSpeech.On
         val dist = extractDistanceKm(screenText)
         if (!passesRules(fare, dist)) return
 
-        // Start immediate 0.00ms burst then rapid continuous retries until accepted
         retryStep = 0
         if (!isRetrying) {
             isRetrying = true
@@ -137,7 +135,7 @@ class CaptainSmartAccessibilityService : AccessibilityService(), TextToSpeech.On
             2 -> 1L
             3 -> 2L
             4 -> 3L
-            else -> 12L // Safe floor so CPU/UI does not freeze
+            else -> 12L
         }
         mainHandler.postDelayed(retryRunnable, delayMs)
     }
