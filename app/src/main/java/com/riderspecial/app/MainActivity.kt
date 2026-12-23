@@ -72,7 +72,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-// Blue + Gold + White Palette
 private val BlueBg = Color(0xFF0F2A5E)
 private val BlueCard = Color(0xFF183B7A)
 private val BlueSoft = Color(0xFF234D9B)
@@ -182,32 +181,26 @@ data class AppConfig(
     val twitterUrl: String = "https://x.com"
 )
 
-// Safe Firebase parsers to prevent CustomClassMapper String-to-Object crashes
-private fun DataSnapshot.str(key: String, def: String = ""): String {
-    val v = child(key).value
-    return when (v) {
+private fun DataSnapshot.str(key: String, def: String = ""): String =
+    when (val v = child(key).value) {
         is String -> v
         is Number -> v.toString()
         else -> def
     }
-}
 
-private fun DataSnapshot.longVal(key: String, def: Long = 0L): Long {
-    val v = child(key).value
-    return when (v) {
+private fun DataSnapshot.longVal(key: String, def: Long = 0L): Long =
+    when (val v = child(key).value) {
         is Long -> v
         is Int -> v.toLong()
         is Double -> v.toLong()
         is String -> v.toLongOrNull() ?: def
         else -> def
     }
-}
 
 private fun DataSnapshot.intVal(key: String, def: Int = 0): Int = longVal(key, def.toLong()).toInt()
 
-private fun DataSnapshot.doubleVal(key: String, def: Double = 0.0): Double {
-    val v = child(key).value
-    return when (v) {
+private fun DataSnapshot.doubleVal(key: String, def: Double = 0.0): Double =
+    when (val v = child(key).value) {
         is Double -> v
         is Float -> v.toDouble()
         is Long -> v.toDouble()
@@ -215,16 +208,13 @@ private fun DataSnapshot.doubleVal(key: String, def: Double = 0.0): Double {
         is String -> v.toDoubleOrNull() ?: def
         else -> def
     }
-}
 
-private fun DataSnapshot.boolVal(key: String, def: Boolean = false): Boolean {
-    val v = child(key).value
-    return when (v) {
+private fun DataSnapshot.boolVal(key: String, def: Boolean = false): Boolean =
+    when (val v = child(key).value) {
         is Boolean -> v
         is String -> v.equals("true", ignoreCase = true)
         else -> def
     }
-}
 
 private fun parseRiderSafe(snap: DataSnapshot): RiderAccount? {
     if (snap.value !is Map<*, *>) return null
@@ -351,10 +341,7 @@ private data class MainPlanQuote(
 )
 
 private fun buildMainPlanQuotes(cfg: AppConfig): List<MainPlanQuote> {
-    fun calc(price: Int, off: Int): Int {
-        val safeOff = off.coerceIn(0, 90)
-        return (price.coerceAtLeast(0) * (100 - safeOff)) / 100
-    }
+    fun calc(price: Int, off: Int): Int = (price.coerceAtLeast(0) * (100 - off.coerceIn(0, 90))) / 100
     return listOf(
         MainPlanQuote("1 Month Plan", 30, cfg.price1M, cfg.discount1M, calc(cfg.price1M, cfg.discount1M)),
         MainPlanQuote("2 Month Plan", 60, cfg.price2M, cfg.discount2M, calc(cfg.price2M, cfg.discount2M)),
@@ -362,20 +349,16 @@ private fun buildMainPlanQuotes(cfg: AppConfig): List<MainPlanQuote> {
     )
 }
 
-private fun isExpiredHours(timestampMs: Long, ttlHours: Int, nowMs: Long = System.currentTimeMillis()): Boolean {
-    if (timestampMs <= 0L) return false
-    return (nowMs - timestampMs) >= ttlHours.coerceAtLeast(1) * 3600_000L
-}
+private fun isExpiredHours(timestampMs: Long, ttlHours: Int, nowMs: Long = System.currentTimeMillis()): Boolean =
+    timestampMs > 0L && (nowMs - timestampMs) >= ttlHours.coerceAtLeast(1) * 3600_000L
 
 private fun sanitizePhoneKey(phone: String, fallbackDeviceId: String): String {
     val digits = phone.filter { it.isDigit() }
     return if (digits.length >= 10) digits.takeLast(10) else fallbackDeviceId
 }
 
-private fun isRapidoName(platform: String): Boolean {
-    val p = platform.trim().lowercase(Locale.ROOT)
-    return p == "rapido" || p.contains("rapido")
-}
+private fun isRapidoName(platform: String): Boolean =
+    platform.trim().lowercase(Locale.ROOT).contains("rapido")
 
 private fun shouldAcceptRideByRules(
     pickupKm: Double, dropKm: Double, fareWithTip: Int,
@@ -388,72 +371,70 @@ private fun shouldAcceptRideByRules(
     return true
 }
 
-private fun tr(key: String, lang: String): String {
-    return when (lang) {
-        "Hindi" -> when (key) {
-            "today_rides" -> "आज की राइड"
-            "total_rides" -> "कुल राइड"
-            "admin_call" -> "एडमिन कॉल"
-            "group_chat" -> "कैप्टन स्मार्ट ग्रुप"
-            "refer_earn" -> "रेफर और कमाएँ"
-            "plans" -> "सब्सक्रिप्शन प्लान"
-            "accessibility" -> "एक्सेसिबिलिटी"
-            "battery" -> "बैटरी सेटिंग"
-            "overlay" -> "ओवरले"
-            "language" -> "भाषा"
-            "live_chat" -> "लाइव चैट"
-            "about" -> "ऐप के बारे में"
-            "save_prefs" -> "सेटिंग सेव करें"
-            "history" -> "12h हिस्ट्री"
-            "back" -> "वापस"
-            "send_proof" -> "प्रूफ़ भेजें"
-            else -> key
-        }
-        "Assamese" -> when (key) {
-            "today_rides" -> "আজিৰ ৰাইড"
-            "total_rides" -> "মুঠ ৰাইড"
-            "admin_call" -> "এডমিন কল"
-            "group_chat" -> "কেপ্টেইন স্মাৰ্ট গ্ৰুপ"
-            "refer_earn" -> "ৰেফাৰ আৰু উপাৰ্জন"
-            "plans" -> "চাবস্ক্ৰিপশ্বন প্লেন"
-            "save_prefs" -> "ছেটিং ছেভ কৰক"
-            "history" -> "12h হিষ্টৰী"
-            "back" -> "উভতি যাওক"
-            "send_proof" -> "প্ৰুফ পঠিয়াওক"
-            else -> key
-        }
-        "Bengali" -> when (key) {
-            "today_rides" -> "আজকের রাইড"
-            "total_rides" -> "মোট রাইড"
-            "admin_call" -> "অ্যাডমিন কল"
-            "group_chat" -> "ক্যাপ্টেন স্মার্ট গ্রুপ"
-            "refer_earn" -> "রেফার ও আয়"
-            "plans" -> "সাবস্ক্রিপশন প্ল্যান"
-            "save_prefs" -> "সেটিংস সেভ করুন"
-            "history" -> "12h হিস্ট্রি"
-            "back" -> "পিছনে"
-            "send_proof" -> "প্রুফ পাঠান"
-            else -> key
-        }
-        else -> when (key) {
-            "today_rides" -> "Today Rides"
-            "total_rides" -> "Total Rides"
-            "admin_call" -> "Admin Call"
-            "group_chat" -> "Captain Smart Group"
-            "refer_earn" -> "Refer & Earn"
-            "plans" -> "Subscription Plan"
-            "accessibility" -> "Accessibility"
-            "battery" -> "Battery Settings"
-            "overlay" -> "Overlay"
-            "language" -> "Language"
-            "live_chat" -> "Live Chat"
-            "about" -> "About"
-            "save_prefs" -> "SAVE RIDER PREFERENCES"
-            "history" -> "12h Ride History"
-            "back" -> "Back"
-            "send_proof" -> "Send Proof"
-            else -> key
-        }
+private fun tr(key: String, lang: String): String = when (lang) {
+    "Hindi" -> when (key) {
+        "today_rides" -> "आज की राइड"
+        "total_rides" -> "कुल राइड"
+        "admin_call" -> "एडमिन कॉल"
+        "group_chat" -> "कैप्टन स्मार्ट ग्रुप"
+        "refer_earn" -> "रेफर और कमाएँ"
+        "plans" -> "सब्सक्रिप्शन प्लान"
+        "accessibility" -> "एक्सेसिबिलिटी"
+        "battery" -> "बैटरी सेटिंग"
+        "overlay" -> "ओवरले"
+        "language" -> "भाषा"
+        "live_chat" -> "लाइव चैट"
+        "about" -> "ऐप के बारे में"
+        "save_prefs" -> "सेटिंग सेव करें"
+        "history" -> "12h हिस्ट्री"
+        "back" -> "वापस"
+        "send_proof" -> "प्रूफ़ भेजें"
+        else -> key
+    }
+    "Assamese" -> when (key) {
+        "today_rides" -> "আজিৰ ৰাইড"
+        "total_rides" -> "মুঠ ৰাইড"
+        "admin_call" -> "এডমিন কল"
+        "group_chat" -> "কেপ্টেইন স্মাৰ্ট গ্ৰুপ"
+        "refer_earn" -> "ৰেফাৰ আৰু উপাৰ্জন"
+        "plans" -> "চাবস্ক্ৰিপশ্বন প্লেন"
+        "save_prefs" -> "ছেটিং ছেভ কৰক"
+        "history" -> "12h হিষ্টৰী"
+        "back" -> "উভতি যাওক"
+        "send_proof" -> "প্ৰুফ পঠিয়াওক"
+        else -> key
+    }
+    "Bengali" -> when (key) {
+        "today_rides" -> "আজকের রাইড"
+        "total_rides" -> "মোট রাইড"
+        "admin_call" -> "অ্যাডমিন কল"
+        "group_chat" -> "ক্যাপ্টেন স্মার্ট গ্রুপ"
+        "refer_earn" -> "রেফার ও আয়"
+        "plans" -> "সাবস্ক্রিপশন প্ল্যান"
+        "save_prefs" -> "সেটিংস সেভ করুন"
+        "history" -> "12h হিস্ট্রি"
+        "back" -> "পিছনে"
+        "send_proof" -> "প্রুফ পাঠান"
+        else -> key
+    }
+    else -> when (key) {
+        "today_rides" -> "Today Rides"
+        "total_rides" -> "Total Rides"
+        "admin_call" -> "Admin Call"
+        "group_chat" -> "Captain Smart Group"
+        "refer_earn" -> "Refer & Earn"
+        "plans" -> "Subscription Plan"
+        "accessibility" -> "Accessibility"
+        "battery" -> "Battery Settings"
+        "overlay" -> "Overlay"
+        "language" -> "Language"
+        "live_chat" -> "Live Chat"
+        "about" -> "About"
+        "save_prefs" -> "SAVE RIDER PREFERENCES"
+        "history" -> "12h Ride History"
+        "back" -> "Back"
+        "send_proof" -> "Send Proof"
+        else -> key
     }
 }
 
@@ -478,8 +459,7 @@ private fun LocalUriPreview(uriString: String, modifier: Modifier = Modifier) {
     val bitmap = remember(uriString) {
         if (uriString.isBlank()) null
         else runCatching {
-            val uri = Uri.parse(uriString)
-            context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+            context.contentResolver.openInputStream(Uri.parse(uriString))?.use { BitmapFactory.decodeStream(it) }
         }.getOrNull()
     }
     if (bitmap != null) {
@@ -582,8 +562,10 @@ private fun saveMediaToGallery(context: Context, tempFile: File, mime: String, p
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val rel = if (mime.startsWith("video")) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_MUSIC
             val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, name); put(MediaStore.MediaColumns.MIME_TYPE, mime)
-                put(MediaStore.MediaColumns.RELATIVE_PATH, "$rel/CaptainSmartPro"); put(MediaStore.MediaColumns.IS_PENDING, 1)
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, "$rel/CaptainSmartPro")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
             val collection = if (mime.startsWith("video")) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
             val uri = context.contentResolver.insert(collection, values)
@@ -608,12 +590,18 @@ private fun pushSystemNotification(
         }
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_OPEN_SCREEN, openScreen); putExtra(EXTRA_TARGET_RIDER_KEY, targetRiderKey)
+            putExtra(EXTRA_OPEN_SCREEN, openScreen)
+            putExtra(EXTRA_TARGET_RIDER_KEY, targetRiderKey)
         }
         val pi = PendingIntent.getActivity(context, notifId, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val n = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(android.R.drawable.sym_action_chat).setContentTitle(title).setContentText(body)
-            .setContentIntent(pi).setPriority(NotificationCompat.PRIORITY_HIGH).setAutoCancel(true).build()
+            .setSmallIcon(android.R.drawable.sym_action_chat)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setContentIntent(pi)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .build()
         nm.notify(notifId, n)
     }
 }
@@ -695,7 +683,16 @@ fun CaptainSmartProApp(
     val savedPhoto = prefs.getString("rider_photo_uri", "") ?: ""
 
     var currentRider by remember {
-        mutableStateOf(RiderAccount(id = deviceId, name = savedName, phone = savedPhone, vehicle = savedVehicle.ifBlank { "Bike" }, photoUri = savedPhoto, planExpiresAt = prefs.getLong("plan_expires_at", 0L)))
+        mutableStateOf(
+            RiderAccount(
+                id = deviceId,
+                name = savedName,
+                phone = savedPhone,
+                vehicle = savedVehicle.ifBlank { "Bike" },
+                photoUri = savedPhoto,
+                planExpiresAt = prefs.getLong("plan_expires_at", 0L)
+            )
+        )
     }
 
     var adminUnlocked by remember { mutableStateOf(false) }
@@ -816,7 +813,10 @@ fun CaptainSmartProApp(
         }
     }
 
-    fun stopRingtone() { runCatching { ringtone?.stop() }; ringtone = null }
+    fun stopRingtone() {
+        runCatching { ringtone?.stop() }
+        ringtone = null
+    }
 
     fun syncLiveLocationOnce() {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return
@@ -835,16 +835,20 @@ fun CaptainSmartProApp(
 
     val galleryProfileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
-            photoInput = uri.toString(); currentRider = currentRider.copy(photoUri = uri.toString())
-            prefs.edit().putString("rider_photo_uri", uri.toString()).apply(); speak("Photo selected")
+            photoInput = uri.toString()
+            currentRider = currentRider.copy(photoUri = uri.toString())
+            prefs.edit().putString("rider_photo_uri", uri.toString()).apply()
+            speak("Photo selected")
         }
     }
 
     val adminQrLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
-            val s = uri.toString(); qrUriInput = s
+            val s = uri.toString()
+            qrUriInput = s
             persistConfig(config.copy(qrCodeUri = s))
-            speak("QR code updated"); Toast.makeText(context, "QR scanner updated", Toast.LENGTH_SHORT).show()
+            speak("QR code updated")
+            Toast.makeText(context, "QR scanner updated", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -852,7 +856,8 @@ fun CaptainSmartProApp(
         if (uri != null) {
             val mime = context.contentResolver.getType(uri) ?: ""
             pendingMediaType = if (mime.startsWith("video")) "VIDEO" else if (mime.startsWith("audio")) "AUDIO" else "PHOTO"
-            pendingMediaLabel = uri.lastPathSegment ?: "media"; pendingMediaUri = uri.toString()
+            pendingMediaLabel = uri.lastPathSegment ?: "media"
+            pendingMediaUri = uri.toString()
             speak("$pendingMediaType attached")
         }
     }
@@ -865,17 +870,13 @@ fun CaptainSmartProApp(
         chats = chats.filter { it.expiresAt > now }
         db?.child("captain_smart_pro/rides_12h")?.limitToLast(250)?.addListenerForSingleValueEvent(object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
-                runCatching {
-                    snapshot.children.forEach { if (isExpiredHours(it.longVal("timestamp"), 12, now)) it.ref.removeValue() }
-                }
+                runCatching { snapshot.children.forEach { if (isExpiredHours(it.longVal("timestamp"), 12, now)) it.ref.removeValue() } }
             }
             override fun onCancelled(error: DatabaseError) {}
         })
         db?.child("captain_smart_pro/chats")?.limitToLast(300)?.addListenerForSingleValueEvent(object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
-                runCatching {
-                    snapshot.children.forEach { val exp = it.longVal("expiresAt"); if (exp > 0L && now >= exp) it.ref.removeValue() }
-                }
+                runCatching { snapshot.children.forEach { val exp = it.longVal("expiresAt"); if (exp > 0L && now >= exp) it.ref.removeValue() } }
             }
             override fun onCancelled(error: DatabaseError) {}
         })
@@ -886,7 +887,12 @@ fun CaptainSmartProApp(
         runCatching {
             val f = File(context.cacheDir, "call_${System.currentTimeMillis()}.m4a")
             val mr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(context) else @Suppress("DEPRECATION") MediaRecorder()
-            mr.setAudioSource(MediaRecorder.AudioSource.MIC); mr.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4); mr.setAudioEncoder(MediaRecorder.AudioEncoder.AAC); mr.setOutputFile(f.absolutePath); mr.prepare(); mr.start()
+            mr.setAudioSource(MediaRecorder.AudioSource.MIC)
+            mr.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            mr.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            mr.setOutputFile(f.absolutePath)
+            mr.prepare()
+            mr.start()
             mediaRecorder = mr; tempMediaFile = f; callRecordingActive = true
         }
     }
@@ -925,7 +931,10 @@ fun CaptainSmartProApp(
         db?.child("captain_smart_pro/riders/$rKey/planExpiresAt")?.setValue(nextExp)
         db?.child("captain_smart_pro/riders/$rKey/paymentStatus")?.setValue("APPROVED")
         db?.child("captain_smart_pro/riders/$rKey/blocked")?.setValue(false)
-        if (chatId.isNotBlank()) { chats = chats.map { if (it.id == chatId) it.copy(paymentStatus = "APPROVED") else it }; db?.child("captain_smart_pro/chats/$chatId/paymentStatus")?.setValue("APPROVED") }
+        if (chatId.isNotBlank()) {
+            chats = chats.map { if (it.id == chatId) it.copy(paymentStatus = "APPROVED") else it }
+            db?.child("captain_smart_pro/chats/$chatId/paymentStatus")?.setValue("APPROVED")
+        }
         pushSystemNotification(context, "Payment Approved", "${rider.name} plan active (+${daysToAdd}d)", 2080, "HOME", rKey)
         speak("Payment approved"); Toast.makeText(context, "Approved (+${daysToAdd}d)", Toast.LENGTH_SHORT).show()
     }
@@ -933,7 +942,10 @@ fun CaptainSmartProApp(
     fun rejectFakePayment(rider: RiderAccount, chatId: String = "") {
         val rKey = sanitizePhoneKey(rider.phone, rider.id)
         db?.child("captain_smart_pro/riders/$rKey/paymentStatus")?.setValue("REJECTED")
-        if (chatId.isNotBlank()) { chats = chats.map { if (it.id == chatId) it.copy(paymentStatus = "REJECTED") else it }; db?.child("captain_smart_pro/chats/$chatId/paymentStatus")?.setValue("REJECTED") }
+        if (chatId.isNotBlank()) {
+            chats = chats.map { if (it.id == chatId) it.copy(paymentStatus = "REJECTED") else it }
+            db?.child("captain_smart_pro/chats/$chatId/paymentStatus")?.setValue("REJECTED")
+        }
         pushSystemNotification(context, "Payment Cancelled", "Fake payment rejected for ${rider.name}", 2081, "DIRECT_CHAT", rKey)
         speak("Payment cancelled"); Toast.makeText(context, "Fake payment cancelled", Toast.LENGTH_SHORT).show()
     }
@@ -950,7 +962,6 @@ fun CaptainSmartProApp(
                 val pickupKm = intent.getDoubleExtra("pickup_km", 0.0)
                 val dropKm = intent.getDoubleExtra("drop_km", 0.0)
                 val totalFare = intent.getIntExtra("fare", 0).coerceAtLeast(0) + intent.getIntExtra("tip", 0).coerceAtLeast(0)
-
                 if (!shouldAcceptRideByRules(
                         pickupKm, dropKm, totalFare,
                         pickupFilterOn, pickupKmInput.toDoubleOrNull() ?: config.pickupKm,
@@ -961,16 +972,21 @@ fun CaptainSmartProApp(
 
                 val now = System.currentTimeMillis()
                 val rec = RideRecord(
-                    id = intent.getStringExtra("ride_id") ?: "orig_$now", platform = platform,
-                    pickupPlace = intent.getStringExtra("pickup_place") ?: "Dibrugarh Town", dropPlace = intent.getStringExtra("drop_place") ?: "AMCH",
+                    id = intent.getStringExtra("ride_id") ?: "orig_$now",
+                    platform = platform,
+                    pickupPlace = intent.getStringExtra("pickup_place") ?: "Dibrugarh Town",
+                    dropPlace = intent.getStringExtra("drop_place") ?: "AMCH",
                     pickupKm = pickupKm, dropKm = dropKm, fare = totalFare,
                     parcelMode = intent.getBooleanExtra("parcel_mode", parcelModeOn),
-                    retryAttempts = intent.getIntExtra("retry_attempts", 1), timestamp = now
+                    retryAttempts = intent.getIntExtra("retry_attempts", 1),
+                    timestamp = now
                 )
                 rides = (listOf(rec) + rides).filter { !isExpiredHours(it.timestamp, 12, now) }
                 currentRider = currentRider.copy(
-                    todayRides = currentRider.todayRides + 1, todayEarnings = currentRider.todayEarnings + totalFare,
-                    totalAllTimeRides = currentRider.totalAllTimeRides + 1, totalAllTimeEarnings = currentRider.totalAllTimeEarnings + totalFare
+                    todayRides = currentRider.todayRides + 1,
+                    todayEarnings = currentRider.todayEarnings + totalFare,
+                    totalAllTimeRides = currentRider.totalAllTimeRides + 1,
+                    totalAllTimeEarnings = currentRider.totalAllTimeEarnings + totalFare
                 )
                 val key = sanitizePhoneKey(currentRider.phone, deviceId)
                 db?.child("captain_smart_pro/rides_12h/${rec.id}")?.setValue(rec)
@@ -989,7 +1005,8 @@ fun CaptainSmartProApp(
 
     LaunchedEffect(Unit) {
         val needed = buildList {
-            add(Manifest.permission.RECORD_AUDIO); add(Manifest.permission.ACCESS_FINE_LOCATION)
+            add(Manifest.permission.RECORD_AUDIO)
+            add(Manifest.permission.ACCESS_FINE_LOCATION)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(Manifest.permission.POST_NOTIFICATIONS)
         }.filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
         if (needed.isNotEmpty()) permLauncher.launch(needed.toTypedArray()) else syncLiveLocationOnce()
@@ -1080,10 +1097,7 @@ fun CaptainSmartProApp(
     DisposableEffect(Unit) { onDispose { stopRingtone(); runCatching { voiceManager.release() } } }
 
     LaunchedEffect(planExpiredForRider) {
-        if (planExpiredForRider) {
-            autoAcceptOn = false
-            syncAutoAcceptPrefs()
-        }
+        if (planExpiredForRider) { autoAcceptOn = false; syncAutoAcceptPrefs() }
     }
 
     val remHours = ((currentRider.planExpiresAt - System.currentTimeMillis()) / 3600_000L).coerceAtLeast(0L)
@@ -1283,14 +1297,14 @@ fun CaptainSmartProApp(
                             Button(onClick = { selectedRiderForDialog = null; startRingCall(rKey, "ADMIN") }, colors = ButtonDefaults.buttonColors(containerColor = GoldBright, contentColor = BlueBg), modifier = Modifier.weight(1f)) { Text("Ring", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
                             OutlinedButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:${r.lastLat},${r.lastLng}?q=${r.lastLat},${r.lastLng}"))) }, border = BorderStroke(1.dp, GoldBorder), modifier = Modifier.weight(1f)) { Text("Track GPS", color = TextWhite, fontSize = 11.sp) }
                         }
-                        Text("Adjust Validity Days (Increase / Decrease):", color = TextWhite, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("Adjust Validity Days:", color = TextWhite, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             OutlinedButton(onClick = { adjustRiderDays(r, -7); selectedRiderForDialog = null }, border = BorderStroke(1.dp, RedAlert), modifier = Modifier.weight(1f), contentPadding = PaddingValues(2.dp)) { Text("-7d", color = TextWhite, fontSize = 10.sp) }
                             OutlinedButton(onClick = { adjustRiderDays(r, -1); selectedRiderForDialog = null }, border = BorderStroke(1.dp, RedAlert), modifier = Modifier.weight(1f), contentPadding = PaddingValues(2.dp)) { Text("-1d", color = TextWhite, fontSize = 10.sp) }
                             OutlinedButton(onClick = { adjustRiderDays(r, 1); selectedRiderForDialog = null }, border = BorderStroke(1.dp, GreenSave), modifier = Modifier.weight(1f), contentPadding = PaddingValues(2.dp)) { Text("+1d", color = TextWhite, fontSize = 10.sp) }
                             OutlinedButton(onClick = { adjustRiderDays(r, 30); selectedRiderForDialog = null }, border = BorderStroke(1.dp, GreenSave), modifier = Modifier.weight(1f), contentPadding = PaddingValues(2.dp)) { Text("+30d", color = TextWhite, fontSize = 10.sp) }
                         }
-                        OutlinedTextField(value = customDaysInput, onValueChange = { customDaysInput = it }, label = { Text("Custom Days (+ or -)", color = TextLightMuted) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = customDaysInput, onValueChange = { customDaysInput = it }, label = { Text("Custom Days", color = TextLightMuted) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Button(onClick = { approveRiderPayment(r, customDaysInput.toIntOrNull() ?: 30); selectedRiderForDialog = null }, colors = ButtonDefaults.buttonColors(containerColor = GreenSave, contentColor = TextWhite), modifier = Modifier.weight(1f)) { Text("Approve", fontSize = 10.sp) }
                             Button(onClick = { rejectFakePayment(r); selectedRiderForDialog = null }, colors = ButtonDefaults.buttonColors(containerColor = RedAlert, contentColor = TextWhite), modifier = Modifier.weight(1f)) { Text("Fake Cancel", fontSize = 10.sp) }
@@ -1339,7 +1353,6 @@ fun CaptainSmartProApp(
                     }
                 }
 
-                // Header
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Surface(
                         color = BlueCard, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.5.dp, GoldBorder),
