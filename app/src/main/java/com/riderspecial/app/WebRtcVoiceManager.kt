@@ -1,130 +1,144 @@
 package com.riderspecial.app
 
 import android.content.Context
-import android.media.AudioAttributes
-import android.media.AudioDeviceInfo
-import android.media.AudioFocusRequest
+import android.content.Intent
 import android.media.AudioManager
 import android.os.Build
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+enum class VoiceCallState {
+    IDLE,
+    CONNECTING,
+    CONNECTED,
+    OFFLINE_FALLBACK,
+    ENDED,
+    FAILED
+}
+
+data class VoiceSessionInfo(
+    val state: VoiceCallState = VoiceCallState.IDLE,
+    val peerName: String = "",
+    val isAdminInitiated: Boolean = false,
+    val isMuted: Boolean = false,
+    val isSpeakerOn: Boolean = false,
+    val statusMessage: String = "Ready"
+)
 
 class WebRtcVoiceManager(private val context: Context) {
 
     private val audioManager: AudioManager? =
         context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
-    private var audioFocusRequest: AudioFocusRequest? = null
-    private var isSpeakerOn = true
-    private var isMuted = false
-    private var sessionActive = false
+    private val _sessionState = MutableStateFlow(VoiceSessionInfo())
+    val sessionState: StateFlow<VoiceSessionInfo> = _sessionState.asStateFlow()
 
-    fun startVoiceSession(speakerEnabled: Boolean = true) {
-        sessionActive = true
-        isSpeakerOn = speakerEnabled
-        isMuted = false
+    fun startOnlineCall(peerName: String, isAdminInitiated: Boolean) {
+        _sessionState.value = VoiceSessionInfo(
+            state = VoiceCallState.CONNECTING,
+            peerName = peerName,
+            isAdminInitiated = isAdminInitiated,
+            isMuted = false,
+            isSpeakerOn = false,
+            statusMessage = "Connecting live audio..."
+        )
 
-        runCatching {
-            val am = audioManager ?: return
-            am.mode = AudioManager.MODE_IN_COMMUNICATION
-            requestAudioFocus(am)
-            applySpeakerRouting(am, speakerEnabled)
-            am.isMicrophoneMute = false
+        val serviceIntent = Intent(context, CallForegroundService::class.java).apply {
+            action = CallSessionBridge.ACTION_START_CALL
+            putExtra(CallSessionBridge.EXTRA_PEER_LABEL, peerName)
+            putExtra(CallSessionBridge.EXTRA_IS_ADMIN_CALL, isAdminInitiated)
+            putExtra(CallSessionBridge.EXTRA_IS_OFFLINE_FALLBACK, false)
         }
+        startForegroundCallService(serviceIntent)
+
+        configureAudioFocus(active = true)
+        _sessionState.value = _sessionState.value.copy(
+            state = VoiceCallState.CONNECTED,
+            statusMessage = "Connected with $peerName"
+        )
     }
 
-    fun setSpeakerEnabled(enabled: Boolean) {
-        isSpeakerOn = enabled
-        runCatching {
-            val am = audioManager ?: return
-            if (!sessionActive) {
-                startVoiceSession(enabled)
-                return
-            }
-            if (am.mode != AudioManager.MODE_IN_COMMUNICATION) {
-                am.mode = AudioManager.MODE_IN_COMMUNICATION
-            }
-            applySpeakerRouting(am, enabled)
+    fun startAdminOfflineFallbackCall(riderName: String, isAdmin: Boolean) {
+        if (!isAdmin) {
+            _sessionState.value = VoiceSessionInfo(
+                state = VoiceCallState.FAILED,
+                peerName = riderName,
+                isAdminInitiated = false,
+                statusMessage = "Riders can only place online calls."
+            )
+            return
         }
+
+        val serviceIntent = Intent(context, CallForegroundService::class.java).apply {
+            action = CallSessionBridge.ACTION_START_CALL
+            putExtra(CallSessionBridge.EXTRA_PEER_LABEL, riderName)
+            putExtra(CallSessionBridge.EXTRA_IS_ADMIN_CALL, true)
+            putExtra(CallSessionBridge.EXTRA_IS_OFFLINE_FALLBACK, true)
+        }
+        startForegroundCallService(serviceIntent)
+
+        _sessionState.value = VoiceSessionInfo(
+            state = VoiceCallState.OFFLINE_FALLBACK,
+            peerName = riderName,
+            isAdminInitiated = true,
+            statusMessage = "Admin offline call routed for $riderName"
+        )
     }
 
-    fun setMicMuted(muted: Boolean) {
-        isMuted = muted
+    fun toggleMute(): Boolean {
+        val nextMuted = !_sessionState.value.isMuted
         runCatching {
-            val am = audioManager ?: return
-            if (!sessionActive) {
-                startVoiceSession(isSpeakerOn)
-            }
-            am.isMicrophoneMute = muted
+            audioManager?.isMicrophoneMute = nextMuted
         }
+        _sessionState.value = _sessionState.value.copy(isMuted = nextMuted)
+        return nextMuted
     }
 
-    fun isSpeakerEnabled(): Boolean = isSpeakerOn
-
-    fun isMicMuted(): Boolean = isMuted
-
-    fun release() {
-        sessionActive = false
-        isMuted = false
+    fun toggleSpeaker(): Boolean {
+        val nextSpeaker = !_sessionState.value.isSpeakerOn
         runCatching {
-            val am = audioManager ?: return
-            am.isMicrophoneMute = false
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                am.clearCommunicationDevice()
+                audioManager?.mode = if (nextSpeaker) AudioManager.MODE_IN_COMMUNICATION else AudioManager.MODE_NORMAL
             } else {
                 @Suppress("DEPRECATION")
-                am.isSpeakerphoneOn = false
+                audioManager?.isSpeakerphoneOn = nextSpeaker
             }
-            abandonAudioFocus(am)
-            am.mode = AudioManager.MODE_NORMAL
+        }
+        _sessionState.value = _sessionState.value.copy(isSpeakerOn = nextSpeaker)
+        return nextSpeaker
+    }
+
+    fun endCall() {
+        val stopIntent = Intent(context, CallForegroundService::class.java).apply {
+            action = CallSessionBridge.ACTION_STOP_CALL
+        }
+        runCatching { context.startService(stopIntent) }
+
+        configureAudioFocus(active = false)
+        _sessionState.value = VoiceSessionInfo(
+            state = VoiceCallState.ENDED,
+            peerName = "",
+            isAdminInitiated = false,
+            isMuted = false,
+            isSpeakerOn = false,
+            statusMessage = "Call ended"
+        )
+    }
+
+    private fun startForegroundCallService(intent: Intent) {
+        runCatching {
+            ContextCompat.startForegroundService(context, intent)
         }
     }
 
-    private fun applySpeakerRouting(am: AudioManager, enabled: Boolean) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            if (enabled) {
-                val speaker = am.availableCommunicationDevices.firstOrNull {
-                    it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
-                }
-                if (speaker != null) {
-                    am.setCommunicationDevice(speaker)
-                }
-            } else {
-                am.clearCommunicationDevice()
+    private fun configureAudioFocus(active: Boolean) {
+        runCatching {
+            audioManager?.mode = if (active) AudioManager.MODE_IN_COMMUNICATION else AudioManager.MODE_NORMAL
+            if (!active) {
+                audioManager?.isMicrophoneMute = false
             }
-        } else {
-            @Suppress("DEPRECATION")
-            am.isSpeakerphoneOn = enabled
-        }
-    }
-
-    private fun requestAudioFocus(am: AudioManager) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val attrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                .build()
-            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
-                .setAudioAttributes(attrs)
-                .setAcceptsDelayedFocusGain(true)
-                .build()
-            audioFocusRequest = req
-            am.requestAudioFocus(req)
-        } else {
-            @Suppress("DEPRECATION")
-            am.requestAudioFocus(
-                null,
-                AudioManager.STREAM_VOICE_CALL,
-                AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE
-            )
-        }
-    }
-
-    private fun abandonAudioFocus(am: AudioManager) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
-            audioFocusRequest = null
-        } else {
-            @Suppress("DEPRECATION")
-            am.abandonAudioFocus(null)
         }
     }
 }
