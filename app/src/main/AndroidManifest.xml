@@ -39,7 +39,7 @@
         android:allowBackup="true"
         android:label="Captain Smart Pro"
         android:supportsRtl="true"
-        android:theme="@style/Theme.Material3.Dark.NoActionBar"
+        android:theme="@android:style/Theme.Material.NoActionBar"
         tools:targetApi="35">
 
         <activity
@@ -48,7 +48,7 @@
             android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android:intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
 
