@@ -1,122 +1,173 @@
 package com.riderspecial.app
 
+import android.content.BroadcastReceiver
 import android.content.Context
-import android.media.AudioAttributes
-import android.media.AudioDeviceInfo
-import android.media.AudioFocusRequest
+import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import java.util.concurrent.atomic.AtomicBoolean
 
 class WebRtcVoiceManager(private val context: Context) {
 
-    private val audioManager: AudioManager? =
-        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    companion object {
+        const val ACTION_FORCE_END_CALL = "com.riderspecial.app.ACTION_FORCE_END_CALL"
+        private const val PREFS_NAME = "captain_smart_prefs"
+        private const val KEY_ADMIN_ONLINE = "admin_online"
+    }
 
-    private var audioFocusRequest: AudioFocusRequest? = null
-    private var isSpeakerOn = true
-    private var isMuted = false
-    private var sessionActive = false
+    interface CallListener {
+        fun onCallStateChanged(isInCall: Boolean, reason: String? = null)
+        fun onCallTimerTick(seconds: Long)
+        fun onCallBlockedByAdminOffline()
+    }
 
-    fun startVoiceSession(speakerEnabled: Boolean = true) {
-        sessionActive = true
-        isSpeakerOn = speakerEnabled
-        isMuted = false
+    private val appContext = context.applicationContext
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val isInCall = AtomicBoolean(false)
+    private var isReceiverRegistered = false
 
-        runCatching {
-            val am = audioManager ?: return
-            am.mode = AudioManager.MODE_IN_COMMUNICATION
-            requestAudioFocus(am)
-            applySpeakerRouting(am, speakerEnabled)
-            am.isMicrophoneMute = false
+    private var listener: CallListener? = null
+    private var callStartElapsedMs: Long = 0L
+    private var currentPeerId: String? = null
+    private var isGroupCall: Boolean = false
+
+    private val timerRunnable = object : Runnable {
+        override fun run() {
+            if (!isInCall.get()) return
+            val elapsedSec = ((System.currentTimeMillis() - callStartElapsedMs) / 1000L).coerceAtLeast(0L)
+            listener?.onCallTimerTick(elapsedSec)
+            mainHandler.postDelayed(this, 1000L)
         }
     }
 
-    fun setSpeakerEnabled(enabled: Boolean) {
-        isSpeakerOn = enabled
-        runCatching {
-            val am = audioManager ?: return
-            if (am.mode != AudioManager.MODE_IN_COMMUNICATION) {
-                am.mode = AudioManager.MODE_IN_COMMUNICATION
+    private val forceEndReceiver = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context?, intent: Intent?) {
+            if (intent?.action == ACTION_FORCE_END_CALL) {
+                val reason = intent.getStringExtra("reason") ?: "admin_offline"
+                endCall(reason)
+                if (reason == "admin_offline") {
+                    listener?.onCallBlockedByAdminOffline()
+                }
             }
-            applySpeakerRouting(am, enabled)
         }
     }
 
-    fun setMicMuted(muted: Boolean) {
-        isMuted = muted
-        runCatching {
-            audioManager?.isMicrophoneMute = muted
+    fun setListener(callListener: CallListener?) {
+        listener = callListener
+    }
+
+    fun registerReceiver() {
+        if (isReceiverRegistered) return
+        val filter = IntentFilter(ACTION_FORCE_END_CALL)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                appContext.registerReceiver(forceEndReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                appContext.registerReceiver(forceEndReceiver, filter)
+            }
+            isReceiverRegistered = true
+        } catch (_: Exception) {
+            isReceiverRegistered = false
         }
     }
 
-    fun isSpeakerEnabled(): Boolean = isSpeakerOn
+    fun unregisterReceiver() {
+        if (!isReceiverRegistered) return
+        try {
+            appContext.unregisterReceiver(forceEndReceiver)
+        } catch (_: Exception) {
+        } finally {
+            isReceiverRegistered = false
+        }
+    }
 
-    fun isMicMuted(): Boolean = isMuted
+    fun isAdminOnline(): Boolean {
+        return appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_ADMIN_ONLINE, false)
+    }
+
+    fun startCall(peerId: String, groupCall: Boolean = false): Boolean {
+        // Rider से Admin की तरफ कॉल जाने पर Admin offline है तो तुरंत ब्लॉक
+        if (!groupCall && !isAdminOnline()) {
+            notifyAdminOfflineAndEnd(peerId)
+            return false
+        }
+
+        currentPeerId = peerId
+        isGroupCall = groupCall
+        callStartElapsedMs = System.currentTimeMillis()
+        isInCall.set(true)
+
+        configureAudioForCall(active = true)
+        mainHandler.removeCallbacks(timerRunnable)
+        mainHandler.post(timerRunnable)
+        listener?.onCallStateChanged(true, "connected")
+        return true
+    }
+
+    fun handleIncomingCall(peerId: String, groupCall: Boolean = false): Boolean {
+        if (!groupCall && !isAdminOnline()) {
+            notifyAdminOfflineAndEnd(peerId)
+            return false
+        }
+        return startCall(peerId, groupCall)
+    }
+
+    fun endCall(reason: String = "ended") {
+        val wasInCall = isInCall.getAndSet(false)
+        mainHandler.removeCallbacks(timerRunnable)
+        currentPeerId = null
+        isGroupCall = false
+        callStartElapsedMs = 0L
+
+        configureAudioForCall(active = false)
+        if (wasInCall) {
+            listener?.onCallStateChanged(false, reason)
+        }
+    }
 
     fun release() {
-        sessionActive = false
-        isMuted = false
-        runCatching {
-            val am = audioManager ?: return
-            am.isMicrophoneMute = false
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                am.clearCommunicationDevice()
+        endCall("released")
+        unregisterReceiver()
+        listener = null
+        mainHandler.removeCallbacksAndMessages(null)
+    }
+
+    private fun notifyAdminOfflineAndEnd(peerId: String) {
+        endCall("admin_offline")
+        listener?.onCallBlockedByAdminOffline()
+
+        try {
+            val serviceIntent = Intent(appContext, CallForegroundService::class.java).apply {
+                action = CallForegroundService.ACTION_INCOMING_CALL
+                putExtra(CallForegroundService.EXTRA_RIDER_ID, peerId)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                appContext.startForegroundService(serviceIntent)
+            } else {
+                appContext.startService(serviceIntent)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun configureAudioForCall(active: Boolean) {
+        try {
+            val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            if (active) {
+                audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+                @Suppress("DEPRECATION")
+                audioManager.isSpeakerphoneOn = isGroupCall
             } else {
                 @Suppress("DEPRECATION")
-                am.isSpeakerphoneOn = false
+                audioManager.isSpeakerphoneOn = false
+                audioManager.mode = AudioManager.MODE_NORMAL
             }
-            abandonAudioFocus(am)
-            am.mode = AudioManager.MODE_NORMAL
-        }
-    }
-
-    private fun applySpeakerRouting(am: AudioManager, enabled: Boolean) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            if (enabled) {
-                val speaker = am.availableCommunicationDevices.firstOrNull {
-                    it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
-                }
-                if (speaker != null) {
-                    am.setCommunicationDevice(speaker)
-                }
-            } else {
-                am.clearCommunicationDevice()
-            }
-        } else {
-            @Suppress("DEPRECATION")
-            am.isSpeakerphoneOn = enabled
-        }
-    }
-
-    private fun requestAudioFocus(am: AudioManager) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val attrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                .build()
-            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
-                .setAudioAttributes(attrs)
-                .setAcceptsDelayedFocusGain(true)
-                .build()
-            audioFocusRequest = req
-            am.requestAudioFocus(req)
-        } else {
-            @Suppress("DEPRECATION")
-            am.requestAudioFocus(
-                null,
-                AudioManager.STREAM_VOICE_CALL,
-                AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE
-            )
-        }
-    }
-
-    private fun abandonAudioFocus(am: AudioManager) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
-            audioFocusRequest = null
-        } else {
-            @Suppress("DEPRECATION")
-            am.abandonAudioFocus(null)
+        } catch (_: Exception) {
         }
     }
 }
