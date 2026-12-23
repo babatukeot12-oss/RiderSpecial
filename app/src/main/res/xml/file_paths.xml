@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <cache-path name="shared_cache" path="." />
-    <files-path name="shared_files" path="." />
-    <external-cache-path name="ext_cache" path="." />
+    <external-files-path name="external_files" path="." />
+    <cache-path name="cache_files" path="." />
+    <files-path name="app_files" path="." />
+    <external-path name="pictures" path="Pictures/CaptainSmartPro/" />
+    <external-path name="downloads" path="Download/" />
 </paths>
