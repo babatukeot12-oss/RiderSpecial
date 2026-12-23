@@ -12,7 +12,6 @@ import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -48,20 +47,20 @@ private val LockedGray = Color(0xFF4A5568)
 
 enum class MediaKind { TEXT, PHOTO, VIDEO, AUDIO_REC, AUDIO_CALL }
 
-enum class VehicleType(val label: String, @DrawableRes val iconRes: Int) {
-    BIKE("Bike", android.R.drawable.ic_menu_directions),
-    SCOOTY("Scooty", android.R.drawable.ic_menu_directions),
-    EV_SCOOTY("EV Scooty", android.R.drawable.ic_menu_directions),
-    AUTO("Auto", android.R.drawable.ic_menu_directions),
-    CAB("Cab", android.R.drawable.ic_menu_directions),
-    E_RICKSHAW("E-Rickshaw", android.R.drawable.ic_menu_directions)
+enum class RiderVehicleType(val label: String) {
+    BIKE("Bike"),
+    SCOOTY("Scooty"),
+    EV_SCOOTY("EV Scooty"),
+    AUTO("Auto"),
+    CAB("Cab"),
+    E_RICKSHAW("E-Rickshaw")
 }
 
 data class RiderRecord(
     val id: String,
     val name: String,
     val phone: String,
-    val vehicle: VehicleType,
+    val vehicle: RiderVehicleType,
     val isOnline: Boolean,
     val isPaymentApproved: Boolean,
     val validityDays: Int,
@@ -73,7 +72,7 @@ data class ChatEntry(
     val id: String,
     val senderName: String,
     val senderPhone: String,
-    val vehicle: VehicleType,
+    val vehicle: RiderVehicleType,
     val isOnline: Boolean,
     val isGroup: Boolean,
     val kind: MediaKind,
@@ -162,17 +161,17 @@ fun CaptainSmartProRoot() {
     var activeTab by remember { mutableIntStateOf(0) }
     var adminPresenceFilter by remember { mutableStateOf("ALL") }
 
-    var referrerBonusDays by remember { mutableIntStateOf(7) }
-    var newRiderBonusDays by remember { mutableIntStateOf(5) }
+    val referrerBonusDays by remember { mutableIntStateOf(7) }
+    val newRiderBonusDays by remember { mutableIntStateOf(5) }
     var adminFreeDaysInput by remember { mutableStateOf("0") }
     var customDaysInput by remember { mutableStateOf("-10") }
 
     var riders by remember {
         mutableStateOf(
             listOf(
-                RiderRecord("1", "Rahul Roy", "9954012345", VehicleType.BIKE, true, false, 0, "27.4732, 94.9387"),
-                RiderRecord("2", "Amit Das", "+919387690483", VehicleType.BIKE, true, true, 100, "27.4810, 94.9120"),
-                RiderRecord("3", "Dipak Bora", "6294914051", VehicleType.AUTO, false, true, 25, "27.4655, 94.9401")
+                RiderRecord("1", "Rahul Roy", "9954012345", RiderVehicleType.BIKE, true, false, 0, "27.4732, 94.9387"),
+                RiderRecord("2", "Amit Das", "+919387690483", RiderVehicleType.BIKE, true, true, 100, "27.4810, 94.9120"),
+                RiderRecord("3", "Dipak Bora", "6294914051", RiderVehicleType.AUTO, false, true, 25, "27.4655, 94.9401")
             )
         )
     }
@@ -189,13 +188,13 @@ fun CaptainSmartProRoot() {
         mutableStateOf(
             listOf(
                 ChatEntry(
-                    "m1", "Admin", "ADMIN", VehicleType.CAB, true,
+                    "m1", "Admin", "ADMIN", RiderVehicleType.CAB, true,
                     isGroup = false, kind = MediaKind.TEXT,
                     content = "Payment proof bhejein, approve hote hi plan chalu hoga.",
                     createdAtMillis = nowMillis - TimeUnit.HOURS.toMillis(2)
                 ),
                 ChatEntry(
-                    "m2", "Rahul Roy", "9954012345", VehicleType.BIKE, true,
+                    "m2", "Rahul Roy", "9954012345", RiderVehicleType.BIKE, true,
                     isGroup = false, kind = MediaKind.PHOTO,
                     content = "1 Month Plan (₹49) Proof",
                     mediaResId = android.R.drawable.ic_menu_gallery,
@@ -203,7 +202,7 @@ fun CaptainSmartProRoot() {
                     paymentStatus = "PENDING"
                 ),
                 ChatEntry(
-                    "g1", "Amit Das", "+919387690483", VehicleType.BIKE, true,
+                    "g1", "Amit Das", "+919387690483", RiderVehicleType.BIKE, true,
                     isGroup = true, kind = MediaKind.TEXT,
                     content = "Dibrugarh side order fast aa rahe hain.",
                     createdAtMillis = nowMillis - TimeUnit.HOURS.toMillis(5)
