@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -39,7 +40,6 @@ import androidx.compose.ui.unit.sp
 import java.io.OutputStream
 import java.util.concurrent.TimeUnit
 
-// ---- Colors (Light + Gold premium look, no "3D" text on UI) ----
 private val GoldPrimary = Color(0xFFD4AF37)
 private val GoldSoft = Color(0xFFFFF8E1)
 private val NavyDark = Color(0xFF0E1A33)
@@ -47,8 +47,14 @@ private val NavyCard = Color(0xFF17284B)
 private val LockedGray = Color(0xFF4A5568)
 
 enum class MediaKind { TEXT, PHOTO, VIDEO, AUDIO_REC, AUDIO_CALL }
-enum class VehicleType(val label: String) {
-    BIKE("Bike"), SCOOTY("Scooty"), EV_SCOOTY("EV Scooty"), AUTO("Auto"), CAB("Cab"), E_RICKSHAW("E-Rickshaw")
+
+enum class VehicleType(val label: String, val icon: ImageVector) {
+    BIKE("Bike", Icons.Default.TwoWheeler),
+    SCOOTY("Scooty", Icons.Default.Moped),
+    EV_SCOOTY("EV Scooty", Icons.Default.ElectricScooter),
+    AUTO("Auto", Icons.Default.LocalTaxi),
+    CAB("Cab", Icons.Default.DirectionsCar),
+    E_RICKSHAW("E-Rickshaw", Icons.Default.AirportShuttle)
 }
 
 data class RiderRecord(
@@ -78,21 +84,18 @@ data class ChatEntry(
 )
 
 object AdminPolicyEngine {
-    // -10 डालने पर 100 दिन का 90 दिन हो जाएगा; 0 से नीचे नहीं जाएगा
     fun adjustValidityDays(currentDays: Int, deltaDays: Int): Int =
         (currentDays + deltaDays).coerceAtLeast(0)
 
     fun isRiderActive(rider: RiderRecord): Boolean =
         rider.isPaymentApproved && rider.validityDays > 0
 
-    // Live Chat: 12h | Group Chat: 24h
     fun expiryWindowMillis(isGroup: Boolean): Long =
         TimeUnit.HOURS.toMillis(if (isGroup) 24L else 12L)
 
     fun isEntryExpired(entry: ChatEntry, nowMillis: Long): Boolean =
         (nowMillis - entry.createdAtMillis) >= expiryWindowMillis(entry.isGroup)
 
-    // Referral bonus: referrer + referee + admin-configured free days
     fun applyReferralBonus(
         referrer: RiderRecord,
         newRider: RiderRecord,
@@ -156,10 +159,9 @@ fun CaptainSmartProRoot() {
     val nowMillis = remember { System.currentTimeMillis() }
 
     var isAdminMode by remember { mutableStateOf(false) }
-    var activeTab by remember { mutableStateOf(0) } // 0=Home, 1=Group, 2=LiveChat, 3=AdminAll/Referral
-    var adminPresenceFilter by remember { mutableStateOf("ALL") } // ALL, ONLINE, OFFLINE
+    var activeTab by remember { mutableIntStateOf(0) }
+    var adminPresenceFilter by remember { mutableStateOf("ALL") }
 
-    // Admin-configurable referral & bonus settings (syncs immediately to rider state)
     var referrerBonusDays by remember { mutableIntStateOf(7) }
     var newRiderBonusDays by remember { mutableIntStateOf(5) }
     var adminFreeDaysInput by remember { mutableStateOf("0") }
@@ -178,7 +180,6 @@ fun CaptainSmartProRoot() {
     val currentRider = riders.firstOrNull { it.id == selectedRiderId } ?: riders.first()
     val riderActive = AdminPolicyEngine.isRiderActive(currentRider)
 
-    // Rider operational toggles (HARD-LOCKED when !riderActive)
     var autoAcceptOn by remember { mutableStateOf(false) }
     var gpsLiveOn by remember { mutableStateOf(false) }
     var parcelOnlyOn by remember { mutableStateOf(false) }
@@ -214,12 +215,10 @@ fun CaptainSmartProRoot() {
     var draftText by remember { mutableStateOf("") }
     var pendingDownloadEntry by remember { mutableStateOf<ChatEntry?>(null) }
 
-    // Auto-purge expired entries (12h live, 24h group)
     val validMessages = remember(messages, nowMillis) {
         messages.filterNot { AdminPolicyEngine.isEntryExpired(it, nowMillis) }
     }
 
-    // Enforce hard lock if plan expires or is unapproved
     LaunchedEffect(riderActive) {
         if (!riderActive) {
             autoAcceptOn = false
@@ -234,7 +233,6 @@ fun CaptainSmartProRoot() {
             .background(NavyDark)
             .padding(12.dp)
     ) {
-        // Top Header: Mode Switch + Online/Offline Counts
         val onlineCount = riders.count { it.isOnline }
         val offlineCount = riders.count { !it.isOnline }
 
@@ -262,7 +260,6 @@ fun CaptainSmartProRoot() {
 
         Spacer(Modifier.height(8.dp))
 
-        // Renewal / Lock Banner (No "3D" word shown)
         if (!isAdminMode && !riderActive) {
             Box(
                 modifier = Modifier
@@ -284,7 +281,6 @@ fun CaptainSmartProRoot() {
             Spacer(Modifier.height(8.dp))
         }
 
-        // Navigation Tabs
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -302,11 +298,9 @@ fun CaptainSmartProRoot() {
 
         Spacer(Modifier.height(8.dp))
 
-        // Body
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when (activeTab) {
                 0 -> RiderHomePanel(
-                    rider = currentRider,
                     active = riderActive,
                     autoAcceptOn = autoAcceptOn,
                     gpsLiveOn = gpsLiveOn,
@@ -325,9 +319,9 @@ fun CaptainSmartProRoot() {
                         else parcelOnlyOn = !parcelOnlyOn
                     },
                     onToggleTts = { ttsAlertsOn = !ttsAlertsOn },
-                    onOpenSocial = { pkgOrUrl ->
+                    onOpenSocial = { url ->
                         runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(pkgOrUrl)))
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                         }
                     }
                 )
@@ -341,7 +335,6 @@ fun CaptainSmartProRoot() {
                 )
 
                 2 -> LiveChatPanel(
-                    rider = currentRider,
                     isAdminMode = isAdminMode,
                     entries = validMessages.filter { !it.isGroup },
                     draftText = draftText,
@@ -430,7 +423,6 @@ fun CaptainSmartProRoot() {
         }
     }
 
-    // Download-only dialog (NO zoom viewer to prevent hang/crash)
     pendingDownloadEntry?.let { entry ->
         AlertDialog(
             onDismissRequest = { pendingDownloadEntry = null },
@@ -467,7 +459,6 @@ fun CaptainSmartProRoot() {
 
 @Composable
 private fun RiderHomePanel(
-    rider: RiderRecord,
     active: Boolean,
     autoAcceptOn: Boolean,
     gpsLiveOn: Boolean,
@@ -480,7 +471,6 @@ private fun RiderHomePanel(
     onOpenSocial: (String) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        // Controls: strictly locked when !active
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             LockableControlCard("AUTO ACCEPT", autoAcceptOn, active, Modifier.weight(1f), onToggleAuto)
             LockableControlCard("GPS LIVE", gpsLiveOn, active, Modifier.weight(1f), onToggleGps)
@@ -492,7 +482,6 @@ private fun RiderHomePanel(
 
         Spacer(Modifier.weight(1f))
 
-        // Compact bottom social bar (small icons, no "3D" text)
         Text("Connect", color = GoldSoft, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         Row(
             modifier = Modifier
@@ -504,13 +493,13 @@ private fun RiderHomePanel(
             verticalAlignment = Alignment.CenterVertically
         ) {
             listOf(
-                "FB" to "https://facebook.com",
-                "WA" to "https://whatsapp.com",
-                "TG" to "https://t.me",
-                "YT" to "https://youtube.com",
-                "IG" to "https://instagram.com",
-                "X" to "https://x.com"
-            ).forEach { (label, url) ->
+                Triple("FB", Icons.Default.Public, "https://facebook.com"),
+                Triple("WA", Icons.Default.Chat, "https://whatsapp.com"),
+                Triple("TG", Icons.Default.Send, "https://t.me"),
+                Triple("YT", Icons.Default.PlayCircle, "https://youtube.com"),
+                Triple("IG", Icons.Default.PhotoCamera, "https://instagram.com"),
+                Triple("X", Icons.Default.Share, "https://x.com")
+            ).forEach { (label, icon, url) ->
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.clickable { onOpenSocial(url) }
@@ -523,8 +512,9 @@ private fun RiderHomePanel(
                             .border(1.dp, GoldPrimary, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(label, color = GoldSoft, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Icon(icon, contentDescription = label, tint = GoldSoft, modifier = Modifier.size(16.dp))
                     }
+                    Text(label, color = Color.LightGray, fontSize = 9.sp)
                 }
             }
         }
@@ -590,7 +580,6 @@ private fun GroupChatPanel(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             onlineRiders.forEach { r ->
-                // Rider privacy: name + photo + vehicle ONLY; NO phone, NO account open
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
@@ -598,7 +587,7 @@ private fun GroupChatPanel(
                         .background(NavyCard)
                         .padding(8.dp)
                 ) {
-                    Icon(Icons.Default.DirectionsBike, contentDescription = null, tint = GoldPrimary)
+                    Icon(r.vehicle.icon, contentDescription = null, tint = GoldPrimary)
                     Text(r.name, color = Color.White, fontSize = 11.sp, maxLines = 1)
                     Text(r.vehicle.label, color = Color.LightGray, fontSize = 10.sp)
                 }
@@ -637,7 +626,6 @@ private fun GroupChatPanel(
 
 @Composable
 private fun LiveChatPanel(
-    rider: RiderRecord,
     isAdminMode: Boolean,
     entries: List<ChatEntry>,
     draftText: String,
@@ -689,7 +677,10 @@ private fun LiveChatPanel(
                 modifier = Modifier.weight(1f),
                 placeholder = { Text("Message...") }
             )
-            Button(onClick = onSendText, colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = NavyDark)) {
+            Button(
+                onClick = onSendText,
+                colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = NavyDark)
+            ) {
                 Text("Send")
             }
         }
@@ -774,7 +765,10 @@ private fun AdminManagementPanel(
                     Button(onClick = { onAdjustDays(customDaysInput.toIntOrNull() ?: 0) }) {
                         Text("Apply")
                     }
-                    Button(onClick = onApprove, colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = NavyDark)) {
+                    Button(
+                        onClick = onApprove,
+                        colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = NavyDark)
+                    ) {
                         Text("Approve")
                     }
                 }
