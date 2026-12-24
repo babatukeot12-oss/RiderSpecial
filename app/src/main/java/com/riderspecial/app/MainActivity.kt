@@ -451,7 +451,6 @@ fun CaptainSmartProApp(
 
     Box(modifier = Modifier.fillMaxSize().background(NavyBg).statusBarsPadding()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top Bar
             Row(
                 modifier = Modifier.fillMaxWidth().background(NavyPanel).padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -676,7 +675,6 @@ fun CaptainSmartProApp(
             }
         }
 
-        // Call Dialog (Online + Offline + Ring + Mute + Speaker + Answer + Decline)
         callPeerName?.let { peer ->
             Dialog(onDismissRequest = { endAudioCall(declined = true) }) {
                 Column(
@@ -711,7 +709,6 @@ fun CaptainSmartProApp(
             }
         }
 
-        // Full Rider Dossier / Inspector
         inspectRider?.let { r ->
             Dialog(onDismissRequest = { inspectRider = null }) {
                 Column(
