@@ -2,7 +2,9 @@ package com.riderspecial.app
 
 import android.content.ContentValues
 import android.content.Context
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.AudioManager
@@ -445,7 +447,66 @@ fun CaptainSmartProApp(
         }
     }
 
+    var pendingCallPeer by remember { mutableStateOf<String?>(null) }
+    var pendingCallIsAdmin by remember { mutableStateOf(false) }
+    var pendingCallOffline by remember { mutableStateOf(false) }
+
+    fun launchForegroundCallService(peer: String, isAdminSide: Boolean, offlineMode: Boolean) {
+        val hasMicPerm = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasMicPerm) return
+        runCatching {
+            val intent = Intent(context, CallForegroundService::class.java).apply {
+                action = CallSessionBridge.ACTION_START_CALL
+                putExtra(CallSessionBridge.EXTRA_PEER_LABEL, peer)
+                putExtra(CallSessionBridge.EXTRA_IS_ADMIN_CALL, isAdminSide)
+                putExtra(CallSessionBridge.EXTRA_IS_OFFLINE_FALLBACK, offlineMode || (isAdminSide && !adminOnline))
+            }
+            ContextCompat.startForegroundService(context, intent)
+        }
+    }
+
+    val micPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val peer = pendingCallPeer
+        if (peer != null) {
+            callPeerName = peer
+            callStatusText = if (pendingCallOffline || (pendingCallIsAdmin && !adminOnline)) {
+                "Offline / Direct Call Ringing..."
+            } else {
+                if (granted) "Online Live Call Ringing..." else "Mic permission denied (In-app call only)"
+            }
+            callMuted = !granted
+            callSpeakerOn = true
+            runCatching {
+                audioManager?.mode = AudioManager.MODE_IN_COMMUNICATION
+                audioManager?.isMicrophoneMute = !granted
+                setSpeakerphoneCompat(audioManager, true)
+            }
+            if (granted) {
+                launchForegroundCallService(peer, pendingCallIsAdmin, pendingCallOffline)
+            }
+            onPlayRing(true)
+            onSpeak("Calling $peer", activeLocale)
+            pendingCallPeer = null
+        }
+    }
+
     fun startAudioCall(peer: String, isAdminSide: Boolean, offlineMode: Boolean = false) {
+        val hasMicPerm = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasMicPerm && !offlineMode) {
+            pendingCallPeer = peer
+            pendingCallIsAdmin = isAdminSide
+            pendingCallOffline = offlineMode
+            micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
         callPeerName = peer
         callStatusText = if (offlineMode || (isAdminSide && !adminOnline)) "Offline / Direct Call Ringing..." else "Online Live Call Ringing..."
         callMuted = false
@@ -454,13 +515,9 @@ fun CaptainSmartProApp(
             audioManager?.mode = AudioManager.MODE_IN_COMMUNICATION
             audioManager?.isMicrophoneMute = false
             setSpeakerphoneCompat(audioManager, true)
-            val intent = Intent(context, CallForegroundService::class.java).apply {
-                action = CallSessionBridge.ACTION_START_CALL
-                putExtra(CallSessionBridge.EXTRA_PEER_LABEL, peer)
-                putExtra(CallSessionBridge.EXTRA_IS_ADMIN_CALL, isAdminSide)
-                putExtra(CallSessionBridge.EXTRA_IS_OFFLINE_FALLBACK, offlineMode || (isAdminSide && !adminOnline))
-            }
-            ContextCompat.startForegroundService(context, intent)
+        }
+        if (hasMicPerm) {
+            launchForegroundCallService(peer, isAdminSide, offlineMode)
         }
         onPlayRing(true)
         onSpeak("Calling $peer", activeLocale)
@@ -785,6 +842,16 @@ fun CaptainSmartProApp(
                         Button(onClick = { inspectRider = null; startAudioCall(r.name, isAdminSide = true, offlineMode = false) }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = GreenBtn)) { Text("Online Call", fontSize = 10.sp) }
                         Button(onClick = { inspectRider = null; startAudioCall(r.name, isAdminSide = true, offlineMode = true) }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = NavyBg)) { Text("Offline Call", fontSize = 10.sp) }
                     }
+                    Button(
+                        onClick = {
+                            val coords = r.gps.replace(" ", "")
+                            val mapIntent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:$coords?q=$coords(${Uri.encode(r.name)})"))
+                            runCatching { context.startActivity(mapIntent) }
+                                .onFailure { Toast.makeText(context, "GPS: ${r.gps}", Toast.LENGTH_SHORT).show() }
+                        },
+                        modifier = Modifier.fillMaxWidth().height(34.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = NavyField, contentColor = Color(0xFF4ADE80))
+                    ) { Text("Track GPS (Live Location)", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(-7, -1, 1, 30).forEach { delta ->
                             OutlinedButton(onClick = {
