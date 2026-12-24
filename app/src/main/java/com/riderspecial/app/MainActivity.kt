@@ -5,6 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.AudioManager
+import android.media.Ringtone
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -13,7 +16,9 @@ import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -41,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.core.content.ContextCompat
 import java.io.OutputStream
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -87,6 +93,9 @@ data class RiderAccount(
     val validityDays: Int,
     val hoursLeft: Int = 0,
     val earnings: Int = 0,
+    val todayRides: Int = 0,
+    val totalRides: Int = 0,
+    val referralCount: Int = 0,
     val gps: String = "27.4728, 94.912",
     val isBlocked: Boolean = false
 )
@@ -97,7 +106,9 @@ data class ChatProofItem(
     val phone: String,
     val tag: String,
     val textOrMedia: String,
+    val mediaUri: Uri? = null,
     val isAudio: Boolean = false,
+    val isVideo: Boolean = false,
     val isPhoto: Boolean = false,
     val mediaResId: Int = android.R.drawable.ic_menu_gallery,
     val isGroup: Boolean = false,
@@ -105,11 +116,89 @@ data class ChatProofItem(
     val status: ProofStatus = ProofStatus.PENDING
 )
 
+private data class UiStrings(
+    val homeTitle: String,
+    val recharge: String,
+    val todayRides: String,
+    val totalRides: String,
+    val pickupMax: String,
+    val dropMax: String,
+    val minFare: String,
+    val onlyRapido: String,
+    val playTts: String,
+    val savePrefs: String,
+    val ttsTtsOn: String,
+    val ttsTtsOff: String,
+    val ttsSaved: String,
+    val ttsExpired: String
+)
+
+private fun stringsForLanguage(lang: String): UiStrings = when (lang) {
+    "Hindi" -> UiStrings(
+        "होम", "रिचार्ज", "आज की राइड", "कुल राइड",
+        "पिकअप अधिकतम (Km)", "ड्रॉप अधिकतम (Km)", "न्यूनतम किराया + टिप (₹)",
+        "सिर्फ Rapido", "आवाज़ / TTS", "सेटिंग्स सेव करें",
+        "वॉयस अलर्ट चालू", "वॉयस अलर्ट बंद", "सेटिंग्स सेव हो गईं", "प्लान खत्म है, पहले रिचार्ज करें"
+    )
+    "Assamese" -> UiStrings(
+        "হোম", "ৰিচাৰ্জ", "আজিৰ ৰাইড", "মুঠ ৰাইড",
+        "পিকআপ সৰ্বোচ্চ (Km)", "ড্ৰপ সৰ্বোচ্চ (Km)", "সৰ্বনিম্ন ভাড়া + টিপ (₹)",
+        "কেৱল Rapido", "ভয়েছ / TTS", "ছেটিংছ সংৰক্ষণ কৰক",
+        "ভয়েছ এলাৰ্ট অন", "ভয়েছ এলাৰ্ট অফ", "ছেটিংছ সংৰক্ষণ হ'ল", "প্লেন শেষ হৈছে, প্ৰথমে ৰিচাৰ্জ কৰক"
+    )
+    "Bengali" -> UiStrings(
+        "হোম", "রিচার্জ", "আজকের রাইড", "মোট রাইড",
+        "পিকআপ সর্বোচ্চ (Km)", "ড্রপ সর্বোচ্চ (Km)", "সর্বনিম্ন ভাড়া + টিপ (₹)",
+        "শুধু Rapido", "ভয়েস / TTS", "সেটিংস সেভ করুন",
+        "ভয়েস অ্যালার্ট চালু", "ভয়েস অ্যালার্ট বন্ধ", "সেটিংস সেভ হয়েছে", "প্ল্যান শেষ, আগে রিচার্জ করুন"
+    )
+    else -> UiStrings(
+        "Home", "RECHARGE", "Today Rides", "Total Rides",
+        "Pickup Max (Km)", "Drop Max (Km)", "Min Fare + Tip (₹)",
+        "Only Rapido", "Play Sound / TTS", "SAVE RIDER PREFERENCES",
+        "Voice alerts on", "Voice alerts off", "Preferences saved", "Plan expired. Recharge first."
+    )
+}
+
+private fun localeForLanguage(lang: String): Locale = when (lang) {
+    "Hindi" -> Locale("hi", "IN")
+    "Assamese" -> Locale("as", "IN")
+    "Bengali" -> Locale("bn", "IN")
+    "Marathi" -> Locale("mr", "IN")
+    "Tamil" -> Locale("ta", "IN")
+    "Telugu" -> Locale("te", "IN")
+    "Kannada" -> Locale("kn", "IN")
+    "Malayalam" -> Locale("ml", "IN")
+    "Gujarati" -> Locale("gu", "IN")
+    "Punjabi" -> Locale("pa", "IN")
+    else -> Locale("en", "IN")
+}
+
 private fun adjustDaysClamped(current: Int, delta: Int): Int = (current + delta).coerceAtLeast(0)
 
-private fun savePhotoToGallery(context: Context, resId: Int, fileName: String): Boolean {
+private fun saveMediaToGallery(context: Context, uriSource: Uri?, resId: Int, fileName: String, isVideo: Boolean): Boolean {
     return try {
-        val bmp: Bitmap = BitmapFactory.decodeResource(context.resources, resId)
+        val resolver = context.contentResolver
+        if (isVideo && uriSource != null) {
+            val values = ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, "$fileName.mp4")
+                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/CaptainSmartPro")
+                }
+            }
+            val dst = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+            resolver.openInputStream(uriSource)?.use { inp ->
+                resolver.openOutputStream(dst)?.use { out -> inp.copyTo(out) }
+            }
+            return true
+        }
+        val bmp: Bitmap = if (uriSource != null) {
+            resolver.openInputStream(uriSource)?.use { BitmapFactory.decodeStream(it) }
+                ?: BitmapFactory.decodeResource(context.resources, resId)
+        } else {
+            BitmapFactory.decodeResource(context.resources, resId)
+        }
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, "$fileName.jpg")
             put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
@@ -118,18 +207,14 @@ private fun savePhotoToGallery(context: Context, resId: Int, fileName: String): 
                 put(MediaStore.Images.Media.IS_PENDING, 1)
             }
         }
-        val uri: Uri? = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-        if (uri != null) {
-            context.contentResolver.openOutputStream(uri)?.use { out: OutputStream ->
-                bmp.compress(Bitmap.CompressFormat.JPEG, 95, out)
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                values.clear()
-                values.put(MediaStore.Images.Media.IS_PENDING, 0)
-                context.contentResolver.update(uri, values, null, null)
-            }
-            true
-        } else false
+        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+        resolver.openOutputStream(uri)?.use { out: OutputStream -> bmp.compress(Bitmap.CompressFormat.JPEG, 95, out) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            values.clear()
+            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+        }
+        true
     } catch (_: Exception) {
         false
     }
@@ -139,6 +224,7 @@ class MainActivity : ComponentActivity() {
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    private var ringtone: Ringtone? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -151,9 +237,23 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme {
                 CaptainSmartProApp(
-                    onSpeak = { msg ->
+                    onSpeak = { msg, locale ->
                         if (ttsReady && AutoAcceptGateConfig.ttsEnabled) {
+                            tts?.language = locale
                             tts?.speak(msg, TextToSpeech.QUEUE_FLUSH, null, "ui_tts")
+                        }
+                    },
+                    onPlayRing = { play ->
+                        runCatching {
+                            if (play) {
+                                val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                                ringtone?.stop()
+                                ringtone = RingtoneManager.getRingtone(this, uri)
+                                ringtone?.play()
+                            } else {
+                                ringtone?.stop()
+                            }
                         }
                     }
                 )
@@ -162,6 +262,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        ringtone?.stop()
         tts?.stop()
         tts?.shutdown()
         super.onDestroy()
@@ -184,8 +285,12 @@ private fun whiteFieldColors() = OutlinedTextFieldDefaults.colors(
 )
 
 @Composable
-fun CaptainSmartProApp(onSpeak: (String) -> Unit) {
+fun CaptainSmartProApp(
+    onSpeak: (String, Locale) -> Unit,
+    onPlayRing: (Boolean) -> Unit
+) {
     val context = LocalContext.current
+    val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
     val nowMillis = remember { System.currentTimeMillis() }
 
     var screen by remember { mutableStateOf(AppScreen.RIDER_HOME) }
@@ -196,6 +301,14 @@ fun CaptainSmartProApp(onSpeak: (String) -> Unit) {
     var showTrialDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
     var selectedLanguage by remember { mutableStateOf("English") }
+    val ui = remember(selectedLanguage) { stringsForLanguage(selectedLanguage) }
+    val activeLocale = remember(selectedLanguage) { localeForLanguage(selectedLanguage) }
+
+    var adminOnline by remember { mutableStateOf(true) }
+    var callPeerName by remember { mutableStateOf<String?>(null) }
+    var callStatusText by remember { mutableStateOf("Ringing...") }
+    var callMuted by remember { mutableStateOf(false) }
+    var callSpeakerOn by remember { mutableStateOf(true) }
 
     var upiId by remember { mutableStateOf("captain.smart@upi") }
     var price1M by remember { mutableStateOf("49") }
@@ -213,10 +326,10 @@ fun CaptainSmartProApp(onSpeak: (String) -> Unit) {
     var riders by remember {
         mutableStateOf(
             listOf(
-                RiderAccount("1", "Rahul Roy", "9954012345", RiderVehicleType.BIKE, true, false, 0, 0, 0, "27.4732, 94.9387"),
-                RiderAccount("2", "Amit Das", "+919387690483", RiderVehicleType.BIKE, true, true, 99, 0, 0, "27.4728, 94.912"),
-                RiderAccount("3", "Dipak Bora", "6294914051", RiderVehicleType.AUTO, true, true, 25, 0, 0, "27.4655, 94.9401"),
-                RiderAccount("4", "Dina Keot", "9954681428", RiderVehicleType.BIKE, true, true, 32, 0, 0, "27.4785, 94.9150")
+                RiderAccount("1", "Rahul Roy", "9954012345", RiderVehicleType.BIKE, true, false, 0, 0, 0, 0, 0, 1, "27.4732, 94.9387"),
+                RiderAccount("2", "Amit Das", "+919387690483", RiderVehicleType.BIKE, true, true, 99, 0, 0, 4, 120, 3, "27.4728, 94.912"),
+                RiderAccount("3", "Dipak Bora", "6294914051", RiderVehicleType.AUTO, true, true, 25, 0, 0, 2, 85, 0, "27.4655, 94.9401"),
+                RiderAccount("4", "Dina Keot", "9954681428", RiderVehicleType.BIKE, true, true, 32, 0, 0, 6, 255, 5, "27.4785, 94.9150")
             )
         )
     }
@@ -227,6 +340,9 @@ fun CaptainSmartProApp(onSpeak: (String) -> Unit) {
     var pickupMax by remember { mutableStateOf("50") }
     var dropMax by remember { mutableStateOf("100") }
     var minFareTip by remember { mutableStateOf("50") }
+    var pickupCapEnabled by remember { mutableStateOf(true) }
+    var dropCapEnabled by remember { mutableStateOf(true) }
+    var minFareEnabled by remember { mutableStateOf(true) }
     var onlyRapido by remember { mutableStateOf(true) }
     var playSoundTts by remember { mutableStateOf(true) }
     var autoAcceptOn by remember { mutableStateOf(false) }
@@ -244,31 +360,68 @@ fun CaptainSmartProApp(onSpeak: (String) -> Unit) {
     var chatItems by remember {
         mutableStateOf(
             listOf(
-                ChatProofItem(
-                    "p1", "Rahul Roy", "9954012345", "1 Month Plan (₹49)",
-                    "[AUDIO] dir_1798031485851.m4a", isAudio = true,
-                    createdAtMillis = nowMillis - TimeUnit.HOURS.toMillis(2),
-                    status = ProofStatus.APPROVED
-                ),
-                ChatProofItem(
-                    "p2", "Rahul Roy", "9954012345", "1 Month Plan (₹49)",
-                    "[PHOTO] image:1000232697", isPhoto = true,
-                    createdAtMillis = nowMillis - TimeUnit.MINUTES.toMillis(25),
-                    status = ProofStatus.PENDING
-                ),
-                ChatProofItem(
-                    "g1", "Admin", "ADMIN", "GROUP", "hi",
-                    isGroup = true, createdAtMillis = nowMillis - TimeUnit.HOURS.toMillis(4)
-                ),
-                ChatProofItem(
-                    "g2", "Babatu keot", "9954681428", "GROUP", "hi",
-                    isGroup = true, createdAtMillis = nowMillis - TimeUnit.HOURS.toMillis(3)
-                )
+                ChatProofItem("p1", "Rahul Roy", "9954012345", "1 Month Plan (₹49)", "[AUDIO] dir_1798031485851.m4a", isAudio = true, createdAtMillis = nowMillis - TimeUnit.HOURS.toMillis(2), status = ProofStatus.APPROVED),
+                ChatProofItem("p2", "Rahul Roy", "9954012345", "1 Month Plan (₹49)", "[PHOTO] image:1000232697", isPhoto = true, createdAtMillis = nowMillis - TimeUnit.MINUTES.toMillis(25), status = ProofStatus.PENDING),
+                ChatProofItem("g1", "Admin", "ADMIN", "GROUP", "hi", isGroup = true, createdAtMillis = nowMillis - TimeUnit.HOURS.toMillis(4)),
+                ChatProofItem("g2", "Babatu keot", "9954681428", "GROUP", "hi", isGroup = true, createdAtMillis = nowMillis - TimeUnit.HOURS.toMillis(3))
             )
         )
     }
     var draftChat by remember { mutableStateOf("") }
-    var attachedPhotoName by remember { mutableStateOf<String?>(null) }
+    var attachedUri by remember { mutableStateOf<Uri?>(null) }
+    var attachedLabel by remember { mutableStateOf<String?>(null) }
+    var attachedIsVideo by remember { mutableStateOf(false) }
+    var attachedIsAudio by remember { mutableStateOf(false) }
+    var chatTargetGroup by remember { mutableStateOf(false) }
+
+    val mediaPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null) {
+            attachedUri = uri
+            val mime = context.contentResolver.getType(uri) ?: ""
+            attachedIsVideo = mime.startsWith("video")
+            attachedIsAudio = mime.startsWith("audio")
+            attachedLabel = uri.lastPathSegment ?: "media"
+            Toast.makeText(context, "Attached: $attachedLabel", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun startAudioCall(peer: String, isAdminSide: Boolean, offlineMode: Boolean = false) {
+        callPeerName = peer
+        callStatusText = if (offlineMode || (isAdminSide && !adminOnline)) "Offline / Direct Call Ringing..." else "Online Live Call Ringing..."
+        callMuted = false
+        callSpeakerOn = true
+        runCatching {
+            audioManager?.mode = AudioManager.MODE_IN_COMMUNICATION
+            audioManager?.isMicrophoneMute = false
+            @Suppress("DEPRECATION")
+            audioManager?.isSpeakerphoneOn = true
+            val intent = Intent(context, CallForegroundService::class.java).apply {
+                action = CallSessionBridge.ACTION_START_CALL
+                putExtra(CallSessionBridge.EXTRA_PEER_LABEL, peer)
+                putExtra(CallSessionBridge.EXTRA_IS_ADMIN_CALL, isAdminSide)
+                putExtra(CallSessionBridge.EXTRA_IS_OFFLINE_FALLBACK, offlineMode || (isAdminSide && !adminOnline))
+            }
+            ContextCompat.startForegroundService(context, intent)
+        }
+        onPlayRing(true)
+        onSpeak("Calling $peer", activeLocale)
+    }
+
+    fun endAudioCall(declined: Boolean = false) {
+        onPlayRing(false)
+        runCatching {
+            audioManager?.isMicrophoneMute = false
+            @Suppress("DEPRECATION")
+            audioManager?.isSpeakerphoneOn = false
+            audioManager?.mode = AudioManager.MODE_NORMAL
+            val intent = Intent(context, CallForegroundService::class.java).apply {
+                action = CallSessionBridge.ACTION_STOP_CALL
+            }
+            context.startService(intent)
+        }
+        Toast.makeText(context, if (declined) "Call declined" else "Call ended", Toast.LENGTH_SHORT).show()
+        callPeerName = null
+    }
 
     val activeChatItems = remember(chatItems, nowMillis) {
         chatItems.filter { item ->
@@ -290,29 +443,21 @@ fun CaptainSmartProApp(onSpeak: (String) -> Unit) {
 
     val isAdminScreen = screen == AppScreen.ADMIN_LOCK || screen == AppScreen.ADMIN_DASHBOARD || screen == AppScreen.ADMIN_RIDERS
 
-    // Auto-show Recharge Plan screen when rider's validity expires or is unapproved
     LaunchedEffect(riderUnlocked, isAdminScreen) {
         if (!isAdminScreen && !riderUnlocked && screen == AppScreen.RIDER_HOME) {
             screen = AppScreen.SUBSCRIPTION_QR
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(NavyBg)) {
+    Box(modifier = Modifier.fillMaxSize().background(NavyBg).statusBarsPadding()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top Header
+            // Top Bar
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(NavyPanel)
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                modifier = Modifier.fillMaxWidth().background(NavyPanel).padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
                     Surface(
                         color = GoldAccent,
                         shape = RoundedCornerShape(7.dp),
@@ -330,20 +475,26 @@ fun CaptainSmartProApp(onSpeak: (String) -> Unit) {
                     Column {
                         Text("Captain Smart Pro", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
                         Text(
-                            if (isAdminScreen) "• Admin Online • Mobile Data"
+                            if (isAdminScreen) "• ${if (adminOnline) "Admin Online" else "Admin Offline"} • Mobile Data"
                             else "${currentRider.name} • ${currentRider.phone} • ${currentRider.validityDays}d",
-                            color = GoldSoft,
-                            fontSize = 10.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            color = GoldSoft, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
                 Box {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         if (isAdminScreen) {
-                            Surface(color = NavyField, shape = RoundedCornerShape(6.dp), modifier = Modifier.border(1.dp, BorderGold, RoundedCornerShape(6.dp))) {
-                                Text("ONLINE", color = Color(0xFF4ADE80), fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp))
+                            Surface(
+                                color = if (adminOnline) Color(0xFF14532D) else Color(0xFF7F1D1D),
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier.border(1.dp, if (adminOnline) Color(0xFF4ADE80) else Color(0xFFF87171), RoundedCornerShape(6.dp)).clickable {
+                                    adminOnline = !adminOnline
+                                    val label = if (adminOnline) "Admin Online" else "Admin Offline"
+                                    onSpeak(label, activeLocale)
+                                    Toast.makeText(context, label, Toast.LENGTH_SHORT).show()
+                                }
+                            ) {
+                                Text(if (adminOnline) "ONLINE" else "OFFLINE", color = if (adminOnline) Color(0xFF4ADE80) else Color(0xFFFCA5A5), fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp))
                             }
                         }
                         IconButton(onClick = { showMenu = true }, modifier = Modifier.size(34.dp)) {
@@ -354,22 +505,23 @@ fun CaptainSmartProApp(onSpeak: (String) -> Unit) {
                         if (!isAdminScreen) {
                             MenuRow(Icons.Default.Person, "My Profile / Login") { showMenu = false; screen = AppScreen.RIDER_HOME }
                             MenuRow(Icons.Default.QrCode2, "Subscription Plan & QR") { showMenu = false; screen = AppScreen.SUBSCRIPTION_QR }
-                            MenuRow(Icons.Default.Chat, "Live Chat") { showMenu = false; screen = AppScreen.LIVE_CHAT }
-                            MenuRow(Icons.Default.Groups, "Captain Smart Group") { showMenu = false; screen = AppScreen.GROUP_CHAT }
-                            MenuRow(Icons.Default.Call, "Admin Call") { showMenu = false; Toast.makeText(context, "Calling Admin...", Toast.LENGTH_SHORT).show() }
+                            MenuRow(Icons.Default.Chat, "Live Chat") { showMenu = false; chatTargetGroup = false; screen = AppScreen.LIVE_CHAT }
+                            MenuRow(Icons.Default.Groups, "Captain Smart Group") { showMenu = false; chatTargetGroup = true; screen = AppScreen.GROUP_CHAT }
+                            MenuRow(Icons.Default.Call, "Admin Online Call") { showMenu = false; startAudioCall("Admin", isAdminSide = true, offlineMode = false) }
+                            MenuRow(Icons.Default.PhoneCallback, "Admin Offline Call") { showMenu = false; startAudioCall("Admin", isAdminSide = true, offlineMode = true) }
                             MenuRow(Icons.Default.CardGiftcard, "Refer & Earn (+${referralBonusDays}d)") { showMenu = false; screen = AppScreen.REFER_EARN }
                             MenuRow(Icons.Default.History, "12h Ride History") { showMenu = false; screen = AppScreen.HISTORY_12H }
                             MenuRow(Icons.Default.Language, "Language ($selectedLanguage)") { showMenu = false; showLangDialog = true }
                             MenuRow(Icons.Default.Info, "About") { showMenu = false; showAboutDialog = true }
                         } else {
-                            MenuRow(Icons.Default.Groups, "Captain Smart Group") { showMenu = false; screen = AppScreen.GROUP_CHAT }
+                            MenuRow(Icons.Default.Groups, "Captain Smart Group") { showMenu = false; chatTargetGroup = true; screen = AppScreen.GROUP_CHAT }
                             MenuRow(Icons.Default.ManageAccounts, "Subscription & Riders") { showMenu = false; riderFilterMode = "ALL"; screen = AppScreen.ADMIN_RIDERS }
                             MenuRow(Icons.Default.QrCode2, "Plans, Discounts, UPI & QR") { showMenu = false; showQrDialog = true }
                             MenuRow(Icons.Default.Link, "Social Media Links") { showMenu = false; screen = AppScreen.RIDER_HOME }
                             MenuRow(Icons.Default.CardGiftcard, "Refer & Earn Settings") { showMenu = false; showReferralDialog = true }
                             MenuRow(Icons.Default.Timer, "Free Trial Days") { showMenu = false; showTrialDialog = true }
                             MenuRow(Icons.Default.Edit, "Edit About Text") { showMenu = false; showAboutDialog = true }
-                            MenuRow(Icons.Default.Chat, "Live Chat") { showMenu = false; screen = AppScreen.LIVE_CHAT }
+                            MenuRow(Icons.Default.Chat, "Live Chat") { showMenu = false; chatTargetGroup = false; screen = AppScreen.LIVE_CHAT }
                             MenuRow(Icons.Default.Language, "Language ($selectedLanguage)") { showMenu = false; showLangDialog = true }
                             MenuRow(Icons.Default.DirectionsBike, "Rider Panel") { showMenu = false; screen = AppScreen.RIDER_HOME }
                         }
@@ -380,79 +532,59 @@ fun CaptainSmartProApp(onSpeak: (String) -> Unit) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 when (screen) {
                     AppScreen.RIDER_HOME -> RiderHomeCompactScreen(
-                        rider = currentRider,
-                        unlocked = riderUnlocked,
-                        pickupMax = pickupMax,
-                        dropMax = dropMax,
-                        minFareTip = minFareTip,
-                        onlyRapido = onlyRapido,
-                        playSoundTts = playSoundTts,
-                        autoAcceptOn = autoAcceptOn,
-                        gpsLiveOn = gpsLiveOn,
-                        parcelOnlyOn = parcelOnlyOn,
+                        ui = ui, rider = currentRider, unlocked = riderUnlocked,
+                        pickupMax = pickupMax, dropMax = dropMax, minFareTip = minFareTip,
+                        pickupCapEnabled = pickupCapEnabled, dropCapEnabled = dropCapEnabled, minFareEnabled = minFareEnabled,
+                        onlyRapido = onlyRapido, playSoundTts = playSoundTts,
+                        autoAcceptOn = autoAcceptOn, gpsLiveOn = gpsLiveOn, parcelOnlyOn = parcelOnlyOn,
                         overlayGranted = overlayGranted || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && Settings.canDrawOverlays(context)),
                         onRechargeClick = { screen = AppScreen.SUBSCRIPTION_QR },
-                        onOpenAccessibility = {
-                            runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-                        },
-                        onOpenBattery = {
-                            runCatching { context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
-                        },
+                        onOpenAccessibility = { runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } },
+                        onOpenBattery = { runCatching { context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } },
                         onOpenOverlay = {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                                val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
-                                runCatching { context.startActivity(intent) }
+                                runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))) }
                                 overlayGranted = Settings.canDrawOverlays(context)
                             }
                         },
-                        onPickupChange = { pickupMax = it },
-                        onDropChange = { dropMax = it },
-                        onFareChange = { minFareTip = it },
-                        onOnlyRapidoChange = { onlyRapido = it },
+                        onPickupChange = { pickupMax = it }, onDropChange = { dropMax = it }, onFareChange = { minFareTip = it },
+                        onPickupCapToggle = { pickupCapEnabled = it; onSpeak(if (it) "Pickup filter on" else "Pickup filter off", activeLocale) },
+                        onDropCapToggle = { dropCapEnabled = it; onSpeak(if (it) "Drop filter on" else "Drop filter off", activeLocale) },
+                        onMinFareToggle = { minFareEnabled = it; onSpeak(if (it) "Fare filter on" else "Fare filter off", activeLocale) },
+                        onOnlyRapidoChange = { onlyRapido = it; onSpeak(if (it) "Only Rapido on" else "All apps", activeLocale) },
                         onTtsChange = { enabled ->
                             playSoundTts = enabled
                             AutoAcceptGateConfig.ttsEnabled = enabled
-                            if (enabled) onSpeak("Voice alerts on")
-                            Toast.makeText(context, if (enabled) "TTS ON" else "TTS OFF", Toast.LENGTH_SHORT).show()
+                            if (enabled) onSpeak(ui.ttsTtsOn, activeLocale)
+                            Toast.makeText(context, if (enabled) ui.ttsTtsOn else ui.ttsTtsOff, Toast.LENGTH_SHORT).show()
                         },
                         onToggleAuto = {
-                            if (!riderUnlocked) {
-                                onSpeak("Plan expired. Recharge first.")
-                                screen = AppScreen.SUBSCRIPTION_QR
-                            } else {
-                                autoAcceptOn = !autoAcceptOn
-                                onSpeak(if (autoAcceptOn) "Auto accept on" else "Auto accept off")
-                            }
+                            if (!riderUnlocked) { onSpeak(ui.ttsExpired, activeLocale); screen = AppScreen.SUBSCRIPTION_QR }
+                            else { autoAcceptOn = !autoAcceptOn; onSpeak(if (autoAcceptOn) "Auto accept on" else "Auto accept off", activeLocale) }
                         },
                         onToggleGps = {
                             if (!riderUnlocked) screen = AppScreen.SUBSCRIPTION_QR
-                            else {
-                                gpsLiveOn = !gpsLiveOn
-                                onSpeak(if (gpsLiveOn) "GPS live on" else "GPS live off")
-                            }
+                            else { gpsLiveOn = !gpsLiveOn; onSpeak(if (gpsLiveOn) "GPS live on" else "GPS live off", activeLocale) }
                         },
                         onToggleParcel = {
                             if (!riderUnlocked) screen = AppScreen.SUBSCRIPTION_QR
-                            else {
-                                parcelOnlyOn = !parcelOnlyOn
-                                onSpeak(if (parcelOnlyOn) "Parcel mode on" else "Parcel mode off")
-                            }
+                            else { parcelOnlyOn = !parcelOnlyOn; onSpeak(if (parcelOnlyOn) "Parcel mode on" else "Parcel mode off", activeLocale) }
                         },
                         onSavePrefs = {
-                            AutoAcceptGateConfig.maxPickupKm = pickupMax.toDoubleOrNull() ?: 50.0
-                            AutoAcceptGateConfig.maxDropKm = dropMax.toDoubleOrNull() ?: 100.0
-                            AutoAcceptGateConfig.minFareRupees = minFareTip.toIntOrNull() ?: 50
+                            AutoAcceptGateConfig.maxPickupKm = if (pickupCapEnabled) (pickupMax.toDoubleOrNull() ?: 50.0) else 999.0
+                            AutoAcceptGateConfig.maxDropKm = if (dropCapEnabled) (dropMax.toDoubleOrNull() ?: 100.0) else 999.0
+                            AutoAcceptGateConfig.minFareRupees = if (minFareEnabled) (minFareTip.toIntOrNull() ?: 50) else 0
                             AutoAcceptGateConfig.parcelOnlyMode = parcelOnlyOn
                             AutoAcceptGateConfig.ttsEnabled = playSoundTts
-                            onSpeak("Preferences saved")
-                            Toast.makeText(context, "Preferences saved", Toast.LENGTH_SHORT).show()
+                            onSpeak(ui.ttsSaved, activeLocale)
+                            Toast.makeText(context, ui.ttsSaved, Toast.LENGTH_SHORT).show()
                         },
                         onOpenSocial = { url -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }
                     )
 
                     AppScreen.SUBSCRIPTION_QR -> SubscriptionQrScreen(
                         upiId = upiId, price1M = price1M, disc1M = disc1M, price2M = price2M, disc2M = disc2M, price3M = price3M, disc3M = disc3M,
-                        onBack = { screen = AppScreen.LIVE_CHAT },
+                        onBack = { chatTargetGroup = false; screen = AppScreen.LIVE_CHAT },
                         onCloseApp = { (context as? ComponentActivity)?.finish() },
                         onPayUpi = { planLabel ->
                             val intent = Intent(Intent.ACTION_VIEW, Uri.parse("upi://pay?pa=$upiId&pn=CaptainSmartPro&tn=$planLabel"))
@@ -460,53 +592,51 @@ fun CaptainSmartProApp(onSpeak: (String) -> Unit) {
                         },
                         onSendProof = { planLabel ->
                             chatItems = chatItems + ChatProofItem("p_${System.currentTimeMillis()}", currentRider.name, currentRider.phone, planLabel, "[PHOTO] payment_proof.jpg", isPhoto = true, createdAtMillis = System.currentTimeMillis(), status = ProofStatus.PENDING)
+                            chatTargetGroup = false
                             screen = AppScreen.LIVE_CHAT
                         }
                     )
 
-                    AppScreen.LIVE_CHAT -> LiveChatScreen(
-                        title = "Live Chat • Proof: 1 Month Plan (₹$price1M)",
-                        autoDeleteNote = "12h auto-delete • Waiting Admin Approval",
-                        items = activeChatItems.filter { !it.isGroup },
-                        isAdmin = false, draft = draftChat, attachedPhoto = attachedPhotoName,
-                        onDraftChange = { draftChat = it }, onBack = { screen = AppScreen.SUBSCRIPTION_QR },
-                        onAttachPhoto = { attachedPhotoName = "image:1000232697" },
-                        onAudioRec = { chatItems = chatItems + ChatProofItem("a_${System.currentTimeMillis()}", currentRider.name, currentRider.phone, "Voice Note", "[AUDIO] rec.m4a", isAudio = true, createdAtMillis = System.currentTimeMillis()) },
-                        onSend = {
-                            if (draftChat.isNotBlank() || attachedPhotoName != null) {
-                                chatItems = chatItems + ChatProofItem("c_${System.currentTimeMillis()}", currentRider.name, currentRider.phone, "1 Month Plan (₹$price1M)", attachedPhotoName?.let { "[PHOTO] $it" } ?: draftChat.trim(), isPhoto = attachedPhotoName != null, createdAtMillis = System.currentTimeMillis())
-                                draftChat = ""; attachedPhotoName = null
-                            }
-                        },
-                        onDownloadPhoto = { item ->
-                            val ok = savePhotoToGallery(context, item.mediaResId, "CSP_${item.id}")
-                            Toast.makeText(context, if (ok) "Downloaded" else "Failed", Toast.LENGTH_SHORT).show()
-                        },
-                        onApprove = { _, _ -> }, onFakeCancel = { _ -> }
-                    )
+                    AppScreen.LIVE_CHAT, AppScreen.GROUP_CHAT -> {
+                        val isGroup = screen == AppScreen.GROUP_CHAT
+                        LiveChatScreen(
+                            title = if (isGroup) "Captain Smart Pro Group" else "Live Chat • Proof: 1 Month Plan (₹$price1M)",
+                            autoDeleteNote = if (isGroup) "24h auto-delete • Numbers hidden" else "12h auto-delete • Waiting Admin Approval",
+                            items = activeChatItems.filter { it.isGroup == isGroup },
+                            isAdmin = false, draft = draftChat, attachedLabel = attachedLabel,
+                            onDraftChange = { draftChat = it }, onBack = { screen = if (riderUnlocked) AppScreen.RIDER_HOME else AppScreen.SUBSCRIPTION_QR },
+                            onPickMedia = { mediaPickerLauncher.launch("*/*") },
+                            onAudioRec = {
+                                chatItems = chatItems + ChatProofItem("a_${System.currentTimeMillis()}", currentRider.name, currentRider.phone, if (isGroup) "GROUP" else "Voice Note", "[AUDIO] rec_${System.currentTimeMillis()}.m4a", isAudio = true, isGroup = isGroup, createdAtMillis = System.currentTimeMillis())
+                            },
+                            onOnlineCall = { startAudioCall("Admin", isAdminSide = true, offlineMode = false) },
+                            onSend = {
+                                if (draftChat.isNotBlank() || attachedUri != null) {
+                                    val label = when {
+                                        attachedIsVideo -> "[VIDEO] ${attachedLabel ?: "video.mp4"}"
+                                        attachedIsAudio -> "[AUDIO] ${attachedLabel ?: "audio.m4a"}"
+                                        attachedUri != null -> "[PHOTO] ${attachedLabel ?: "photo.jpg"}"
+                                        else -> draftChat.trim()
+                                    }
+                                    chatItems = chatItems + ChatProofItem(
+                                        "m_${System.currentTimeMillis()}", currentRider.name, currentRider.phone,
+                                        if (isGroup) "GROUP" else "1 Month Plan (₹$price1M)", label,
+                                        mediaUri = attachedUri, isAudio = attachedIsAudio, isVideo = attachedIsVideo,
+                                        isPhoto = attachedUri != null && !attachedIsAudio && !attachedIsVideo,
+                                        isGroup = isGroup, createdAtMillis = System.currentTimeMillis()
+                                    )
+                                    draftChat = ""; attachedUri = null; attachedLabel = null; attachedIsVideo = false; attachedIsAudio = false
+                                }
+                            },
+                            onDownloadMedia = { item ->
+                                val ok = saveMediaToGallery(context, item.mediaUri, item.mediaResId, "CSP_${item.id}", item.isVideo)
+                                Toast.makeText(context, if (ok) "Downloaded" else "Failed", Toast.LENGTH_SHORT).show()
+                            },
+                            onApprove = { _, _ -> }, onFakeCancel = { _ -> }
+                        )
+                    }
 
-                    AppScreen.GROUP_CHAT -> LiveChatScreen(
-                        title = "Captain Smart Pro Group",
-                        autoDeleteNote = "24h auto-delete • Numbers hidden",
-                        items = activeChatItems.filter { it.isGroup },
-                        isAdmin = false, draft = draftChat, attachedPhoto = attachedPhotoName,
-                        onDraftChange = { draftChat = it }, onBack = { screen = AppScreen.RIDER_HOME },
-                        onAttachPhoto = { attachedPhotoName = "group_photo.jpg" },
-                        onAudioRec = { chatItems = chatItems + ChatProofItem("ga_${System.currentTimeMillis()}", currentRider.name, currentRider.phone, "GROUP", "[AUDIO] voice.m4a", isAudio = true, isGroup = true, createdAtMillis = System.currentTimeMillis()) },
-                        onSend = {
-                            if (draftChat.isNotBlank() || attachedPhotoName != null) {
-                                chatItems = chatItems + ChatProofItem("gc_${System.currentTimeMillis()}", currentRider.name, currentRider.phone, "GROUP", attachedPhotoName?.let { "[PHOTO] $it" } ?: draftChat.trim(), isPhoto = attachedPhotoName != null, isGroup = true, createdAtMillis = System.currentTimeMillis())
-                                draftChat = ""; attachedPhotoName = null
-                            }
-                        },
-                        onDownloadPhoto = { item ->
-                            val ok = savePhotoToGallery(context, item.mediaResId, "GRP_${item.id}")
-                            Toast.makeText(context, if (ok) "Downloaded" else "Failed", Toast.LENGTH_SHORT).show()
-                        },
-                        onApprove = { _, _ -> }, onFakeCancel = { _ -> }
-                    )
-
-                    AppScreen.REFER_EARN -> ReferEarnScreen(currentRider.phone, referralBonusDays, { screen = AppScreen.RIDER_HOME }) {
+                    AppScreen.REFER_EARN -> ReferEarnScreen(currentRider.phone, referralBonusDays, currentRider.referralCount, { screen = AppScreen.RIDER_HOME }) {
                         val share = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
                             putExtra(Intent.EXTRA_TEXT, "Captain Smart Pro Code: ${currentRider.phone} (+$referralBonusDays days)")
@@ -517,23 +647,20 @@ fun CaptainSmartProApp(onSpeak: (String) -> Unit) {
                     AppScreen.HISTORY_12H -> Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
                         OutlinedButton(onClick = { screen = AppScreen.RIDER_HOME }) { Text("← Back", color = Color.White, fontSize = 12.sp) }
                         Spacer(Modifier.height(8.dp))
-                        Text("12h Ride History (0)", color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text("12h Ride History (${currentRider.todayRides})", color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                     }
 
                     AppScreen.ADMIN_LOCK -> Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Admin Password", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                        OutlinedTextField(
-                            value = adminPasswordInput, onValueChange = { adminPasswordInput = it },
-                            modifier = Modifier.fillMaxWidth(), textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
-                            colors = whiteFieldColors()
-                        )
+                        OutlinedTextField(value = adminPasswordInput, onValueChange = { adminPasswordInput = it }, modifier = Modifier.fillMaxWidth(), textStyle = TextStyle(color = Color.White, fontSize = 14.sp), colors = whiteFieldColors())
                         Button(onClick = { if (adminPasswordInput.isNotBlank()) screen = AppScreen.ADMIN_DASHBOARD }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = NavyBg)) {
                             Text("CONTINUE", fontWeight = FontWeight.Bold)
                         }
                     }
 
                     AppScreen.ADMIN_DASHBOARD -> AdminDashboardScreen(
-                        riders = riders, noticeInput = noticeText, onNoticeInputChange = { noticeText = it },
+                        riders = riders, adminOnline = adminOnline, onToggleAdminOnline = { adminOnline = !adminOnline },
+                        noticeInput = noticeText, onNoticeInputChange = { noticeText = it },
                         onPublishNotice = { activeNotice = noticeText.trim(); Toast.makeText(context, "Published", Toast.LENGTH_SHORT).show() },
                         onOpenUpiQr = { showQrDialog = true }, onOpenLinks = { screen = AppScreen.RIDER_HOME },
                         onOpenRiders = { riderFilterMode = it; screen = AppScreen.ADMIN_RIDERS },
@@ -549,14 +676,60 @@ fun CaptainSmartProApp(onSpeak: (String) -> Unit) {
             }
         }
 
+        // Call Dialog (Online + Offline + Ring + Mute + Speaker + Answer + Decline)
+        callPeerName?.let { peer ->
+            Dialog(onDismissRequest = { endAudioCall(declined = true) }) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(NavyPanel).border(2.dp, GoldAccent, RoundedCornerShape(18.dp)).padding(18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(modifier = Modifier.size(64.dp).clip(CircleShape).background(GoldAccent.copy(alpha = 0.2f)).border(1.5.dp, GoldAccent, CircleShape), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Call, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(32.dp))
+                    }
+                    Text(peer, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Text(callStatusText, color = GoldSoft, fontSize = 12.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = { callMuted = !callMuted; runCatching { audioManager?.isMicrophoneMute = callMuted } },
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(containerColor = if (callMuted) GoldAccent else NavyField, contentColor = if (callMuted) NavyBg else Color.White)
+                        ) { Text(if (callMuted) "Muted" else "Mute", fontSize = 11.sp) }
+                        Button(
+                            onClick = {
+                                callSpeakerOn = !callSpeakerOn
+                                runCatching { @Suppress("DEPRECATION") audioManager?.isSpeakerphoneOn = callSpeakerOn }
+                            },
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(containerColor = if (callSpeakerOn) GreenBtn else NavyField, contentColor = Color.White)
+                        ) { Text(if (callSpeakerOn) "Speaker ON" else "Earpiece", fontSize = 11.sp) }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(onClick = { onPlayRing(false); callStatusText = "Connected (Live Audio)" }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = GreenBtn)) { Text("Answer", fontWeight = FontWeight.Bold) }
+                        Button(onClick = { endAudioCall(declined = true) }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = RedBtn)) { Text("Decline", fontWeight = FontWeight.Bold) }
+                    }
+                }
+            }
+        }
+
+        // Full Rider Dossier / Inspector
         inspectRider?.let { r ->
             Dialog(onDismissRequest = { inspectRider = null }) {
                 Column(
                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(NavyPanel).border(1.dp, BorderGold, RoundedCornerShape(14.dp)).padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(r.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                    Text("ID: ${r.phone} • ${r.validityDays}d left", color = GoldSoft, fontSize = 11.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        RiderPhotoAvatar(r.name, Modifier.size(46.dp))
+                        Column {
+                            Text(r.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            Text("ID: ${r.phone} • ${r.vehicle.label} • ${r.validityDays}d", color = GoldSoft, fontSize = 11.sp)
+                            Text("Rides: ${r.totalRides} • Referrals: ${r.referralCount} • GPS: ${r.gps}", color = Color(0xFF4ADE80), fontSize = 10.sp)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Button(onClick = { inspectRider = null; startAudioCall(r.name, isAdminSide = true, offlineMode = false) }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = GreenBtn)) { Text("Online Call", fontSize = 10.sp) }
+                        Button(onClick = { inspectRider = null; startAudioCall(r.name, isAdminSide = true, offlineMode = true) }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = NavyBg)) { Text("Offline Call", fontSize = 10.sp) }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(-7, -1, 1, 30).forEach { delta ->
                             OutlinedButton(onClick = {
@@ -572,7 +745,7 @@ fun CaptainSmartProApp(onSpeak: (String) -> Unit) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Button(onClick = {
                             val add = customDaysText.toIntOrNull() ?: 0
-                            val next = (if (r.validityDays <= 0 && add == 0) 30 else adjustDaysClamped(r.validityDays, add))
+                            val next = if (r.validityDays <= 0 && add == 0) 30 else adjustDaysClamped(r.validityDays, add)
                             riders = riders.map { if (it.id == r.id) it.copy(validityDays = next, isApproved = true, isBlocked = false) else it }
                             inspectRider = null
                         }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = GreenBtn)) { Text("Approve", fontSize = 11.sp) }
@@ -599,9 +772,19 @@ fun CaptainSmartProApp(onSpeak: (String) -> Unit) {
 
         if (showLangDialog) {
             AlertDialog(onDismissRequest = { showLangDialog = false }, containerColor = NavyPanel, title = { Text("Indian Languages", color = GoldAccent, fontSize = 15.sp) }, text = {
-                Column { listOf("English", "Hindi", "Assamese", "Bengali", "Marathi", "Tamil", "Telugu", "Kannada", "Malayalam", "Gujarati", "Punjabi").forEach { lang ->
-                    TextButton(onClick = { selectedLanguage = lang; showLangDialog = false }) { Text(if (lang == selectedLanguage) "• $lang" else lang, color = Color.White, fontSize = 12.sp) }
-                } }
+                Column {
+                    listOf("English", "Hindi", "Assamese", "Bengali", "Marathi", "Tamil", "Telugu", "Kannada", "Malayalam", "Gujarati", "Punjabi").forEach { lang ->
+                        TextButton(onClick = {
+                            selectedLanguage = lang
+                            showLangDialog = false
+                            screen = AppScreen.RIDER_HOME
+                            val loc = localeForLanguage(lang)
+                            onSpeak("${stringsForLanguage(lang).homeTitle} - $lang", loc)
+                        }) {
+                            Text(if (lang == selectedLanguage) "• $lang" else lang, color = Color.White, fontSize = 12.sp)
+                        }
+                    }
+                }
             }, confirmButton = { TextButton(onClick = { showLangDialog = false }) { Text("CLOSE", color = GoldAccent) } })
         }
         if (showQrDialog) {
@@ -635,75 +818,50 @@ fun CaptainSmartProApp(onSpeak: (String) -> Unit) {
 }
 
 @Composable
+private fun RiderPhotoAvatar(name: String, modifier: Modifier) {
+    val initial = name.firstOrNull()?.uppercaseChar()?.toString() ?: "R"
+    Box(
+        modifier = modifier.clip(CircleShape).background(Brush.verticalGradient(listOf(GoldAccent, Color(0xFF9A6B11)))).border(1.5.dp, GoldSoft, CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(initial, color = NavyBg, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+    }
+}
+
+@Composable
 private fun MenuRow(icon: ImageVector, label: String, onClick: () -> Unit) {
     DropdownMenuItem(text = { Text(label, color = Color.White, fontSize = 12.sp) }, leadingIcon = { Icon(icon, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(18.dp)) }, onClick = onClick)
 }
 
 @Composable
 private fun RiderHomeCompactScreen(
-    rider: RiderAccount,
-    unlocked: Boolean,
-    pickupMax: String,
-    dropMax: String,
-    minFareTip: String,
-    onlyRapido: Boolean,
-    playSoundTts: Boolean,
-    autoAcceptOn: Boolean,
-    gpsLiveOn: Boolean,
-    parcelOnlyOn: Boolean,
-    overlayGranted: Boolean,
-    onRechargeClick: () -> Unit,
-    onOpenAccessibility: () -> Unit,
-    onOpenBattery: () -> Unit,
-    onOpenOverlay: () -> Unit,
-    onPickupChange: (String) -> Unit,
-    onDropChange: (String) -> Unit,
-    onFareChange: (String) -> Unit,
-    onOnlyRapidoChange: (Boolean) -> Unit,
-    onTtsChange: (Boolean) -> Unit,
-    onToggleAuto: () -> Unit,
-    onToggleGps: () -> Unit,
-    onToggleParcel: () -> Unit,
-    onSavePrefs: () -> Unit,
-    onOpenSocial: (String) -> Unit
+    ui: UiStrings, rider: RiderAccount, unlocked: Boolean,
+    pickupMax: String, dropMax: String, minFareTip: String,
+    pickupCapEnabled: Boolean, dropCapEnabled: Boolean, minFareEnabled: Boolean,
+    onlyRapido: Boolean, playSoundTts: Boolean, autoAcceptOn: Boolean, gpsLiveOn: Boolean, parcelOnlyOn: Boolean,
+    overlayGranted: Boolean, onRechargeClick: () -> Unit, onOpenAccessibility: () -> Unit, onOpenBattery: () -> Unit,
+    onOpenOverlay: () -> Unit, onPickupChange: (String) -> Unit, onDropChange: (String) -> Unit, onFareChange: (String) -> Unit,
+    onPickupCapToggle: (Boolean) -> Unit, onDropCapToggle: (Boolean) -> Unit, onMinFareToggle: (Boolean) -> Unit,
+    onOnlyRapidoChange: (Boolean) -> Unit, onTtsChange: (Boolean) -> Unit, onToggleAuto: () -> Unit, onToggleGps: () -> Unit,
+    onToggleParcel: () -> Unit, onSavePrefs: () -> Unit, onOpenSocial: (String) -> Unit
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 8.dp, vertical = 5.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(NavyPanel).border(1.dp, BorderGold, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 5.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                if (unlocked) "Active: ${rider.validityDays}d ${rider.hoursLeft}h" else "Plan expired. Recharge & wait for approval.",
-                color = if (unlocked) Color(0xFF4ADE80) else GoldSoft, fontSize = 10.sp, modifier = Modifier.weight(1f)
-            )
+    Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(NavyPanel).border(1.dp, BorderGold, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 5.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text(if (unlocked) "Active: ${rider.validityDays}d ${rider.hoursLeft}h" else ui.ttsExpired, color = if (unlocked) Color(0xFF4ADE80) else GoldSoft, fontSize = 10.sp, modifier = Modifier.weight(1f))
             Button(onClick = onRechargeClick, colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = NavyBg), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp), modifier = Modifier.height(26.dp)) {
-                Text("RECHARGE", fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                Text(ui.recharge, fontWeight = FontWeight.Bold, fontSize = 10.sp)
             }
         }
-
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-            CompactStat("Today Rides", "0 • ₹0", Modifier.weight(1f))
-            CompactStat("Total Rides", "${rider.earnings} • ₹0", Modifier.weight(1f))
+            CompactStat(ui.todayRides, "${rider.todayRides} • ₹0", Modifier.weight(1f))
+            CompactStat(ui.totalRides, "${rider.totalRides} • ₹0", Modifier.weight(1f))
         }
-
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(onClick = onOpenAccessibility, modifier = Modifier.weight(1f).height(30.dp), contentPadding = PaddingValues(2.dp)) { Text("Accessibility", color = Color.White, fontSize = 10.sp, maxLines = 1) }
             OutlinedButton(onClick = onOpenBattery, modifier = Modifier.weight(1f).height(30.dp), contentPadding = PaddingValues(2.dp)) { Text("Battery", color = Color.White, fontSize = 10.sp, maxLines = 1) }
             OutlinedButton(onClick = onOpenOverlay, modifier = Modifier.weight(1f).height(30.dp), contentPadding = PaddingValues(2.dp)) { Text(if (overlayGranted) "Overlay ✓" else "Overlay", color = GoldSoft, fontSize = 10.sp, maxLines = 1) }
         }
-
-        Row(
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(NavyPanel).padding(horizontal = 8.dp, vertical = 5.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(NavyPanel).padding(horizontal = 8.dp, vertical = 5.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Column {
                 Text("Rapido • 81% • Mobile Data", color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                 Text(if (autoAcceptOn && unlocked) "Active" else "Locked / Standby", color = Color.LightGray, fontSize = 10.sp)
@@ -712,24 +870,19 @@ private fun RiderHomeCompactScreen(
                 Text(if (autoAcceptOn && unlocked) "AUTO ON" else "AUTO OFF", fontWeight = FontWeight.Bold, fontSize = 10.sp)
             }
         }
-
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
             CompactPill("GPS LIVE", gpsLiveOn && unlocked, Modifier.weight(1f), onToggleGps)
             CompactPill(if (parcelOnlyOn && unlocked) "PARCEL ON" else "PARCEL OFF", parcelOnlyOn && unlocked, Modifier.weight(1f), onToggleParcel)
             CompactPill("OVERLAY", overlayGranted, Modifier.weight(1f), onOpenOverlay)
         }
-
-        CompactInputRow("Pickup Max (Km)", pickupMax, onPickupChange, unlocked)
-        CompactInputRow("Drop Max (Km)", dropMax, onDropChange, unlocked)
-        CompactInputRow("Min Fare + Tip (₹)", minFareTip, onFareChange, unlocked)
-
-        CompactSwitch("Only Rapido", onlyRapido, onOnlyRapidoChange)
-        CompactSwitch("Play Sound / TTS", playSoundTts, onTtsChange)
-
+        SwitchableInputRow(ui.pickupMax, pickupMax, onPickupChange, pickupCapEnabled, onPickupCapToggle, unlocked)
+        SwitchableInputRow(ui.dropMax, dropMax, onDropChange, dropCapEnabled, onDropCapToggle, unlocked)
+        SwitchableInputRow(ui.minFare, minFareTip, onFareChange, minFareEnabled, onMinFareToggle, unlocked)
+        CompactSwitch(ui.onlyRapido, onlyRapido, onOnlyRapidoChange)
+        CompactSwitch(ui.playTts, playSoundTts, onTtsChange)
         Button(onClick = onSavePrefs, modifier = Modifier.fillMaxWidth().height(36.dp), colors = ButtonDefaults.buttonColors(containerColor = GreenBtn)) {
-            Text("SAVE RIDER PREFERENCES", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+            Text(ui.savePrefs, fontWeight = FontWeight.Bold, fontSize = 11.sp)
         }
-
         FullNameSocialBar(onOpenSocial)
     }
 }
@@ -750,15 +903,11 @@ private fun CompactPill(label: String, active: Boolean, modifier: Modifier, onCl
 }
 
 @Composable
-private fun CompactInputRow(label: String, value: String, onChange: (String) -> Unit, unlocked: Boolean) {
-    Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(NavyPanel).padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f))
-        OutlinedTextField(
-            value = value, onValueChange = onChange, enabled = unlocked, singleLine = true,
-            textStyle = TextStyle(color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold),
-            colors = whiteFieldColors(),
-            modifier = Modifier.width(82.dp).height(44.dp)
-        )
+private fun SwitchableInputRow(label: String, value: String, onChange: (String) -> Unit, capEnabled: Boolean, onCapToggle: (Boolean) -> Unit, unlocked: Boolean) {
+    Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(NavyPanel).padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(label, color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        OutlinedTextField(value = value, onValueChange = onChange, enabled = unlocked && capEnabled, singleLine = true, textStyle = TextStyle(color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold), colors = whiteFieldColors(), modifier = Modifier.width(68.dp).height(42.dp))
+        Switch(checked = capEnabled, onCheckedChange = onCapToggle, modifier = Modifier.height(30.dp))
     }
 }
 
@@ -782,41 +931,19 @@ private fun FullNameSocialBar(onOpen: (String) -> Unit) {
         SocialLinkItem("Instagram", "I", Color(0xFFE1306C), "https://instagram.com"),
         SocialLinkItem("Twitter", "X", Color(0xFF1DA1F2), "https://x.com")
     )
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(NavyPanel)
-            .border(1.dp, BorderGold.copy(0.5f), RoundedCornerShape(8.dp))
-            .padding(6.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            links.take(3).forEach { item -> SocialChip(item, Modifier.weight(1f), onOpen) }
-        }
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            links.drop(3).forEach { item -> SocialChip(item, Modifier.weight(1f), onOpen) }
-        }
+    Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(NavyPanel).border(1.dp, BorderGold.copy(0.5f), RoundedCornerShape(8.dp)).padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { links.take(3).forEach { SocialChip(it, Modifier.weight(1f), onOpen) } }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { links.drop(3).forEach { SocialChip(it, Modifier.weight(1f), onOpen) } }
     }
 }
 
 @Composable
 private fun SocialChip(item: SocialLinkItem, modifier: Modifier, onOpen: (String) -> Unit) {
     Row(
-        modifier = modifier
-            .padding(horizontal = 2.dp)
-            .clip(RoundedCornerShape(7.dp))
-            .background(Brush.horizontalGradient(listOf(NavyField, item.color.copy(alpha = 0.35f))))
-            .border(1.dp, GoldSoft.copy(alpha = 0.45f), RoundedCornerShape(7.dp))
-            .clickable { onOpen(item.url) }
-            .padding(horizontal = 6.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        modifier = modifier.padding(horizontal = 2.dp).clip(RoundedCornerShape(7.dp)).background(Brush.horizontalGradient(listOf(NavyField, item.color.copy(alpha = 0.35f)))).border(1.dp, GoldSoft.copy(alpha = 0.45f), RoundedCornerShape(7.dp)).clickable { onOpen(item.url) }.padding(horizontal = 6.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        Box(
-            modifier = Modifier.size(18.dp).clip(CircleShape).background(item.color),
-            contentAlignment = Alignment.Center
-        ) {
+        Box(modifier = Modifier.size(18.dp).clip(CircleShape).background(item.color), contentAlignment = Alignment.Center) {
             Text(item.badge, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 10.sp)
         }
         Text(item.name, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -858,19 +985,30 @@ private fun SubscriptionQrScreen(upiId: String, price1M: String, disc1M: String,
 }
 
 @Composable
-private fun LiveChatScreen(title: String, autoDeleteNote: String, items: List<ChatProofItem>, isAdmin: Boolean, draft: String, attachedPhoto: String?, onDraftChange: (String) -> Unit, onBack: () -> Unit, onAttachPhoto: () -> Unit, onAudioRec: () -> Unit, onSend: () -> Unit, onDownloadPhoto: (ChatProofItem) -> Unit, onApprove: (ChatProofItem, Int) -> Unit, onFakeCancel: (ChatProofItem) -> Unit) {
+private fun LiveChatScreen(
+    title: String, autoDeleteNote: String, items: List<ChatProofItem>, isAdmin: Boolean,
+    draft: String, attachedLabel: String?, onDraftChange: (String) -> Unit, onBack: () -> Unit,
+    onPickMedia: () -> Unit, onAudioRec: () -> Unit, onOnlineCall: () -> Unit, onSend: () -> Unit,
+    onDownloadMedia: (ChatProofItem) -> Unit, onApprove: (ChatProofItem, Int) -> Unit, onFakeCancel: (ChatProofItem) -> Unit
+) {
     Column(modifier = Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             OutlinedButton(onClick = onBack, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("← Back", color = Color.White, fontSize = 11.sp) }
-            Column { Text(title, color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1); Text(autoDeleteNote, color = Color.LightGray, fontSize = 10.sp) }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+                Text(autoDeleteNote, color = Color.LightGray, fontSize = 10.sp)
+            }
+            Button(onClick = onOnlineCall, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp), colors = ButtonDefaults.buttonColors(containerColor = GreenBtn)) {
+                Text("Call", fontSize = 11.sp)
+            }
         }
         LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items(items, key = { it.id }) { item ->
                 Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(NavyPanel).border(1.dp, BorderGold.copy(0.5f), RoundedCornerShape(8.dp)).padding(8.dp)) {
                     Text("${item.senderName} (${item.phone}) • ${item.status.name}", color = GoldSoft, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     Text(item.textOrMedia, color = Color.White, fontSize = 12.sp)
-                    if (item.isPhoto) {
-                        Text("Download (No Zoom)", color = GoldAccent, fontSize = 11.sp, modifier = Modifier.clickable { onDownloadPhoto(item) })
+                    if (item.isPhoto || item.isVideo || item.mediaUri != null) {
+                        Text("Download (No Zoom)", color = GoldAccent, fontSize = 11.sp, modifier = Modifier.clickable { onDownloadMedia(item) })
                     }
                     if (isAdmin) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -882,30 +1020,34 @@ private fun LiveChatScreen(title: String, autoDeleteNote: String, items: List<Ch
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(onClick = onAttachPhoto, modifier = Modifier.weight(1f)) { Text("Photo / Video", color = Color.White, fontSize = 11.sp) }
+            OutlinedButton(onClick = onPickMedia, modifier = Modifier.weight(1f)) { Text("Photo / Video / File", color = Color.White, fontSize = 11.sp) }
             OutlinedButton(onClick = onAudioRec, modifier = Modifier.weight(1f)) { Text("Audio Rec", color = Color.White, fontSize = 11.sp) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(value = draft, onValueChange = onDraftChange, modifier = Modifier.weight(1f), textStyle = TextStyle(color = Color.White, fontSize = 12.sp), colors = whiteFieldColors(), placeholder = { Text(attachedPhoto?.let { "Ready ($it)" } ?: "Message...", color = Color(0xFF94A3B8), fontSize = 11.sp) })
+            OutlinedTextField(value = draft, onValueChange = onDraftChange, modifier = Modifier.weight(1f), textStyle = TextStyle(color = Color.White, fontSize = 12.sp), colors = whiteFieldColors(), placeholder = { Text(attachedLabel?.let { "Ready ($it)" } ?: "Message...", color = Color(0xFF94A3B8), fontSize = 11.sp) })
             Button(onClick = onSend, colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = NavyBg)) { Text("Send", fontSize = 12.sp) }
         }
     }
 }
 
 @Composable
-private fun ReferEarnScreen(code: String, bonusDays: String, onBack: () -> Unit, onShare: () -> Unit) {
+private fun ReferEarnScreen(code: String, bonusDays: String, referralCount: Int, onBack: () -> Unit, onShare: () -> Unit) {
     Column(modifier = Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedButton(onClick = onBack) { Text("← Back", color = Color.White, fontSize = 12.sp) }
         Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(NavyPanel).border(1.dp, BorderGold, RoundedCornerShape(12.dp)).padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Refer & Earn (+${bonusDays}d)", color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-            Text("ID / Code: $code", color = GoldSoft, fontSize = 13.sp)
+            Text("ID / Code: $code • Referrals: $referralCount", color = GoldSoft, fontSize = 13.sp)
             Button(onClick = onShare, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = NavyBg)) { Text("SHARE REFER CODE", fontSize = 12.sp) }
         }
     }
 }
 
 @Composable
-private fun AdminDashboardScreen(riders: List<RiderAccount>, noticeInput: String, onNoticeInputChange: (String) -> Unit, onPublishNotice: () -> Unit, onOpenUpiQr: () -> Unit, onOpenLinks: () -> Unit, onOpenRiders: (String) -> Unit, onOpenSocial: (String) -> Unit) {
+private fun AdminDashboardScreen(
+    riders: List<RiderAccount>, adminOnline: Boolean, onToggleAdminOnline: () -> Unit,
+    noticeInput: String, onNoticeInputChange: (String) -> Unit, onPublishNotice: () -> Unit,
+    onOpenUpiQr: () -> Unit, onOpenLinks: () -> Unit, onOpenRiders: (String) -> Unit, onOpenSocial: (String) -> Unit
+) {
     val onlineCount = riders.count { it.isOnline }
     val offlineCount = riders.count { !it.isOnline }
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -916,7 +1058,9 @@ private fun AdminDashboardScreen(riders: List<RiderAccount>, noticeInput: String
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Button(onClick = { onOpenRiders("ALL") }, modifier = Modifier.weight(1f)) { Text("All Riders", fontSize = 11.sp) }
-            Button(onClick = { onOpenRiders("ONLINE") }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = GreenBtn)) { Text("Online", fontSize = 11.sp) }
+            Button(onClick = onToggleAdminOnline, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = if (adminOnline) GreenBtn else RedBtn)) {
+                Text(if (adminOnline) "Admin: ONLINE" else "Admin: OFFLINE", fontSize = 11.sp)
+            }
         }
         Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(NavyPanel).border(1.dp, BorderGold, RoundedCornerShape(10.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Publish Notice", color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
@@ -943,10 +1087,13 @@ private fun AdminRidersScreen(riders: List<RiderAccount>, filterMode: String, qu
         OutlinedTextField(value = query, onValueChange = onQueryChange, modifier = Modifier.fillMaxWidth(), textStyle = TextStyle(color = Color.White, fontSize = 12.sp), colors = whiteFieldColors())
         LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items(filtered, key = { it.id }) { r ->
-                Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(NavyPanel).border(1.dp, BorderGold.copy(0.5f), RoundedCornerShape(8.dp)).clickable { onInspect(r) }.padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Column {
-                        Text("${r.name} • ${r.phone}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        Text("${r.vehicle.label} • ${r.validityDays}d", color = GoldSoft, fontSize = 10.sp)
+                Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(NavyPanel).border(1.dp, BorderGold.copy(0.5f), RoundedCornerShape(8.dp)).clickable { onInspect(r) }.padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        RiderPhotoAvatar(r.name, Modifier.size(36.dp))
+                        Column {
+                            Text("${r.name} • ${r.phone}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text("${r.vehicle.label} • ${r.validityDays}d • Ref:${r.referralCount}", color = GoldSoft, fontSize = 10.sp)
+                        }
                     }
                     Icon(Icons.Default.MoreVert, contentDescription = null, tint = Color.LightGray)
                 }
