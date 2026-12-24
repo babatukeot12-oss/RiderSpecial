@@ -61,6 +61,7 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhoneCallback
 import androidx.compose.material.icons.filled.QrCode2
@@ -132,7 +133,8 @@ enum class AppScreen {
     HISTORY_12H,
     ADMIN_LOCK,
     ADMIN_DASHBOARD,
-    ADMIN_RIDERS
+    ADMIN_RIDERS,
+    NOTIFICATIONS
 }
 
 enum class ProofStatus { PENDING, APPROVED, REJECTED }
@@ -152,6 +154,15 @@ data class RiderAccount(
     val referralCount: Int = 0,
     val gps: String = "27.4728, 94.912",
     val isBlocked: Boolean = false
+)
+
+data class NotificationItem(
+    val id: String,
+    val title: String,
+    val body: String,
+    val fromAdmin: Boolean,
+    val createdAtMillis: Long,
+    val isRead: Boolean = false
 )
 
 data class ChatProofItem(
@@ -378,13 +389,13 @@ fun CaptainSmartProApp(
     var wrongPassAttempts by remember { mutableStateOf(prefs.getInt("wrong_pass_attempts", 0)) }
     var lockoutUntilMillis by remember { mutableStateOf(prefs.getLong("lockout_until_millis", 0L)) }
     LaunchedEffect(Unit) {
-        if (!prefs.getBoolean("auth_v10_migrated", false)) {
+        if (!prefs.getBoolean("auth_v11_migrated", false)) {
             wrongPassAttempts = 0
             lockoutUntilMillis = 0L
             prefs.edit()
                 .putInt("wrong_pass_attempts", 0)
                 .putLong("lockout_until_millis", 0L)
-                .putBoolean("auth_v10_migrated", true)
+                .putBoolean("auth_v11_migrated", true)
                 .apply()
         }
     }
@@ -398,8 +409,21 @@ fun CaptainSmartProApp(
     var adminQrBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var adminQrUri by remember { mutableStateOf<Uri?>(null) }
     var adminQrLabel by remember { mutableStateOf("Default UPI QR") }
-    var newRiderPlanDays by remember { mutableStateOf("7") }
-    var oldRiderPlanDays by remember { mutableStateOf("3") }
+    var newRiderPlanDays by remember { mutableStateOf(prefs.getString("new_rider_plan_days", "7") ?: "7") }
+    var oldRiderPlanDays by remember { mutableStateOf(prefs.getString("old_rider_plan_days", "3") ?: "3") }
+    var notifications by remember {
+        mutableStateOf(
+            listOf(
+                NotificationItem(
+                    id = "n1",
+                    title = "Captain Smart Pro",
+                    body = "Welcome! All messages & alerts stay here for 24 hours.",
+                    fromAdmin = true,
+                    createdAtMillis = nowMillis
+                )
+            )
+        )
+    }
     var todayRideCount by remember { mutableStateOf(0) }
     var todayEarningRupees by remember { mutableStateOf(0) }
     var allTodayEarningRupees by remember { mutableStateOf(0) }
@@ -422,7 +446,7 @@ fun CaptainSmartProApp(
     var disc2M by remember { mutableStateOf("10") }
     var price3M by remember { mutableStateOf("129") }
     var disc3M by remember { mutableStateOf("20") }
-    var referralBonusDays by remember { mutableStateOf("5") }
+    var referralBonusDays by remember { mutableStateOf(prefs.getString("referral_bonus_days", "5") ?: "5") }
     var freeTrialDays by remember { mutableStateOf("1") }
     var aboutText by remember { mutableStateOf("Captain Smart Pro • Dibrugarh Fleet Dispatcher") }
     var noticeText by remember { mutableStateOf("") }
@@ -669,17 +693,24 @@ fun CaptainSmartProApp(
                 }
             }
         }
-        val savedDays = prefs.getInt("rider_1_days", -1)
-        val savedApproved = prefs.getBoolean("rider_1_approved", false)
-        if (savedDays >= 0) {
-            riders = riders.map { r ->
-                if (r.id == "1") r.copy(validityDays = savedDays, isApproved = savedApproved) else r
-            }
+        riders = riders.map { r ->
+            val d = prefs.getInt("rider_${r.id}_days", -1)
+            val app = prefs.getBoolean("rider_${r.id}_approved", r.isApproved)
+            val blk = prefs.getBoolean("rider_${r.id}_blocked", r.isBlocked)
+            if (d >= 0) r.copy(validityDays = d, isApproved = app, isBlocked = blk) else r
         }
     }
 
     LaunchedEffect(adminOnline) {
         prefs.edit().putBoolean("admin_online", adminOnline).apply()
+    }
+
+    LaunchedEffect(newRiderPlanDays, oldRiderPlanDays, referralBonusDays) {
+        prefs.edit()
+            .putString("new_rider_plan_days", newRiderPlanDays)
+            .putString("old_rider_plan_days", oldRiderPlanDays)
+            .putString("referral_bonus_days", referralBonusDays)
+            .apply()
     }
 
     LaunchedEffect(riderUnlocked, screen, callPeerName) {
@@ -744,6 +775,7 @@ fun CaptainSmartProApp(
                         if (!isAdminScreen) {
                             MenuRow(Icons.Default.Person, "My Profile / Login") { showMenu = false; screen = AppScreen.RIDER_HOME }
                             MenuRow(Icons.Default.QrCode2, "Subscription Plan & QR") { showMenu = false; screen = AppScreen.SUBSCRIPTION_QR }
+                            MenuRow(Icons.Default.Notifications, "Notifications (24h)") { showMenu = false; screen = AppScreen.NOTIFICATIONS }
                             MenuRow(Icons.Default.Chat, "Live Chat") { showMenu = false; chatTargetGroup = false; screen = AppScreen.LIVE_CHAT }
                             MenuRow(Icons.Default.Groups, "Captain Smart Group") { showMenu = false; chatTargetGroup = true; screen = AppScreen.GROUP_CHAT }
                             MenuRow(Icons.Default.Call, "Admin Call") {
@@ -755,6 +787,7 @@ fun CaptainSmartProApp(
                                 }
                             }
                             MenuRow(Icons.Default.CardGiftcard, "Refer & Earn (+${referralBonusDays}d)") { showMenu = false; screen = AppScreen.REFER_EARN }
+                            MenuRow(Icons.Default.Notifications, "Notifications (24h)") { showMenu = false; screen = AppScreen.NOTIFICATIONS }
                             MenuRow(Icons.Default.History, "12h Ride History") { showMenu = false; screen = AppScreen.HISTORY_12H }
                             MenuRow(Icons.Default.Language, "Language ($selectedLanguage)") { showMenu = false; showLangDialog = true }
                             MenuRow(Icons.Default.Info, "About") { showMenu = false; showAboutDialog = true }
@@ -874,6 +907,15 @@ fun CaptainSmartProApp(
                                         isPhoto = attachedUri != null && !attachedIsAudio && !attachedIsVideo,
                                         isGroup = isGroup, createdAtMillis = System.currentTimeMillis()
                                     )
+                                    notifications = listOf(
+                                        NotificationItem(
+                                            id = "n_${System.currentTimeMillis()}",
+                                            title = "New Message from ${currentRider.name}",
+                                            body = label,
+                                            fromAdmin = false,
+                                            createdAtMillis = System.currentTimeMillis()
+                                        )
+                                    ) + notifications
                                     draftChat = ""; attachedUri = null; attachedLabel = null; attachedIsVideo = false; attachedIsAudio = false
                                 }
                             },
@@ -907,6 +949,16 @@ fun CaptainSmartProApp(
                             }
                         }
                     )
+
+                    AppScreen.NOTIFICATIONS -> {
+                        val activeNotifs = notifications.filter { (System.currentTimeMillis() - it.createdAtMillis) < TimeUnit.HOURS.toMillis(24L) }
+                        NotificationsScreen(
+                            items = activeNotifs,
+                            onBack = { screen = if (isAdminScreen) AppScreen.ADMIN_DASHBOARD else AppScreen.RIDER_HOME },
+                            onDelete = { id -> notifications = notifications.filterNot { it.id == id } },
+                            onClearAll = { notifications = emptyList() }
+                        )
+                    }
 
                     AppScreen.HISTORY_12H -> Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
                         OutlinedButton(onClick = { screen = AppScreen.RIDER_HOME }) { Text("← Back", color = Color.White, fontSize = 12.sp) }
@@ -1126,6 +1178,7 @@ fun CaptainSmartProApp(
                             OutlinedButton(onClick = {
                                 val next = adjustDaysClamped(r.validityDays, delta)
                                 riders = riders.map { if (it.id == r.id) it.copy(validityDays = next, isApproved = next > 0) else it }
+                                prefs.edit().putInt("rider_${r.id}_days", next).putBoolean("rider_${r.id}_approved", next > 0).apply()
                                 inspectRider = r.copy(validityDays = next)
                             }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(2.dp)) {
                                 Text(if (delta > 0) "+${delta}d" else "${delta}d", color = GoldSoft, fontSize = 10.sp)
@@ -1138,24 +1191,27 @@ fun CaptainSmartProApp(
                             val add = customDaysText.toIntOrNull() ?: 0
                             val next = if (r.validityDays <= 0 && add == 0) 30 else adjustDaysClamped(r.validityDays, add)
                             riders = riders.map { if (it.id == r.id) it.copy(validityDays = next, isApproved = true, isBlocked = false) else it }
-                            if (r.id == "1") {
-                                prefs.edit().putInt("rider_1_days", next).putBoolean("rider_1_approved", true).apply()
-                            }
+                            prefs.edit().putInt("rider_${r.id}_days", next).putBoolean("rider_${r.id}_approved", true).putBoolean("rider_${r.id}_blocked", false).apply()
                             inspectRider = null
                         }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = GreenBtn)) { Text("Approve", fontSize = 11.sp) }
                         Button(onClick = {
                             riders = riders.map { if (it.id == r.id) it.copy(isApproved = false) else it }
+                            prefs.edit().putBoolean("rider_${r.id}_approved", false).apply()
                             inspectRider = null
                         }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = RedBtn)) { Text("Fake Cancel", fontSize = 11.sp) }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Button(onClick = { riders = riders.map { if (it.id == r.id) it.copy(isBlocked = !it.isBlocked) else it }; inspectRider = null }, modifier = Modifier.weight(1f)) { Text(if (r.isBlocked) "Unblock" else "Block", fontSize = 11.sp) }
+                        Button(onClick = { val nextBlk = !r.isBlocked
+                            riders = riders.map { if (it.id == r.id) it.copy(isBlocked = nextBlk) else it }
+                            prefs.edit().putBoolean("rider_${r.id}_blocked", nextBlk).apply(); inspectRider = null }, modifier = Modifier.weight(1f)) { Text(if (r.isBlocked) "Unblock" else "Block", fontSize = 11.sp) }
                         Button(onClick = { riders = riders.filterNot { it.id == r.id }; inspectRider = null }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7F1D1D))) { Text("Delete ID", fontSize = 11.sp) }
                     }
                     OutlinedTextField(value = adminMsgText, onValueChange = { adminMsgText = it }, textStyle = TextStyle(color = Color.White, fontSize = 12.sp), colors = whiteFieldColors(), modifier = Modifier.fillMaxWidth())
                     Button(onClick = {
                         if (adminMsgText.isNotBlank()) {
-                            chatItems = chatItems + ChatProofItem("adm_${System.currentTimeMillis()}", "Admin", r.phone, "ADMIN", adminMsgText.trim(), createdAtMillis = System.currentTimeMillis())
+                            val m = adminMsgText.trim()
+                            chatItems = chatItems + ChatProofItem("adm_${System.currentTimeMillis()}", "Admin", r.phone, "ADMIN", m, createdAtMillis = System.currentTimeMillis())
+                            notifications = listOf(NotificationItem("na_${System.currentTimeMillis()}", "Message from Admin", m, true, System.currentTimeMillis())) + notifications
                             adminMsgText = ""
                         }
                         inspectRider = null
@@ -1575,9 +1631,9 @@ private fun AdminDashboardScreen(
     val offlineCount = riders.count { !it.isOnline }
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            CompactStat("Total Riders", "179", Modifier.weight(1f))
-            CompactStat("Online", "$onlineCount", Modifier.weight(1f))
-            CompactStat("Offline", "$offlineCount", Modifier.weight(1f))
+            CompactStat("Total Riders", "${riders.size}", Modifier.weight(1f).clickable { onOpenRiders("ALL") })
+            CompactStat("Online", "$onlineCount", Modifier.weight(1f).clickable { onOpenRiders("ONLINE") })
+            CompactStat("Offline", "$offlineCount", Modifier.weight(1f).clickable { onOpenRiders("OFFLINE") })
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             CompactStat("Today Ride", "$todayRides", Modifier.weight(1f))
@@ -1642,13 +1698,19 @@ private fun AdminDashboardScreen(
 
 @Composable
 private fun AdminRidersScreen(riders: List<RiderAccount>, filterMode: String, query: String, onQueryChange: (String) -> Unit, onBack: () -> Unit, onInspect: (RiderAccount) -> Unit) {
+    var localFilter by remember(filterMode) { mutableStateOf(filterMode) }
     val filtered = riders.filter { r ->
-        val okMode = when (filterMode) { "ONLINE" -> r.isOnline; "OFFLINE" -> !r.isOnline; else -> true }
+        val okMode = when (localFilter) { "ONLINE" -> r.isOnline; "OFFLINE" -> !r.isOnline; else -> true }
         val okQuery = query.isBlank() || r.name.contains(query, true) || r.phone.contains(query, true)
         okMode && okQuery
     }
     Column(modifier = Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         OutlinedButton(onClick = onBack) { Text("← Back", color = Color.White, fontSize = 11.sp) }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+            CompactPill("ALL (${riders.size})", localFilter == "ALL", Modifier.weight(1f)) { localFilter = "ALL" }
+            CompactPill("ONLINE (${riders.count { it.isOnline }})", localFilter == "ONLINE", Modifier.weight(1f)) { localFilter = "ONLINE" }
+            CompactPill("OFFLINE (${riders.count { !it.isOnline }})", localFilter == "OFFLINE", Modifier.weight(1f)) { localFilter = "OFFLINE" }
+        }
         OutlinedTextField(value = query, onValueChange = onQueryChange, modifier = Modifier.fillMaxWidth(), textStyle = TextStyle(color = Color.White, fontSize = 12.sp), colors = whiteFieldColors())
         LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items(filtered, key = { it.id }) { r ->
@@ -1661,6 +1723,42 @@ private fun AdminRidersScreen(riders: List<RiderAccount>, filterMode: String, qu
                         }
                     }
                     Icon(Icons.Default.MoreVert, contentDescription = null, tint = Color.LightGray)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotificationsScreen(
+    items: List<NotificationItem>,
+    onBack: () -> Unit,
+    onDelete: (String) -> Unit,
+    onClearAll: () -> Unit
+) {
+    Column(modifier = Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = onBack) { Text("← Back", color = Color.White, fontSize = 11.sp) }
+            Text("Notifications (24h)", color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            if (items.isNotEmpty()) {
+                TextButton(onClick = onClearAll) { Text("Clear All", color = Color(0xFFFCA5A5), fontSize = 11.sp) }
+            }
+        }
+        if (items.isEmpty()) {
+            Text("No notifications.", color = Color.LightGray, fontSize = 12.sp)
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(items, key = { it.id }) { n ->
+                    Column(
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(NavyPanel).border(1.dp, BorderGold.copy(0.6f), RoundedCornerShape(10.dp)).padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(n.title, color = GoldSoft, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text("Remove", color = Color(0xFFFCA5A5), fontSize = 10.sp, modifier = Modifier.clickable { onDelete(n.id) })
+                        }
+                        Text(n.body, color = Color.White, fontSize = 12.sp)
+                    }
                 }
             }
         }
