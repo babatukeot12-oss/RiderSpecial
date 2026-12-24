@@ -764,11 +764,16 @@ fun CaptainSmartProApp(
                             Text("ADMIN", color = NavyBg, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                         }
                     }
+                    if (!isAdminScreen) {
+                        Box(modifier = Modifier.clickable { screen = AppScreen.RIDER_HOME }) {
+                            RiderPhotoAvatar(currentRider.name, Modifier.size(30.dp))
+                        }
+                    }
                     Column {
                         Text("Captain Smart Pro", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
                         Text(
                             if (isAdminScreen) "• ${if (adminOnline) "Admin Online" else "Admin Offline"} • Mobile Data"
-                            else "${currentRider.name} • ${currentRider.phone} • ${currentRider.validityDays}d",
+                            else "${currentRider.name} • ${currentRider.phone} • ${currentRider.vehicle.label} • ${currentRider.validityDays}d",
                             color = GoldSoft, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -1129,8 +1134,8 @@ fun CaptainSmartProApp(
                     color = GreenBtn,
                     shape = RoundedCornerShape(20.dp),
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 10.dp)
+                        .align(Alignment.TopCenter)
+                        .padding(top = 54.dp)
                         .clickable { callMinimized = false }
                 ) {
                     Row(modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1249,9 +1254,26 @@ fun CaptainSmartProApp(
                         Button(onClick = { val nextBlk = !r.isBlocked
                             riders = riders.map { if (it.id == r.id) it.copy(isBlocked = nextBlk) else it }
                             prefs.edit().putBoolean("rider_${r.id}_blocked", nextBlk).apply(); inspectRider = null }, modifier = Modifier.weight(1f)) { Text(if (r.isBlocked) "Unblock" else "Block", fontSize = 11.sp) }
-                        Button(onClick = { riders = riders.filterNot { it.id == r.id }; inspectRider = null }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7F1D1D))) { Text("Delete ID", fontSize = 11.sp) }
+                        Button(onClick = {
+                            riders = riders.filterNot { it.id == r.id }
+                            prefs.edit()
+                                .remove("rider_${r.id}_days")
+                                .remove("rider_${r.id}_approved")
+                                .remove("rider_${r.id}_blocked")
+                                .putBoolean("rider_${r.phone}_deleted", true)
+                                .apply()
+                            Toast.makeText(context, "Account deleted permanently", Toast.LENGTH_SHORT).show()
+                            inspectRider = null
+                        }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7F1D1D))) { Text("Delete ID", fontSize = 11.sp) }
                     }
-                    OutlinedTextField(value = adminMsgText, onValueChange = { adminMsgText = it }, textStyle = TextStyle(color = Color.White, fontSize = 12.sp), colors = whiteFieldColors(), modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = adminMsgText, onValueChange = { adminMsgText = it }, textStyle = TextStyle(color = Color.White, fontSize = 12.sp), colors = whiteFieldColors(), modifier = Modifier.fillMaxWidth(), placeholder = { Text("Personal message (12h auto-delete)", color = Color(0xFF94A3B8), fontSize = 11.sp) })
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(onClick = { mediaPickerLauncher.launch("*/*") }, modifier = Modifier.weight(1f)) { Text("Photo / Video", color = Color.White, fontSize = 10.sp) }
+                        OutlinedButton(onClick = {
+                            chatItems = chatItems + ChatProofItem("adm_a_${System.currentTimeMillis()}", "Admin", r.phone, "PERSONAL_12H", "[AUDIO] admin_voice_${System.currentTimeMillis()}.m4a", isAudio = true, createdAtMillis = System.currentTimeMillis())
+                            Toast.makeText(context, "Voice sent (12h auto-delete)", Toast.LENGTH_SHORT).show()
+                        }, modifier = Modifier.weight(1f)) { Text("Audio Rec", color = Color.White, fontSize = 10.sp) }
+                    }
                     Button(onClick = {
                         if (adminMsgText.isNotBlank()) {
                             val m = adminMsgText.trim()
@@ -1583,13 +1605,22 @@ private fun LiveChatScreen(
                 Text("Call", fontSize = 11.sp)
             }
         }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(value = draft, onValueChange = onDraftChange, modifier = Modifier.weight(1f), textStyle = TextStyle(color = Color.White, fontSize = 12.sp), colors = whiteFieldColors(), placeholder = { Text(attachedLabel?.let { "Ready ($it)" } ?: "Type message...", color = Color(0xFF94A3B8), fontSize = 11.sp) })
+            Button(onClick = onSend, colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = NavyBg)) { Text("Send", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutlinedButton(onClick = onPickMedia, modifier = Modifier.weight(1f)) { Text("Photo / Video / File", color = Color.White, fontSize = 11.sp) }
+            OutlinedButton(onClick = onAudioRec, modifier = Modifier.weight(1f)) { Text("Audio Rec", color = Color.White, fontSize = 11.sp) }
+        }
         LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items(items, key = { it.id }) { item ->
                 Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(NavyPanel).border(1.dp, BorderGold.copy(0.5f), RoundedCornerShape(8.dp)).padding(8.dp)) {
-                    Text("${item.senderName} (${item.phone}) • ${item.status.name}", color = GoldSoft, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    val headerText = if (item.isGroup && !isAdmin) "${item.senderName} • ${item.status.name}" else "${item.senderName} (${item.phone}) • ${item.status.name}"
+                    Text(headerText, color = GoldSoft, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     Text(item.textOrMedia, color = Color.White, fontSize = 12.sp)
-                    if (item.isPhoto || item.isVideo || item.mediaUri != null) {
-                        Text("Download (No Zoom)", color = GoldAccent, fontSize = 11.sp, modifier = Modifier.clickable { onDownloadMedia(item) })
+                    if (item.isPhoto || item.isVideo || item.isAudio || item.mediaUri != null) {
+                        Text("Download to Gallery", color = GoldAccent, fontSize = 11.sp, modifier = Modifier.clickable { onDownloadMedia(item) })
                     }
                     if (isAdmin) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1599,14 +1630,6 @@ private fun LiveChatScreen(
                     }
                 }
             }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(onClick = onPickMedia, modifier = Modifier.weight(1f)) { Text("Photo / Video / File", color = Color.White, fontSize = 11.sp) }
-            OutlinedButton(onClick = onAudioRec, modifier = Modifier.weight(1f)) { Text("Audio Rec", color = Color.White, fontSize = 11.sp) }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(value = draft, onValueChange = onDraftChange, modifier = Modifier.weight(1f), textStyle = TextStyle(color = Color.White, fontSize = 12.sp), colors = whiteFieldColors(), placeholder = { Text(attachedLabel?.let { "Ready ($it)" } ?: "Message...", color = Color(0xFF94A3B8), fontSize = 11.sp) })
-            Button(onClick = onSend, colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = NavyBg)) { Text("Send", fontSize = 12.sp) }
         }
     }
 }
