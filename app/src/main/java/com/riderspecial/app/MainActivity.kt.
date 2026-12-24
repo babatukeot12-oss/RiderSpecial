@@ -378,13 +378,13 @@ fun CaptainSmartProApp(
     var wrongPassAttempts by remember { mutableStateOf(prefs.getInt("wrong_pass_attempts", 0)) }
     var lockoutUntilMillis by remember { mutableStateOf(prefs.getLong("lockout_until_millis", 0L)) }
     LaunchedEffect(Unit) {
-        if (!prefs.getBoolean("auth_v8_migrated", false)) {
+        if (!prefs.getBoolean("auth_v9_migrated", false)) {
             wrongPassAttempts = 0
             lockoutUntilMillis = 0L
             prefs.edit()
                 .putInt("wrong_pass_attempts", 0)
                 .putLong("lockout_until_millis", 0L)
-                .putBoolean("auth_v8_migrated", true)
+                .putBoolean("auth_v9_migrated", true)
                 .apply()
         }
     }
@@ -901,7 +901,7 @@ fun CaptainSmartProApp(
                         Text("Admin Login", color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 17.sp)
                         if (suspended) {
                             val minsLeft = ((lockoutUntilMillis - now) / 60000L).coerceAtLeast(1L)
-                            Text("ID Suspended for 1 hour due to >3 wrong passwords ($minsLeft min left).", color = Color(0xFFFCA5A5), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text("ID Suspended for 1 hour due to 3 wrong passwords ($minsLeft min left).", color = Color(0xFFFCA5A5), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
                         OutlinedTextField(
                             value = adminPasswordInput,
@@ -944,12 +944,12 @@ fun CaptainSmartProApp(
                                         }
                                     } else {
                                         wrongPassAttempts += 1
-                                        if (wrongPassAttempts > 3) {
+                                        if (wrongPassAttempts >= 3) {
                                             val until = System.currentTimeMillis() + TimeUnit.HOURS.toMillis(1L)
                                             lockoutUntilMillis = until
                                             wrongPassAttempts = 0
                                             prefs.edit().putInt("wrong_pass_attempts", 0).putLong("lockout_until_millis", until).apply()
-                                            Toast.makeText(context, "3+ wrong attempts: ID suspended for 1 hour", Toast.LENGTH_LONG).show()
+                                            Toast.makeText(context, "3 wrong attempts: ID suspended for 1 hour", Toast.LENGTH_LONG).show()
                                         } else {
                                             prefs.edit().putInt("wrong_pass_attempts", wrongPassAttempts).apply()
                                             Toast.makeText(context, "Wrong password ($wrongPassAttempts/3)", Toast.LENGTH_SHORT).show()
