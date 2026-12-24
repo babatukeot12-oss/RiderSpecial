@@ -449,13 +449,21 @@ fun CaptainSmartProApp(
     var callMuted by remember { mutableStateOf(false) }
     var callSpeakerOn by remember { mutableStateOf(true) }
 
-    var upiId by remember { mutableStateOf("captain.smart@upi") }
-    var price1M by remember { mutableStateOf("49") }
-    var disc1M by remember { mutableStateOf("0") }
-    var price2M by remember { mutableStateOf("89") }
-    var disc2M by remember { mutableStateOf("10") }
-    var price3M by remember { mutableStateOf("129") }
-    var disc3M by remember { mutableStateOf("20") }
+    var upiId by remember { mutableStateOf(prefs.getString("admin_upi_id", "captain.smart@upi") ?: "captain.smart@upi") }
+    var price1M by remember { mutableStateOf(prefs.getString("plan_1m_price", "30") ?: "30") }
+    var disc1M by remember { mutableStateOf(prefs.getString("plan_1m_disc", "0") ?: "0") }
+    var price2M by remember { mutableStateOf(prefs.getString("plan_2m_price", "55") ?: "55") }
+    var disc2M by remember { mutableStateOf(prefs.getString("plan_2m_disc", "10") ?: "10") }
+    var price3M by remember { mutableStateOf(prefs.getString("plan_3m_price", "75") ?: "75") }
+    var disc3M by remember { mutableStateOf(prefs.getString("plan_3m_disc", "20") ?: "20") }
+    var socialFb by remember { mutableStateOf(prefs.getString("social_fb", "https://facebook.com") ?: "https://facebook.com") }
+    var socialWa by remember { mutableStateOf(prefs.getString("social_wa", "https://whatsapp.com") ?: "https://whatsapp.com") }
+    var socialTg by remember { mutableStateOf(prefs.getString("social_tg", "https://t.me") ?: "https://t.me") }
+    var socialYt by remember { mutableStateOf(prefs.getString("social_yt", "https://youtube.com") ?: "https://youtube.com") }
+    var socialIg by remember { mutableStateOf(prefs.getString("social_ig", "https://instagram.com") ?: "https://instagram.com") }
+    var socialX by remember { mutableStateOf(prefs.getString("social_x", "https://x.com") ?: "https://x.com") }
+    var showSocialEditDialog by remember { mutableStateOf(false) }
+    var groupInviteCallActive by remember { mutableStateOf(prefs.getBoolean("group_invite_call_active", false)) }
     var referralBonusDays by remember { mutableStateOf(prefs.getString("referral_bonus_days", "5") ?: "5") }
     var freeTrialDays by remember { mutableStateOf("1") }
     var aboutText by remember { mutableStateOf("Captain Smart Pro • Dibrugarh Fleet Dispatcher") }
@@ -722,6 +730,30 @@ fun CaptainSmartProApp(
             .putString("referral_bonus_days", referralBonusDays)
             .apply()
     }
+    LaunchedEffect(upiId, price1M, disc1M, price2M, disc2M, price3M, disc3M) {
+        prefs.edit()
+            .putString("admin_upi_id", upiId)
+            .putString("plan_1m_price", price1M)
+            .putString("plan_1m_disc", disc1M)
+            .putString("plan_2m_price", price2M)
+            .putString("plan_2m_disc", disc2M)
+            .putString("plan_3m_price", price3M)
+            .putString("plan_3m_disc", disc3M)
+            .apply()
+    }
+    LaunchedEffect(socialFb, socialWa, socialTg, socialYt, socialIg, socialX) {
+        prefs.edit()
+            .putString("social_fb", socialFb)
+            .putString("social_wa", socialWa)
+            .putString("social_tg", socialTg)
+            .putString("social_yt", socialYt)
+            .putString("social_ig", socialIg)
+            .putString("social_x", socialX)
+            .apply()
+    }
+    LaunchedEffect(groupInviteCallActive) {
+        prefs.edit().putBoolean("group_invite_call_active", groupInviteCallActive).apply()
+    }
 
     LaunchedEffect(riderUnlocked, screen, callPeerName) {
         if (!riderUnlocked && screen == AppScreen.RIDER_HOME && callPeerName == null) {
@@ -819,9 +851,9 @@ fun CaptainSmartProApp(
                             MenuRow(Icons.Default.Info, "About") { showMenu = false; showAboutDialog = true }
                         } else {
                             MenuRow(Icons.Default.Groups, "Captain Smart Group") { showMenu = false; chatTargetGroup = true; screen = AppScreen.GROUP_CHAT }
-                            MenuRow(Icons.Default.ManageAccounts, "Subscription & Riders") { showMenu = false; riderFilterMode = "ALL"; screen = AppScreen.ADMIN_RIDERS }
+                            MenuRow(Icons.Default.ManageAccounts, "Subscription Plan") { showMenu = false; showQrDialog = true }
                             MenuRow(Icons.Default.QrCode2, "Plans, Discounts, UPI & QR") { showMenu = false; showQrDialog = true }
-                            MenuRow(Icons.Default.Link, "Social Media Links") { showMenu = false; screen = AppScreen.RIDER_HOME }
+                            MenuRow(Icons.Default.Link, "Social Media Links") { showMenu = false; showSocialEditDialog = true }
                             MenuRow(Icons.Default.CardGiftcard, "Refer & Earn Settings") { showMenu = false; showReferralDialog = true }
                             MenuRow(Icons.Default.Timer, "Free Trial Days") { showMenu = false; showTrialDialog = true }
                             MenuRow(Icons.Default.Edit, "Edit About Text") { showMenu = false; showAboutDialog = true }
@@ -1105,11 +1137,16 @@ fun CaptainSmartProApp(
                         allTodayEarning = allTodayEarningRupees,
                         qrLabel = adminQrLabel,
                         qrBitmap = adminQrBitmap,
+                        groupInviteCallActive = groupInviteCallActive,
+                        onToggleGroupInviteCall = {
+                            groupInviteCallActive = !groupInviteCallActive
+                            Toast.makeText(
+                                context,
+                                if (groupInviteCallActive) "Group audio call invite sent to all riders" else "Group audio call invite stopped",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        },
                         onUploadQr = { qrPickerLauncher.launch("image/*") },
-                        newRiderDays = newRiderPlanDays,
-                        oldRiderDays = oldRiderPlanDays,
-                        onNewRiderDaysChange = { newRiderPlanDays = it },
-                        onOldRiderDaysChange = { oldRiderPlanDays = it },
                         noticeInput = noticeText,
                         onNoticeInputChange = { noticeText = it },
                         onPublishNotice = { activeNotice = noticeText.trim(); Toast.makeText(context, "Published", Toast.LENGTH_SHORT).show() },
@@ -1374,26 +1411,52 @@ fun CaptainSmartProApp(
             }, confirmButton = { TextButton(onClick = { showLangDialog = false }) { Text("CLOSE", color = GoldAccent) } })
         }
         if (showQrDialog) {
-            AlertDialog(onDismissRequest = { showQrDialog = false }, containerColor = NavyPanel, title = { Text("UPI & Plans", color = GoldAccent, fontSize = 15.sp) }, text = {
+            AlertDialog(onDismissRequest = { showQrDialog = false }, containerColor = NavyPanel, title = { Text("Subscription Plan, UPI & QR", color = GoldAccent, fontSize = 15.sp) }, text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(value = upiId, onValueChange = { upiId = it }, textStyle = TextStyle(color = Color.White, fontSize = 12.sp), colors = whiteFieldColors())
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedTextField(value = price1M, onValueChange = { price1M = it }, modifier = Modifier.weight(1f), textStyle = TextStyle(color = Color.White, fontSize = 12.sp), colors = whiteFieldColors())
-                        OutlinedTextField(value = price2M, onValueChange = { price2M = it }, modifier = Modifier.weight(1f), textStyle = TextStyle(color = Color.White, fontSize = 12.sp), colors = whiteFieldColors())
-                        OutlinedTextField(value = price3M, onValueChange = { price3M = it }, modifier = Modifier.weight(1f), textStyle = TextStyle(color = Color.White, fontSize = 12.sp), colors = whiteFieldColors())
+                    OutlinedTextField(value = upiId, onValueChange = { upiId = it }, label = { Text("UPI ID", fontSize = 10.sp) }, textStyle = TextStyle(color = Color.White, fontSize = 12.sp), colors = whiteFieldColors())
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        OutlinedTextField(value = price1M, onValueChange = { price1M = it }, modifier = Modifier.weight(1f), label = { Text("1M ₹", fontSize = 10.sp) }, textStyle = TextStyle(color = Color.White, fontSize = 12.sp), colors = whiteFieldColors())
+                        OutlinedTextField(value = disc1M, onValueChange = { disc1M = it }, modifier = Modifier.weight(1f), label = { Text("1M %", fontSize = 10.sp) }, textStyle = TextStyle(color = Color.White, fontSize = 12.sp), colors = whiteFieldColors())
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        OutlinedTextField(value = price2M, onValueChange = { price2M = it }, modifier = Modifier.weight(1f), label = { Text("2M ₹", fontSize = 10.sp) }, textStyle = TextStyle(color = Color.White, fontSize = 12.sp), colors = whiteFieldColors())
+                        OutlinedTextField(value = disc2M, onValueChange = { disc2M = it }, modifier = Modifier.weight(1f), label = { Text("2M %", fontSize = 10.sp) }, textStyle = TextStyle(color = Color.White, fontSize = 12.sp), colors = whiteFieldColors())
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        OutlinedTextField(value = price3M, onValueChange = { price3M = it }, modifier = Modifier.weight(1f), label = { Text("3M ₹", fontSize = 10.sp) }, textStyle = TextStyle(color = Color.White, fontSize = 12.sp), colors = whiteFieldColors())
+                        OutlinedTextField(value = disc3M, onValueChange = { disc3M = it }, modifier = Modifier.weight(1f), label = { Text("3M %", fontSize = 10.sp) }, textStyle = TextStyle(color = Color.White, fontSize = 12.sp), colors = whiteFieldColors())
+                    }
+                    Button(onClick = { qrPickerLauncher.launch("image/*") }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = NavyBg)) {
+                        Text("UPLOAD QR CODE", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }, confirmButton = { Button(onClick = { showQrDialog = false }) { Text("SAVE") } })
         }
         if (showReferralDialog) {
-            AlertDialog(onDismissRequest = { showReferralDialog = false }, containerColor = NavyPanel, title = { Text("Referral Days", color = GoldAccent, fontSize = 15.sp) }, text = {
-                OutlinedTextField(value = referralBonusDays, onValueChange = { referralBonusDays = it }, textStyle = TextStyle(color = Color.White, fontSize = 13.sp), colors = whiteFieldColors())
+            AlertDialog(onDismissRequest = { showReferralDialog = false }, containerColor = NavyPanel, title = { Text("Refer & Earn Settings", color = GoldAccent, fontSize = 15.sp) }, text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(value = oldRiderPlanDays, onValueChange = { oldRiderPlanDays = it }, label = { Text("Old Rider Days", fontSize = 10.sp) }, textStyle = TextStyle(color = Color.White, fontSize = 13.sp), colors = whiteFieldColors())
+                    OutlinedTextField(value = newRiderPlanDays, onValueChange = { newRiderPlanDays = it }, label = { Text("New Rider Days", fontSize = 10.sp) }, textStyle = TextStyle(color = Color.White, fontSize = 13.sp), colors = whiteFieldColors())
+                    OutlinedTextField(value = referralBonusDays, onValueChange = { referralBonusDays = it }, label = { Text("Bonus Days", fontSize = 10.sp) }, textStyle = TextStyle(color = Color.White, fontSize = 13.sp), colors = whiteFieldColors())
+                }
             }, confirmButton = { Button(onClick = { showReferralDialog = false }) { Text("SAVE") } })
         }
         if (showTrialDialog) {
             AlertDialog(onDismissRequest = { showTrialDialog = false }, containerColor = NavyPanel, title = { Text("Trial Days", color = GoldAccent, fontSize = 15.sp) }, text = {
                 OutlinedTextField(value = freeTrialDays, onValueChange = { freeTrialDays = it }, textStyle = TextStyle(color = Color.White, fontSize = 13.sp), colors = whiteFieldColors())
             }, confirmButton = { Button(onClick = { showTrialDialog = false }) { Text("SAVE") } })
+        }
+        if (showSocialEditDialog) {
+            AlertDialog(onDismissRequest = { showSocialEditDialog = false }, containerColor = NavyPanel, title = { Text("Edit Social Media Links", color = GoldAccent, fontSize = 15.sp) }, text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    OutlinedTextField(value = socialFb, onValueChange = { socialFb = it }, label = { Text("Facebook", fontSize = 10.sp) }, singleLine = true, textStyle = TextStyle(color = Color.White, fontSize = 11.sp), colors = whiteFieldColors())
+                    OutlinedTextField(value = socialWa, onValueChange = { socialWa = it }, label = { Text("WhatsApp", fontSize = 10.sp) }, singleLine = true, textStyle = TextStyle(color = Color.White, fontSize = 11.sp), colors = whiteFieldColors())
+                    OutlinedTextField(value = socialTg, onValueChange = { socialTg = it }, label = { Text("Telegram", fontSize = 10.sp) }, singleLine = true, textStyle = TextStyle(color = Color.White, fontSize = 11.sp), colors = whiteFieldColors())
+                    OutlinedTextField(value = socialYt, onValueChange = { socialYt = it }, label = { Text("YouTube", fontSize = 10.sp) }, singleLine = true, textStyle = TextStyle(color = Color.White, fontSize = 11.sp), colors = whiteFieldColors())
+                    OutlinedTextField(value = socialIg, onValueChange = { socialIg = it }, label = { Text("Instagram", fontSize = 10.sp) }, singleLine = true, textStyle = TextStyle(color = Color.White, fontSize = 11.sp), colors = whiteFieldColors())
+                    OutlinedTextField(value = socialX, onValueChange = { socialX = it }, label = { Text("Twitter / X", fontSize = 10.sp) }, singleLine = true, textStyle = TextStyle(color = Color.White, fontSize = 11.sp), colors = whiteFieldColors())
+                }
+            }, confirmButton = { Button(onClick = { showSocialEditDialog = false; Toast.makeText(context, "Social links saved", Toast.LENGTH_SHORT).show() }) { Text("SAVE") } })
         }
         if (showAboutDialog) {
             AlertDialog(onDismissRequest = { showAboutDialog = false }, containerColor = NavyPanel, title = { Text("About", color = GoldAccent, fontSize = 15.sp) }, text = {
@@ -1442,8 +1505,8 @@ private fun RiderHomeCompactScreen(
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-            CompactStat(ui.todayRides, "${rider.todayRides} • ₹0", Modifier.weight(1f))
-            CompactStat(ui.totalRides, "${rider.totalRides} • ₹0", Modifier.weight(1f))
+            CompactStat("Today Ride / Earning", "${rider.todayRides} • ₹${todayEarningRupees}", Modifier.weight(1f))
+            CompactStat("Total Ride / Earning", "${rider.totalRides} • ₹${rider.earnings}", Modifier.weight(1f))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(onClick = onOpenAccessibility, modifier = Modifier.weight(1f).height(30.dp), contentPadding = PaddingValues(2.dp)) { Text("Accessibility", color = Color.White, fontSize = 10.sp, maxLines = 1) }
@@ -1545,7 +1608,17 @@ private fun SubscriptionQrScreen(upiId: String, qrBitmap: Bitmap?, qrLabel: Stri
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onBack) { Text("Live Chat Proof", color = GoldSoft, fontSize = 11.sp) }
-                Button(onClick = onCloseApp, colors = ButtonDefaults.buttonColors(containerColor = RedBtn)) { Text("CLOSE APP", fontSize = 11.sp) }
+            }
+            if (isExpired) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Brush.verticalGradient(listOf(Color(0xFF991B1B), Color(0xFF450A0A)))).border(2.dp, GoldAccent, RoundedCornerShape(12.dp)).padding(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text("महत्वपूर्ण सूचना", color = GoldSoft, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Text("अपना पसंदीदा Subscription Plan चुनकर Recharge ज़रूर करें।", color = Color.White, fontSize = 12.sp)
+                    Text("बिना Active Plan के आप Captain Smart Pro की सुविधाओं का पूरा लाभ नहीं उठा पाएंगे।", color = GoldSoft, fontSize = 11.sp)
+                }
             }
         }
         item {
@@ -1659,9 +1732,15 @@ private fun ReferEarnScreen(
                 CompactStat("STEP 2", "New Join", Modifier.weight(1f))
                 CompactStat("STEP 3", "Bonus", Modifier.weight(1f))
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
-                listOf("Bike", "Scooty", "EV Scooty", "Auto", "Cab").forEach { vLabel ->
-                    CompactPill(vLabel, true, Modifier.weight(1f)) {}
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    Box(modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(Brush.verticalGradient(listOf(Color(0xFF1D4ED8), NavyField))).border(1.dp, GoldAccent, RoundedCornerShape(10.dp)).padding(vertical = 8.dp), contentAlignment = Alignment.Center) { Text("Bike", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                    Box(modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(Brush.verticalGradient(listOf(Color(0xFF1D4ED8), NavyField))).border(1.dp, GoldAccent, RoundedCornerShape(10.dp)).padding(vertical = 8.dp), contentAlignment = Alignment.Center) { Text("Scooty", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                    Box(modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(Brush.verticalGradient(listOf(Color(0xFF15803D), NavyField))).border(1.dp, GoldAccent, RoundedCornerShape(10.dp)).padding(vertical = 8.dp), contentAlignment = Alignment.Center) { Text("EV Scooty", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    Box(modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(Brush.verticalGradient(listOf(Color(0xFFB45309), NavyField))).border(1.dp, GoldAccent, RoundedCornerShape(10.dp)).padding(vertical = 8.dp), contentAlignment = Alignment.Center) { Text("Auto", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                    Box(modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(Brush.verticalGradient(listOf(Color(0xFF1D4ED8), NavyField))).border(1.dp, GoldAccent, RoundedCornerShape(10.dp)).padding(vertical = 8.dp), contentAlignment = Alignment.Center) { Text("Cab", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp) }
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1687,11 +1766,9 @@ private fun AdminDashboardScreen(
     allTodayEarning: Int,
     qrLabel: String,
     qrBitmap: Bitmap?,
+    groupInviteCallActive: Boolean,
+    onToggleGroupInviteCall: () -> Unit,
     onUploadQr: () -> Unit,
-    newRiderDays: String,
-    oldRiderDays: String,
-    onNewRiderDaysChange: (String) -> Unit,
-    onOldRiderDaysChange: (String) -> Unit,
     noticeInput: String,
     onNoticeInputChange: (String) -> Unit,
     onPublishNotice: () -> Unit,
@@ -1713,41 +1790,16 @@ private fun AdminDashboardScreen(
             CompactStat("Today Earning", "₹$todayEarning", Modifier.weight(1f))
             CompactStat("All Today Earning", "₹$allTodayEarning", Modifier.weight(1f))
         }
-        Column(
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(NavyPanel).border(1.dp, BorderGold, RoundedCornerShape(10.dp)).padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text("Referral Plans (New / Old Rider)", color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedTextField(
-                    value = newRiderDays, onValueChange = onNewRiderDaysChange, modifier = Modifier.weight(1f), singleLine = true,
-                    textStyle = TextStyle(color = Color.White, fontSize = 12.sp), colors = whiteFieldColors(),
-                    label = { Text("New Rider Days", fontSize = 10.sp) }
-                )
-                OutlinedTextField(
-                    value = oldRiderDays, onValueChange = onOldRiderDaysChange, modifier = Modifier.weight(1f), singleLine = true,
-                    textStyle = TextStyle(color = Color.White, fontSize = 12.sp), colors = whiteFieldColors(),
-                    label = { Text("Old Rider Days", fontSize = 10.sp) }
-                )
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+            Button(
+                onClick = onToggleGroupInviteCall,
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.buttonColors(containerColor = if (groupInviteCallActive) GreenBtn else NavyField, contentColor = Color.White)
+            ) {
+                Text(if (groupInviteCallActive) "Group Call: INVITING" else "Invite Group Audio Call", fontSize = 10.sp, fontWeight = FontWeight.Bold)
             }
-            if (qrBitmap != null) {
-                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Image(
-                        bitmap = qrBitmap.asImageBitmap(),
-                        contentDescription = "Admin Uploaded QR",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.size(130.dp).clip(RoundedCornerShape(8.dp)).background(Color.White).padding(4.dp)
-                    )
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("QR: $qrLabel", color = GoldSoft, fontSize = 10.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Button(onClick = onUploadQr, colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = NavyBg)) {
-                    Text("UPLOAD QR", fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                }
-                OutlinedButton(onClick = onOpenUpiQr) {
-                    Text("EDIT UPI", color = Color.White, fontSize = 10.sp)
-                }
+            Button(onClick = onUploadQr, colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = NavyBg)) {
+                Text("UPLOAD QR", fontSize = 10.sp, fontWeight = FontWeight.Bold)
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
