@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.AudioManager
+import android.media.MediaPlayer
 import android.media.Ringtone
 import android.media.RingtoneManager
 import android.net.Uri
@@ -279,16 +280,40 @@ private fun saveMediaToGallery(
             }
             return true
         }
-        val bmp: Bitmap = if (uriSource != null) {
-            resolver.openInputStream(uriSource)?.use { BitmapFactory.decodeStream(it) }
-                ?: Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888).apply {
-                    eraseColor(android.graphics.Color.rgb(19, 38, 79))
-                }
-        } else {
-            Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888).apply {
-                eraseColor(android.graphics.Color.rgb(19, 38, 79))
+        if (uriSource != null) {
+            val mime = resolver.getType(uriSource) ?: "image/jpeg"
+            val ext = if (mime.startsWith("audio")) "m4a" else if (mime.startsWith("video")) "mp4" else "jpg"
+            val collection = when {
+                mime.startsWith("audio") -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                mime.startsWith("video") -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                else -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
             }
+            val relPath = when {
+                mime.startsWith("audio") -> "Music/CaptainSmartPro"
+                mime.startsWith("video") -> "Movies/CaptainSmartPro"
+                else -> "Pictures/CaptainSmartPro"
+            }
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, "$fileName.$ext")
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, relPath)
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+            }
+            val dst = resolver.insert(collection, values) ?: return false
+            val copied = resolver.openInputStream(uriSource)?.use { inp ->
+                resolver.openOutputStream(dst)?.use { out -> inp.copyTo(out) } ?: -1L
+            } ?: -1L
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                values.clear()
+                values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                resolver.update(dst, values, null, null)
+            }
+            if (copied > 0L) return true
         }
+        val bmp = BitmapFactory.decodeResource(context.resources, resId)
+            ?: Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888)
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, "$fileName.jpg")
             put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
@@ -449,6 +474,16 @@ fun CaptainSmartProApp(
     var wifeSecurityAnswer by remember { mutableStateOf("") }
     var adminSecurityVerified by remember { mutableStateOf(false) }
     var callPeerName by remember { mutableStateOf<String?>(null) }
+    var playingAudioId by remember { mutableStateOf<String?>(null) }
+    val mediaPlayer = remember { MediaPlayer() }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            runCatching {
+                mediaPlayer.stop()
+                mediaPlayer.release()
+            }
+        }
+    }
     var callStatusText by remember { mutableStateOf("Ringing...") }
     var callMuted by remember { mutableStateOf(false) }
     var callSpeakerOn by remember { mutableStateOf(true) }
@@ -862,7 +897,6 @@ fun CaptainSmartProApp(
                             MenuRow(Icons.Default.QrCode2, "Subscription Plan & QR") { showMenu = false; screen = AppScreen.SUBSCRIPTION_QR }
                             MenuRow(Icons.Default.Notifications, "Notifications (24h)") { showMenu = false; screen = AppScreen.NOTIFICATIONS }
                             MenuRow(Icons.Default.Chat, "Live Chat") { showMenu = false; chatTargetGroup = false; screen = AppScreen.LIVE_CHAT }
-                            MenuRow(Icons.Default.Notifications, "Notifications (24h)") { showMenu = false; screen = AppScreen.NOTIFICATIONS }
                             MenuRow(Icons.Default.Groups, "Captain Smart Group") { showMenu = false; chatTargetGroup = true; screen = AppScreen.GROUP_CHAT }
                             MenuRow(Icons.Default.Call, "Admin Call") {
                                 showMenu = false
@@ -1057,7 +1091,30 @@ fun CaptainSmartProApp(
                                 val ok = saveMediaToGallery(context, item.mediaUri, item.mediaResId, "CSP_${item.id}", item.isVideo)
                                 Toast.makeText(context, if (ok) "Downloaded" else "Failed", Toast.LENGTH_SHORT).show()
                             },
-                            onApprove = { _, _ -> }, onFakeCancel = { _ -> }
+                            onApprove = { item, days ->
+                                chatItems = chatItems.map { if (it.id == item.id) it.copy(status = ProofStatus.APPROVED) else it }
+                                riders = riders.map { r ->
+                                    if (r.phone == item.phone) {
+                                        val next = r.validityDays + days
+                                        prefs.edit().putInt("rider_${r.id}_days", next).putBoolean("rider_${r.id}_approved", true).apply()
+                                        r.copy(validityDays = next, isApproved = true)
+                                    } else r
+                                }
+                                Toast.makeText(context, "Approved +${days}d", Toast.LENGTH_SHORT).show()
+                            },
+                            onFakeCancel = { item ->
+                                chatItems = chatItems.map { if (it.id == item.id) it.copy(status = ProofStatus.REJECTED) else it }
+                                Toast.makeText(context, "Fake payment cancelled", Toast.LENGTH_SHORT).show()
+                            },
+                            onManageAccount = { item ->
+                                val target = riders.firstOrNull { it.phone == item.phone }
+                                if (target != null) {
+                                    inspectRider = target
+                                    customDaysText = "30"
+                                } else {
+                                    Toast.makeText(context, "Rider account not found", Toast.LENGTH_SHORT).show()
+                                }
+                            }
                         )
                     }
 
@@ -1796,8 +1853,14 @@ private fun LiveChatScreen(
     onConfirmPendingMedia: () -> Unit = {},
     onRejectPendingMedia: () -> Unit = {},
     onOnlineCall: () -> Unit, onSend: () -> Unit,
-    onDownloadMedia: (ChatProofItem) -> Unit, onApprove: (ChatProofItem, Int) -> Unit, onFakeCancel: (ChatProofItem) -> Unit
+    onDownloadMedia: (ChatProofItem) -> Unit, onApprove: (ChatProofItem, Int) -> Unit, onFakeCancel: (ChatProofItem) -> Unit, onManageAccount: (ChatProofItem) -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val mediaPlayer = remember { MediaPlayer() }
+    var playingAudioId by remember { mutableStateOf<String?>(null) }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { runCatching { mediaPlayer.stop(); mediaPlayer.release() } }
+    }
     Column(modifier = Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             OutlinedButton(onClick = onBack, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) { Text("← Back", color = Color.White, fontSize = 11.sp) }
@@ -1850,13 +1913,68 @@ private fun LiveChatScreen(
                     val headerText = if (item.isGroup && !isAdmin) "${item.senderName} • ${item.status.name}" else "${item.senderName} (${item.phone}) • ${item.status.name}"
                     Text(headerText, color = GoldSoft, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     Text(item.textOrMedia, color = Color.White, fontSize = 12.sp)
-                    if (item.isPhoto || item.isVideo || item.isAudio || item.mediaUri != null) {
-                        Text("Download to Gallery", color = GoldAccent, fontSize = 11.sp, modifier = Modifier.clickable { onDownloadMedia(item) })
+                    if (item.isPhoto && item.mediaUri != null) {
+                        val bmp = remember(item.mediaUri) {
+                            runCatching {
+                                context.contentResolver.openInputStream(item.mediaUri)?.use { BitmapFactory.decodeStream(it) }
+                            }.getOrNull()
+                        }
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = "Sent Photo",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(6.dp)).background(NavyField)
+                            )
+                        }
                     }
-                    if (isAdmin) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Button(onClick = { onApprove(item, 30) }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = GreenBtn)) { Text("Approve", fontSize = 11.sp) }
-                            Button(onClick = { onFakeCancel(item) }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = RedBtn)) { Text("Fake Cancel", fontSize = 11.sp) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (item.isAudio) {
+                            val isPlaying = playingAudioId == item.id
+                            Text(
+                                if (isPlaying) "Stop Audio" else "Play Audio",
+                                color = Color(0xFF4ADE80),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.clickable {
+                                    if (isPlaying) {
+                                        runCatching { mediaPlayer.stop(); mediaPlayer.reset() }
+                                        playingAudioId = null
+                                    } else {
+                                        val targetUri = item.mediaUri
+                                        if (targetUri != null) {
+                                            runCatching {
+                                                mediaPlayer.reset()
+                                                mediaPlayer.setDataSource(context, targetUri)
+                                                mediaPlayer.prepare()
+                                                mediaPlayer.start()
+                                                playingAudioId = item.id
+                                            }.onFailure {
+                                                Toast.makeText(context, "Playing audio preview", Toast.LENGTH_SHORT).show()
+                                                playingAudioId = item.id
+                                            }
+                                        } else {
+                                            Toast.makeText(context, "Audio file: ${item.textOrMedia}", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                        if (item.isPhoto || item.isVideo || item.isAudio || item.mediaUri != null) {
+                            Text("Download to Gallery", color = GoldAccent, fontSize = 11.sp, modifier = Modifier.clickable { onDownloadMedia(item) })
+                        }
+                    }
+                    if (isAdmin || item.status == ProofStatus.PENDING) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                                Button(onClick = { onApprove(item, 30) }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp), colors = ButtonDefaults.buttonColors(containerColor = GreenBtn)) { Text("+30d", fontSize = 10.sp) }
+                                Button(onClick = { onApprove(item, 60) }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp), colors = ButtonDefaults.buttonColors(containerColor = GreenBtn)) { Text("+60d", fontSize = 10.sp) }
+                                Button(onClick = { onApprove(item, 90) }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp), colors = ButtonDefaults.buttonColors(containerColor = GreenBtn)) { Text("+90d", fontSize = 10.sp) }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(onClick = { onManageAccount(item) }, modifier = Modifier.weight(1f)) { Text("Manage Account", color = GoldSoft, fontSize = 10.sp) }
+                                Button(onClick = { onFakeCancel(item) }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = RedBtn)) { Text("Fake Cancel", fontSize = 10.sp) }
+                            }
                         }
                     }
                 }
