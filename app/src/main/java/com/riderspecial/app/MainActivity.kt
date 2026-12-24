@@ -221,6 +221,11 @@ private fun localeForLanguage(lang: String): Locale = when (lang) {
     else -> Locale("en", "IN")
 }
 
+@Suppress("DEPRECATION")
+private fun setSpeakerphoneCompat(audioManager: AudioManager?, enabled: Boolean) {
+    audioManager?.isSpeakerphoneOn = enabled
+}
+
 private fun adjustDaysClamped(current: Int, delta: Int): Int = (current + delta).coerceAtLeast(0)
 
 private fun saveMediaToGallery(
@@ -448,8 +453,7 @@ fun CaptainSmartProApp(
         runCatching {
             audioManager?.mode = AudioManager.MODE_IN_COMMUNICATION
             audioManager?.isMicrophoneMute = false
-            @Suppress("DEPRECATION")
-            audioManager?.isSpeakerphoneOn = true
+            setSpeakerphoneCompat(audioManager, true)
             val intent = Intent(context, CallForegroundService::class.java).apply {
                 action = CallSessionBridge.ACTION_START_CALL
                 putExtra(CallSessionBridge.EXTRA_PEER_LABEL, peer)
@@ -466,8 +470,7 @@ fun CaptainSmartProApp(
         onPlayRing(false)
         runCatching {
             audioManager?.isMicrophoneMute = false
-            @Suppress("DEPRECATION")
-            audioManager?.isSpeakerphoneOn = false
+            setSpeakerphoneCompat(audioManager, false)
             audioManager?.mode = AudioManager.MODE_NORMAL
             val intent = Intent(context, CallForegroundService::class.java).apply {
                 action = CallSessionBridge.ACTION_STOP_CALL
@@ -750,7 +753,7 @@ fun CaptainSmartProApp(
                         Button(
                             onClick = {
                                 callSpeakerOn = !callSpeakerOn
-                                runCatching { @Suppress("DEPRECATION") audioManager?.isSpeakerphoneOn = callSpeakerOn }
+                                runCatching { setSpeakerphoneCompat(audioManager, callSpeakerOn) }
                             },
                             modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.buttonColors(containerColor = if (callSpeakerOn) GreenBtn else NavyField, contentColor = Color.White)
