@@ -12,6 +12,9 @@ import android.media.Ringtone
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
+import android.content.SharedPreferences
+import androidx.compose.foundation.Image
+import androidx.compose.ui.layout.ContentScale
 import android.os.Bundle
 import android.provider.MediaStore
 import android.provider.Settings
@@ -367,7 +370,20 @@ fun CaptainSmartProApp(
     val ui = remember(selectedLanguage) { stringsForLanguage(selectedLanguage) }
     val activeLocale = remember(selectedLanguage) { localeForLanguage(selectedLanguage) }
 
-    var adminOnline by remember { mutableStateOf(true) }
+    val prefs: SharedPreferences = remember {
+        context.getSharedPreferences("captain_smart_pro_prefs", Context.MODE_PRIVATE)
+    }
+    var adminOnline by remember { mutableStateOf(prefs.getBoolean("admin_online", true)) }
+    var wrongPassAttempts by remember { mutableStateOf(prefs.getInt("wrong_pass_attempts", 0)) }
+    var lockoutUntilMillis by remember { mutableStateOf(prefs.getLong("lockout_until_millis", 0L)) }
+    var knownAdminDeviceId by remember { mutableStateOf(prefs.getString("known_admin_device_id", null)) }
+    val currentDeviceId = remember {
+        Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID) ?: "device_default"
+    }
+    val isNewAdminDevice = knownAdminDeviceId != null && knownAdminDeviceId != currentDeviceId
+    var passwordVerifiedThisSession by remember { mutableStateOf(false) }
+    var callMinimized by remember { mutableStateOf(false) }
+    var adminQrBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var adminQrUri by remember { mutableStateOf<Uri?>(null) }
     var adminQrLabel by remember { mutableStateOf("Default UPI QR") }
     var newRiderPlanDays by remember { mutableStateOf("7") }
@@ -455,7 +471,13 @@ fun CaptainSmartProApp(
         if (uri != null) {
             adminQrUri = uri
             adminQrLabel = uri.lastPathSegment ?: "uploaded_qr.png"
-            Toast.makeText(context, "QR Uploaded: $adminQrLabel", Toast.LENGTH_SHORT).show()
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    adminQrBitmap = BitmapFactory.decodeStream(stream)
+                }
+            }
+            prefs.edit().putString("admin_qr_uri", uri.toString()).apply()
+            Toast.makeText(context, "QR Uploaded & Active: $adminQrLabel", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -605,8 +627,32 @@ fun CaptainSmartProApp(
 
     val isAdminScreen = screen == AppScreen.ADMIN_LOCK || screen == AppScreen.ADMIN_DASHBOARD || screen == AppScreen.ADMIN_RIDERS
 
-    LaunchedEffect(riderUnlocked, screen) {
-        if (!riderUnlocked && screen == AppScreen.RIDER_HOME) {
+    LaunchedEffect(Unit) {
+        val savedQr = prefs.getString("admin_qr_uri", null)
+        if (savedQr != null) {
+            val uri = Uri.parse(savedQr)
+            adminQrUri = uri
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.use { s ->
+                    adminQrBitmap = BitmapFactory.decodeStream(s)
+                }
+            }
+        }
+        val savedDays = prefs.getInt("rider_1_days", -1)
+        val savedApproved = prefs.getBoolean("rider_1_approved", false)
+        if (savedDays >= 0) {
+            riders = riders.map { r ->
+                if (r.id == "1") r.copy(validityDays = savedDays, isApproved = savedApproved) else r
+            }
+        }
+    }
+
+    LaunchedEffect(adminOnline) {
+        prefs.edit().putBoolean("admin_online", adminOnline).apply()
+    }
+
+    LaunchedEffect(riderUnlocked, screen, callPeerName) {
+        if (!riderUnlocked && screen == AppScreen.RIDER_HOME && callPeerName == null) {
             screen = AppScreen.SUBSCRIPTION_QR
             onSpeak(ui.ttsExpired, activeLocale)
         }
@@ -751,7 +797,11 @@ fun CaptainSmartProApp(
                     )
 
                     AppScreen.SUBSCRIPTION_QR -> SubscriptionQrScreen(
-                        upiId = upiId, price1M = price1M, disc1M = disc1M, price2M = price2M, disc2M = disc2M, price3M = price3M, disc3M = disc3M,
+                        upiId = upiId,
+                        qrBitmap = adminQrBitmap,
+                        qrLabel = adminQrLabel,
+                        isExpired = !riderUnlocked,
+                        price1M = price1M, disc1M = disc1M, price2M = price2M, disc2M = disc2M, price3M = price3M, disc3M = disc3M,
                         onBack = { chatTargetGroup = false; screen = AppScreen.LIVE_CHAT },
                         onCloseApp = { (context as? ComponentActivity)?.finish() },
                         onPayUpi = { planLabel ->
@@ -804,13 +854,28 @@ fun CaptainSmartProApp(
                         )
                     }
 
-                    AppScreen.REFER_EARN -> ReferEarnScreen(currentRider.phone, referralBonusDays, currentRider.referralCount, { screen = AppScreen.RIDER_HOME }) {
-                        val share = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, "Captain Smart Pro Code: ${currentRider.phone} (+$referralBonusDays days)")
+                    AppScreen.REFER_EARN -> ReferEarnScreen(
+                        code = currentRider.phone,
+                        bonusDays = referralBonusDays,
+                        newRiderDays = newRiderPlanDays,
+                        oldRiderDays = oldRiderPlanDays,
+                        referralCount = currentRider.referralCount,
+                        onBack = { screen = AppScreen.RIDER_HOME },
+                        onCopyCode = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                            cm?.setPrimaryClip(android.content.ClipData.newPlainText("ReferralCode", currentRider.phone))
+                            Toast.makeText(context, "Code copied: ${currentRider.phone}", Toast.LENGTH_SHORT).show()
+                        },
+                        onShareWhatsApp = {
+                            val msg = "Captain Smart Pro Referral Code: ${currentRider.phone} (+$referralBonusDays days bonus)"
+                            val waIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/?text=${Uri.encode(msg)}")).apply {
+                                setPackage("com.whatsapp")
+                            }
+                            runCatching { context.startActivity(waIntent) }.recoverCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/?text=${Uri.encode(msg)}")))
+                            }
                         }
-                        runCatching { context.startActivity(Intent.createChooser(share, "Share")) }
-                    }
+                    )
 
                     AppScreen.HISTORY_12H -> Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
                         OutlinedButton(onClick = { screen = AppScreen.RIDER_HOME }) { Text("← Back", color = Color.White, fontSize = 12.sp) }
@@ -819,10 +884,17 @@ fun CaptainSmartProApp(
                     }
 
                     AppScreen.ADMIN_LOCK -> Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        val now = System.currentTimeMillis()
+                        val suspended = lockoutUntilMillis > now
                         Text("Admin Login", color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                        if (suspended) {
+                            val minsLeft = ((lockoutUntilMillis - now) / 60000L).coerceAtLeast(1L)
+                            Text("ID Suspended for 1 hour due to >3 wrong passwords ($minsLeft min left).", color = Color(0xFFFCA5A5), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
                         OutlinedTextField(
                             value = adminPasswordInput,
                             onValueChange = { adminPasswordInput = it },
+                            enabled = !suspended,
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                             visualTransformation = PasswordVisualTransformation(),
@@ -830,8 +902,8 @@ fun CaptainSmartProApp(
                             colors = whiteFieldColors(),
                             placeholder = { Text("Hidden Password", color = Color(0xFF94A3B8), fontSize = 12.sp) }
                         )
-                        if (!adminSecurityVerified) {
-                            Text("What is your wife name?", color = GoldSoft, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        if (passwordVerifiedThisSession && isNewAdminDevice && !adminSecurityVerified) {
+                            Text("New device detected — What is your wife name?", color = GoldSoft, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                             OutlinedTextField(
                                 value = wifeSecurityAnswer,
                                 onValueChange = { wifeSecurityAnswer = it },
@@ -843,13 +915,44 @@ fun CaptainSmartProApp(
                             )
                         }
                         Button(
+                            enabled = !suspended,
                             onClick = {
-                                val answerOk = adminSecurityVerified || wifeSecurityAnswer.trim().equals("Bobita Gowala Keot", ignoreCase = true)
-                                if (adminPasswordInput.isNotBlank() && answerOk) {
-                                    adminSecurityVerified = true
-                                    screen = AppScreen.ADMIN_DASHBOARD
+                                if (!passwordVerifiedThisSession) {
+                                    val validPass = adminPasswordInput == "admin123" || adminPasswordInput == "Captain@2026"
+                                    if (validPass) {
+                                        wrongPassAttempts = 0
+                                        prefs.edit().putInt("wrong_pass_attempts", 0).putLong("lockout_until_millis", 0L).apply()
+                                        passwordVerifiedThisSession = true
+                                        if (!isNewAdminDevice) {
+                                            knownAdminDeviceId = currentDeviceId
+                                            prefs.edit().putString("known_admin_device_id", currentDeviceId).apply()
+                                            screen = AppScreen.ADMIN_DASHBOARD
+                                        } else {
+                                            Toast.makeText(context, "New device: answer wife name", Toast.LENGTH_SHORT).show()
+                                        }
+                                    } else {
+                                        wrongPassAttempts += 1
+                                        if (wrongPassAttempts > 3) {
+                                            val until = System.currentTimeMillis() + TimeUnit.HOURS.toMillis(1L)
+                                            lockoutUntilMillis = until
+                                            wrongPassAttempts = 0
+                                            prefs.edit().putInt("wrong_pass_attempts", 0).putLong("lockout_until_millis", until).apply()
+                                            Toast.makeText(context, "3+ wrong attempts: ID suspended for 1 hour", Toast.LENGTH_LONG).show()
+                                        } else {
+                                            prefs.edit().putInt("wrong_pass_attempts", wrongPassAttempts).apply()
+                                            Toast.makeText(context, "Wrong password ($wrongPassAttempts/3)", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
                                 } else {
-                                    Toast.makeText(context, "Check password & answer: What is your wife name?", Toast.LENGTH_SHORT).show()
+                                    val answerOk = adminSecurityVerified || wifeSecurityAnswer.trim().equals("Bobita Gowala Keot", ignoreCase = true)
+                                    if (answerOk) {
+                                        adminSecurityVerified = true
+                                        knownAdminDeviceId = currentDeviceId
+                                        prefs.edit().putString("known_admin_device_id", currentDeviceId).apply()
+                                        screen = AppScreen.ADMIN_DASHBOARD
+                                    } else {
+                                        Toast.makeText(context, "Wrong answer for: What is your wife name?", Toast.LENGTH_SHORT).show()
+                                    }
                                 }
                             },
                             modifier = Modifier.fillMaxWidth(),
@@ -891,7 +994,22 @@ fun CaptainSmartProApp(
         }
 
         callPeerName?.let { peer ->
-            Dialog(onDismissRequest = { endAudioCall(declined = true) }) {
+            if (callMinimized) {
+                Surface(
+                    color = GreenBtn,
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 10.dp)
+                        .clickable { callMinimized = false }
+                ) {
+                    Row(modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Default.Call, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        Text("Live Call: $peer • Tap to open", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            } else {
+            Dialog(onDismissRequest = { callMinimized = true }) {
                 Column(
                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(NavyPanel).border(2.dp, GoldAccent, RoundedCornerShape(18.dp)).padding(18.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -918,9 +1036,13 @@ fun CaptainSmartProApp(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                         Button(onClick = { onPlayRing(false); callStatusText = "Connected (Live Audio)" }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = GreenBtn)) { Text("Answer", fontWeight = FontWeight.Bold) }
-                        Button(onClick = { endAudioCall(declined = true) }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = RedBtn)) { Text("Decline", fontWeight = FontWeight.Bold) }
+                        Button(onClick = { endAudioCall(declined = false) }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = RedBtn)) { Text("Disconnect Call", fontWeight = FontWeight.Bold) }
+                    }
+                    TextButton(onClick = { callMinimized = true }) {
+                        Text("Background / Use App During Call", color = GoldSoft, fontSize = 11.sp)
                     }
                 }
+            }
             }
         }
 
@@ -983,6 +1105,9 @@ fun CaptainSmartProApp(
                             val add = customDaysText.toIntOrNull() ?: 0
                             val next = if (r.validityDays <= 0 && add == 0) 30 else adjustDaysClamped(r.validityDays, add)
                             riders = riders.map { if (it.id == r.id) it.copy(validityDays = next, isApproved = true, isBlocked = false) else it }
+                            if (r.id == "1") {
+                                prefs.edit().putInt("rider_1_days", next).putBoolean("rider_1_approved", true).apply()
+                            }
                             inspectRider = null
                         }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = GreenBtn)) { Text("Approve", fontSize = 11.sp) }
                         Button(onClick = {
@@ -1259,7 +1384,7 @@ private fun SocialChip(item: SocialLinkItem, modifier: Modifier, onOpen: (String
 }
 
 @Composable
-private fun SubscriptionQrScreen(upiId: String, price1M: String, disc1M: String, price2M: String, disc2M: String, price3M: String, disc3M: String, onBack: () -> Unit, onCloseApp: () -> Unit, onPayUpi: (String) -> Unit, onSendProof: (String) -> Unit) {
+private fun SubscriptionQrScreen(upiId: String, qrBitmap: Bitmap?, qrLabel: String, isExpired: Boolean, price1M: String, disc1M: String, price2M: String, disc2M: String, price3M: String, disc3M: String, onBack: () -> Unit, onCloseApp: () -> Unit, onPayUpi: (String) -> Unit, onSendProof: (String) -> Unit) {
     LazyColumn(modifier = Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1269,9 +1394,25 @@ private fun SubscriptionQrScreen(upiId: String, price1M: String, disc1M: String,
         }
         item {
             Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(NavyPanel).border(1.dp, BorderGold, RoundedCornerShape(12.dp)).padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Recharge Required • Admin Approval Needed", color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text(
+                    if (isExpired) "Plan Expired • Recharge Required to Use App" else "Subscription Plans & QR ($qrLabel)",
+                    color = if (isExpired) Color(0xFFFCA5A5) else GoldAccent,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp
+                )
                 Text("UPI: $upiId", color = Color.White, fontSize = 11.sp)
-                Icon(Icons.Default.QrCode2, contentDescription = null, tint = GoldSoft, modifier = Modifier.size(72.dp))
+                if (qrBitmap != null) {
+                    androidx.compose.ui.graphics.asImageBitmap(qrBitmap).let { img ->
+                        Image(
+                            bitmap = img,
+                            contentDescription = "Uploaded UPI QR",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.size(160.dp).clip(RoundedCornerShape(8.dp)).background(Color.White).padding(4.dp)
+                        )
+                    }
+                } else {
+                    Icon(Icons.Default.QrCode2, contentDescription = null, tint = GoldSoft, modifier = Modifier.size(72.dp))
+                }
             }
         }
         listOf(
@@ -1339,13 +1480,39 @@ private fun LiveChatScreen(
 }
 
 @Composable
-private fun ReferEarnScreen(code: String, bonusDays: String, referralCount: Int, onBack: () -> Unit, onShare: () -> Unit) {
+private fun ReferEarnScreen(
+    code: String,
+    bonusDays: String,
+    newRiderDays: String,
+    oldRiderDays: String,
+    referralCount: Int,
+    onBack: () -> Unit,
+    onCopyCode: () -> Unit,
+    onShareWhatsApp: () -> Unit
+) {
     Column(modifier = Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedButton(onClick = onBack) { Text("← Back", color = Color.White, fontSize = 12.sp) }
-        Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(NavyPanel).border(1.dp, BorderGold, RoundedCornerShape(12.dp)).padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Refer & Earn (+${bonusDays}d)", color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-            Text("ID / Code: $code • Referrals: $referralCount", color = GoldSoft, fontSize = 13.sp)
-            Button(onClick = onShare, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = NavyBg)) { Text("SHARE REFER CODE", fontSize = 12.sp) }
+        Column(
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(NavyPanel).border(1.5.dp, BorderGold, RoundedCornerShape(14.dp)).padding(14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text("REFER & EARN PROGRAM", color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+            Text("3 Easy Steps • Share Code & Get Bonus Days", color = GoldSoft, fontSize = 11.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                CompactStat("STEP 1", "Share Code", Modifier.weight(1f))
+                CompactStat("STEP 2", "New Join", Modifier.weight(1f))
+                CompactStat("STEP 3", "Bonus", Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                CompactStat("Old Rider", "+${oldRiderDays}d", Modifier.weight(1f))
+                CompactStat("New Rider", "+${newRiderDays}d", Modifier.weight(1f))
+            }
+            Text("Referral Code: $code • Referrals: $referralCount • Bonus: +${bonusDays}d", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(onClick = onCopyCode, modifier = Modifier.weight(1f)) { Text("COPY CODE", color = GoldSoft, fontSize = 11.sp) }
+                Button(onClick = onShareWhatsApp, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = GreenBtn)) { Text("WHATSAPP SHARE", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+            }
         }
     }
 }
@@ -1406,6 +1573,9 @@ private fun AdminDashboardScreen(
                 Text("QR: $qrLabel", color = GoldSoft, fontSize = 10.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Button(onClick = onUploadQr, colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = NavyBg)) {
                     Text("UPLOAD QR", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(onClick = onOpenUpiQr) {
+                    Text("EDIT UPI", color = Color.White, fontSize = 10.sp)
                 }
             }
         }
