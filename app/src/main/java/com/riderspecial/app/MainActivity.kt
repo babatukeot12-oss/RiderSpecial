@@ -14,6 +14,7 @@ import android.net.Uri
 import android.os.Build
 import android.content.SharedPreferences
 import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import android.os.Bundle
 import android.provider.MediaStore
@@ -1402,14 +1403,12 @@ private fun SubscriptionQrScreen(upiId: String, qrBitmap: Bitmap?, qrLabel: Stri
                 )
                 Text("UPI: $upiId", color = Color.White, fontSize = 11.sp)
                 if (qrBitmap != null) {
-                    androidx.compose.ui.graphics.asImageBitmap(qrBitmap).let { img ->
-                        Image(
-                            bitmap = img,
-                            contentDescription = "Uploaded UPI QR",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.size(160.dp).clip(RoundedCornerShape(8.dp)).background(Color.White).padding(4.dp)
-                        )
-                    }
+                    Image(
+                        bitmap = qrBitmap.asImageBitmap(),
+                        contentDescription = "Uploaded UPI QR",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.size(160.dp).clip(RoundedCornerShape(8.dp)).background(Color.White).padding(4.dp)
+                    )
                 } else {
                     Icon(Icons.Default.QrCode2, contentDescription = null, tint = GoldSoft, modifier = Modifier.size(72.dp))
                 }
