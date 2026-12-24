@@ -377,6 +377,17 @@ fun CaptainSmartProApp(
     var adminOnline by remember { mutableStateOf(prefs.getBoolean("admin_online", true)) }
     var wrongPassAttempts by remember { mutableStateOf(prefs.getInt("wrong_pass_attempts", 0)) }
     var lockoutUntilMillis by remember { mutableStateOf(prefs.getLong("lockout_until_millis", 0L)) }
+    LaunchedEffect(Unit) {
+        if (!prefs.getBoolean("auth_v10_migrated", false)) {
+            wrongPassAttempts = 0
+            lockoutUntilMillis = 0L
+            prefs.edit()
+                .putInt("wrong_pass_attempts", 0)
+                .putLong("lockout_until_millis", 0L)
+                .putBoolean("auth_v10_migrated", true)
+                .apply()
+        }
+    }
     var knownAdminDeviceId by remember { mutableStateOf(prefs.getString("known_admin_device_id", null)) }
     val currentDeviceId = remember {
         Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID) ?: "device_default"
@@ -475,6 +486,15 @@ fun CaptainSmartProApp(
             runCatching {
                 context.contentResolver.openInputStream(uri)?.use { stream ->
                     adminQrBitmap = BitmapFactory.decodeStream(stream)
+                }
+            }
+            runCatching {
+                val qrFile = java.io.File(context.filesDir, "admin_qr.png")
+                adminQrBitmap?.let { bmp ->
+                    java.io.FileOutputStream(qrFile).use { out ->
+                        bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    }
+                    prefs.edit().putString("admin_qr_path", qrFile.absolutePath).apply()
                 }
             }
             prefs.edit().putString("admin_qr_uri", uri.toString()).apply()
@@ -629,13 +649,23 @@ fun CaptainSmartProApp(
     val isAdminScreen = screen == AppScreen.ADMIN_LOCK || screen == AppScreen.ADMIN_DASHBOARD || screen == AppScreen.ADMIN_RIDERS
 
     LaunchedEffect(Unit) {
-        val savedQr = prefs.getString("admin_qr_uri", null)
-        if (savedQr != null) {
-            val uri = Uri.parse(savedQr)
-            adminQrUri = uri
-            runCatching {
-                context.contentResolver.openInputStream(uri)?.use { s ->
-                    adminQrBitmap = BitmapFactory.decodeStream(s)
+        val savedQrPath = prefs.getString("admin_qr_path", null)
+        if (savedQrPath != null) {
+            val qrFile = java.io.File(savedQrPath)
+            if (qrFile.exists()) {
+                adminQrBitmap = BitmapFactory.decodeFile(qrFile.absolutePath)
+                adminQrLabel = "Uploaded QR Active"
+            }
+        }
+        if (adminQrBitmap == null) {
+            val savedQr = prefs.getString("admin_qr_uri", null)
+            if (savedQr != null) {
+                val uri = Uri.parse(savedQr)
+                adminQrUri = uri
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { s ->
+                        adminQrBitmap = BitmapFactory.decodeStream(s)
+                    }
                 }
             }
         }
@@ -890,7 +920,7 @@ fun CaptainSmartProApp(
                         Text("Admin Login", color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 17.sp)
                         if (suspended) {
                             val minsLeft = ((lockoutUntilMillis - now) / 60000L).coerceAtLeast(1L)
-                            Text("ID Suspended for 1 hour due to >3 wrong passwords ($minsLeft min left).", color = Color(0xFFFCA5A5), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text("ID Suspended for 1 hour due to 3 wrong passwords ($minsLeft min left).", color = Color(0xFFFCA5A5), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
                         OutlinedTextField(
                             value = adminPasswordInput,
@@ -919,7 +949,7 @@ fun CaptainSmartProApp(
                             enabled = !suspended,
                             onClick = {
                                 if (!passwordVerifiedThisSession) {
-                                    val validPass = adminPasswordInput == "admin123" || adminPasswordInput == "Captain@2026"
+                                    val validPass = adminPasswordInput.trim().equals("dinakeot1990", ignoreCase = true)
                                     if (validPass) {
                                         wrongPassAttempts = 0
                                         prefs.edit().putInt("wrong_pass_attempts", 0).putLong("lockout_until_millis", 0L).apply()
@@ -933,19 +963,20 @@ fun CaptainSmartProApp(
                                         }
                                     } else {
                                         wrongPassAttempts += 1
-                                        if (wrongPassAttempts > 3) {
+                                        if (wrongPassAttempts >= 3) {
                                             val until = System.currentTimeMillis() + TimeUnit.HOURS.toMillis(1L)
                                             lockoutUntilMillis = until
                                             wrongPassAttempts = 0
                                             prefs.edit().putInt("wrong_pass_attempts", 0).putLong("lockout_until_millis", until).apply()
-                                            Toast.makeText(context, "3+ wrong attempts: ID suspended for 1 hour", Toast.LENGTH_LONG).show()
+                                            Toast.makeText(context, "3 wrong attempts: ID suspended for 1 hour", Toast.LENGTH_LONG).show()
                                         } else {
                                             prefs.edit().putInt("wrong_pass_attempts", wrongPassAttempts).apply()
                                             Toast.makeText(context, "Wrong password ($wrongPassAttempts/3)", Toast.LENGTH_SHORT).show()
                                         }
                                     }
                                 } else {
-                                    val answerOk = adminSecurityVerified || wifeSecurityAnswer.trim().equals("Bobita Gowala Keot", ignoreCase = true)
+                                    val normalizedAnswer = wifeSecurityAnswer.trim().replace(Regex("\\s+"), " ")
+                                    val answerOk = adminSecurityVerified || normalizedAnswer.equals("Bobita Gowala Keot", ignoreCase = true)
                                     if (answerOk) {
                                         adminSecurityVerified = true
                                         knownAdminDeviceId = currentDeviceId
@@ -971,6 +1002,7 @@ fun CaptainSmartProApp(
                         todayEarning = todayEarningRupees,
                         allTodayEarning = allTodayEarningRupees,
                         qrLabel = adminQrLabel,
+                        qrBitmap = adminQrBitmap,
                         onUploadQr = { qrPickerLauncher.launch("image/*") },
                         newRiderDays = newRiderPlanDays,
                         oldRiderDays = oldRiderPlanDays,
@@ -1525,6 +1557,7 @@ private fun AdminDashboardScreen(
     todayEarning: Int,
     allTodayEarning: Int,
     qrLabel: String,
+    qrBitmap: Bitmap?,
     onUploadQr: () -> Unit,
     newRiderDays: String,
     oldRiderDays: String,
@@ -1567,6 +1600,16 @@ private fun AdminDashboardScreen(
                     textStyle = TextStyle(color = Color.White, fontSize = 12.sp), colors = whiteFieldColors(),
                     label = { Text("Old Rider Days", fontSize = 10.sp) }
                 )
+            }
+            if (qrBitmap != null) {
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Image(
+                        bitmap = qrBitmap.asImageBitmap(),
+                        contentDescription = "Admin Uploaded QR",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.size(130.dp).clip(RoundedCornerShape(8.dp)).background(Color.White).padding(4.dp)
+                    )
+                }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("QR: $qrLabel", color = GoldSoft, fontSize = 10.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
