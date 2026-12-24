@@ -281,9 +281,13 @@ private fun saveMediaToGallery(
         }
         val bmp: Bitmap = if (uriSource != null) {
             resolver.openInputStream(uriSource)?.use { BitmapFactory.decodeStream(it) }
-                ?: BitmapFactory.decodeResource(context.resources, resId)
+                ?: Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888).apply {
+                    eraseColor(android.graphics.Color.rgb(19, 38, 79))
+                }
         } else {
-            BitmapFactory.decodeResource(context.resources, resId)
+            Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(android.graphics.Color.rgb(19, 38, 79))
+            }
         }
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, "$fileName.jpg")
@@ -521,6 +525,13 @@ fun CaptainSmartProApp(
     var attachedIsVideo by remember { mutableStateOf(false) }
     var attachedIsAudio by remember { mutableStateOf(false) }
     var chatTargetGroup by remember { mutableStateOf(false) }
+    var isRecordingAudio by remember { mutableStateOf(false) }
+    var audioRecordSeconds by remember { mutableStateOf(0) }
+    var pendingAudioFile by remember { mutableStateOf<String?>(null) }
+    var pendingMediaPreview by remember { mutableStateOf<String?>(null) }
+    var pendingMediaIsVideo by remember { mutableStateOf(false) }
+    var pendingMediaIsPhoto by remember { mutableStateOf(false) }
+    var pendingMediaUri by remember { mutableStateOf<Uri?>(null) }
 
     val qrPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
@@ -553,12 +564,17 @@ fun CaptainSmartProApp(
 
     val mediaPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
-            attachedUri = uri
             val mime = context.contentResolver.getType(uri) ?: ""
+            val label = uri.lastPathSegment ?: "media"
+            attachedUri = uri
             attachedIsVideo = mime.startsWith("video")
             attachedIsAudio = mime.startsWith("audio")
-            attachedLabel = uri.lastPathSegment ?: "media"
-            Toast.makeText(context, "Attached: $attachedLabel", Toast.LENGTH_SHORT).show()
+            attachedLabel = label
+            pendingMediaUri = uri
+            pendingMediaIsVideo = mime.startsWith("video")
+            pendingMediaIsPhoto = !mime.startsWith("video") && !mime.startsWith("audio")
+            pendingMediaPreview = if (mime.startsWith("video")) "[VIDEO] $label" else if (mime.startsWith("audio")) "[AUDIO] $label" else "[PHOTO] $label"
+            Toast.makeText(context, "Preview ready: $label", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -677,6 +693,15 @@ fun CaptainSmartProApp(
             while (offlineRecordingActive) {
                 kotlinx.coroutines.delay(1000L)
                 offlineRecordingSeconds += 1
+            }
+        }
+    }
+    LaunchedEffect(isRecordingAudio) {
+        if (isRecordingAudio) {
+            audioRecordSeconds = 0
+            while (isRecordingAudio) {
+                kotlinx.coroutines.delay(1000L)
+                audioRecordSeconds += 1
             }
         }
     }
@@ -837,6 +862,7 @@ fun CaptainSmartProApp(
                             MenuRow(Icons.Default.QrCode2, "Subscription Plan & QR") { showMenu = false; screen = AppScreen.SUBSCRIPTION_QR }
                             MenuRow(Icons.Default.Notifications, "Notifications (24h)") { showMenu = false; screen = AppScreen.NOTIFICATIONS }
                             MenuRow(Icons.Default.Chat, "Live Chat") { showMenu = false; chatTargetGroup = false; screen = AppScreen.LIVE_CHAT }
+                            MenuRow(Icons.Default.Notifications, "Notifications (24h)") { showMenu = false; screen = AppScreen.NOTIFICATIONS }
                             MenuRow(Icons.Default.Groups, "Captain Smart Group") { showMenu = false; chatTargetGroup = true; screen = AppScreen.GROUP_CHAT }
                             MenuRow(Icons.Default.Call, "Admin Call") {
                                 showMenu = false
@@ -950,10 +976,54 @@ fun CaptainSmartProApp(
                             autoDeleteNote = if (isGroup) "24h auto-delete • Numbers hidden" else "12h auto-delete • Waiting Admin Approval",
                             items = activeChatItems.filter { it.isGroup == isGroup },
                             isAdmin = false, draft = draftChat, attachedLabel = attachedLabel,
+                            isRecordingAudio = isRecordingAudio,
+                            audioRecordSeconds = audioRecordSeconds,
+                            pendingAudioFile = pendingAudioFile,
+                            pendingMediaPreview = pendingMediaPreview,
+                            showGroupInviteBadge = isGroup && groupInviteCallActive,
+                            onInviteGroupCall = {
+                                if (groupInviteCallActive) {
+                                    startAudioCall("Captain Smart Pro Group", isAdminSide = true, offlineMode = false)
+                                } else {
+                                    Toast.makeText(context, "Waiting for Admin group call invite", Toast.LENGTH_SHORT).show()
+                                }
+                            },
                             onDraftChange = { draftChat = it }, onBack = { screen = if (riderUnlocked) AppScreen.RIDER_HOME else AppScreen.SUBSCRIPTION_QR },
                             onPickMedia = { mediaPickerLauncher.launch("*/*") },
                             onAudioRec = {
-                                chatItems = chatItems + ChatProofItem("a_${System.currentTimeMillis()}", currentRider.name, currentRider.phone, if (isGroup) "GROUP" else "Voice Note", "[AUDIO] rec_${System.currentTimeMillis()}.m4a", isAudio = true, isGroup = isGroup, createdAtMillis = System.currentTimeMillis())
+                                if (!isRecordingAudio) {
+                                    isRecordingAudio = true
+                                    pendingAudioFile = null
+                                } else {
+                                    isRecordingAudio = false
+                                    pendingAudioFile = "rec_${audioRecordSeconds}s.m4a"
+                                }
+                            },
+                            onConfirmPendingMedia = {
+                                val now = System.currentTimeMillis()
+                                val audioName = pendingAudioFile
+                                val mediaName = pendingMediaPreview
+                                if (audioName != null) {
+                                    val label = "[AUDIO] $audioName"
+                                    chatItems = chatItems + ChatProofItem("a_$now", currentRider.name, currentRider.phone, if (isGroup) "GROUP" else "Voice Note", label, isAudio = true, isGroup = isGroup, createdAtMillis = now)
+                                    notifications = listOf(NotificationItem("na_$now", "Audio from ${currentRider.name}", label, false, now)) + notifications
+                                    pendingAudioFile = null
+                                    Toast.makeText(context, "Audio sent", Toast.LENGTH_SHORT).show()
+                                } else if (mediaName != null) {
+                                    chatItems = chatItems + ChatProofItem("m_$now", currentRider.name, currentRider.phone, if (isGroup) "GROUP" else "1 Month Plan (₹$price1M)", mediaName, mediaUri = pendingMediaUri, isVideo = pendingMediaIsVideo, isPhoto = pendingMediaIsPhoto, isGroup = isGroup, createdAtMillis = now)
+                                    notifications = listOf(NotificationItem("nm_$now", "Media from ${currentRider.name}", mediaName, false, now)) + notifications
+                                    pendingMediaPreview = null; pendingMediaUri = null; attachedUri = null; attachedLabel = null
+                                    Toast.makeText(context, "Media sent", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            onRejectPendingMedia = {
+                                isRecordingAudio = false
+                                pendingAudioFile = null
+                                pendingMediaPreview = null
+                                pendingMediaUri = null
+                                attachedUri = null
+                                attachedLabel = null
+                                Toast.makeText(context, "Cancelled", Toast.LENGTH_SHORT).show()
                             },
                             onOnlineCall = { startAudioCall("Admin", isAdminSide = true, offlineMode = false) },
                             onSend = {
@@ -1714,8 +1784,18 @@ private fun SubscriptionQrScreen(upiId: String, qrBitmap: Bitmap?, qrLabel: Stri
 @Composable
 private fun LiveChatScreen(
     title: String, autoDeleteNote: String, items: List<ChatProofItem>, isAdmin: Boolean,
-    draft: String, attachedLabel: String?, onDraftChange: (String) -> Unit, onBack: () -> Unit,
-    onPickMedia: () -> Unit, onAudioRec: () -> Unit, onOnlineCall: () -> Unit, onSend: () -> Unit,
+    draft: String, attachedLabel: String?,
+    isRecordingAudio: Boolean = false,
+    audioRecordSeconds: Int = 0,
+    pendingAudioFile: String? = null,
+    pendingMediaPreview: String? = null,
+    showGroupInviteBadge: Boolean = false,
+    onInviteGroupCall: () -> Unit = {},
+    onDraftChange: (String) -> Unit, onBack: () -> Unit,
+    onPickMedia: () -> Unit, onAudioRec: () -> Unit,
+    onConfirmPendingMedia: () -> Unit = {},
+    onRejectPendingMedia: () -> Unit = {},
+    onOnlineCall: () -> Unit, onSend: () -> Unit,
     onDownloadMedia: (ChatProofItem) -> Unit, onApprove: (ChatProofItem, Int) -> Unit, onFakeCancel: (ChatProofItem) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1735,7 +1815,34 @@ private fun LiveChatScreen(
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             OutlinedButton(onClick = onPickMedia, modifier = Modifier.weight(1f)) { Text("Photo / Video / File", color = Color.White, fontSize = 11.sp) }
-            OutlinedButton(onClick = onAudioRec, modifier = Modifier.weight(1f)) { Text("Audio Rec", color = Color.White, fontSize = 11.sp) }
+            Button(
+                onClick = onAudioRec,
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.buttonColors(containerColor = if (isRecordingAudio) RedBtn else NavyPanel, contentColor = Color.White)
+            ) {
+                Text(if (isRecordingAudio) "Stop (${audioRecordSeconds}s)" else "Audio Rec", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        if (showGroupInviteBadge) {
+            Button(
+                onClick = onInviteGroupCall,
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = GreenBtn, contentColor = Color.White)
+            ) {
+                Text("Invite Audio Call Active • Tap to Join / Leave", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        val previewLabel = pendingAudioFile?.let { "Audio Ready: $it" } ?: pendingMediaPreview
+        if (previewLabel != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(NavyPanel).border(1.dp, GoldAccent, RoundedCornerShape(8.dp)).padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(previewLabel, color = GoldSoft, fontSize = 11.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Button(onClick = onConfirmPendingMedia, colors = ButtonDefaults.buttonColors(containerColor = GreenBtn), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) { Text("Send", fontSize = 11.sp) }
+                Button(onClick = onRejectPendingMedia, colors = ButtonDefaults.buttonColors(containerColor = RedBtn), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) { Text("Reject", fontSize = 11.sp) }
+            }
         }
         LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items(items, key = { it.id }) { item ->
