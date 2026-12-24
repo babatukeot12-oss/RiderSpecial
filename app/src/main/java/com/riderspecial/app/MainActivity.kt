@@ -869,6 +869,7 @@ fun CaptainSmartProApp(
                 when (screen) {
                     AppScreen.RIDER_HOME -> RiderHomeCompactScreen(
                         ui = ui, rider = currentRider, unlocked = riderUnlocked,
+                        todayEarningRupees = todayEarningRupees,
                         pickupMax = pickupMax, dropMax = dropMax, minFareTip = minFareTip,
                         pickupCapEnabled = pickupCapEnabled, dropCapEnabled = dropCapEnabled, minFareEnabled = minFareEnabled,
                         onlyRapido = onlyRapido, playSoundTts = playSoundTts,
@@ -1485,6 +1486,7 @@ private fun MenuRow(icon: ImageVector, label: String, onClick: () -> Unit) {
 @Composable
 private fun RiderHomeCompactScreen(
     ui: UiStrings, rider: RiderAccount, unlocked: Boolean,
+    todayEarningRupees: Int,
     pickupMax: String, dropMax: String, minFareTip: String,
     pickupCapEnabled: Boolean, dropCapEnabled: Boolean, minFareEnabled: Boolean,
     onlyRapido: Boolean, playSoundTts: Boolean, autoAcceptOn: Boolean, gpsLiveOn: Boolean, parcelOnlyOn: Boolean,
