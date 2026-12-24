@@ -468,7 +468,8 @@ fun CaptainSmartProApp(
     var freeTrialDays by remember { mutableStateOf("1") }
     var aboutText by remember { mutableStateOf("Captain Smart Pro • Dibrugarh Fleet Dispatcher") }
     var noticeText by remember { mutableStateOf("") }
-    var activeNotice by remember { mutableStateOf("") }
+    var activeNotice by remember { mutableStateOf(prefs.getString("public_notice_24h", "") ?: "") }
+    var activeNoticeAtMillis by remember { mutableStateOf(prefs.getLong("public_notice_at_millis", 0L)) }
 
     var riders by remember {
         mutableStateOf(
@@ -870,6 +871,8 @@ fun CaptainSmartProApp(
                     AppScreen.RIDER_HOME -> RiderHomeCompactScreen(
                         ui = ui, rider = currentRider, unlocked = riderUnlocked,
                         todayEarningRupees = todayEarningRupees,
+                        activeNotice = activeNotice,
+                        activeNoticeAtMillis = activeNoticeAtMillis,
                         pickupMax = pickupMax, dropMax = dropMax, minFareTip = minFareTip,
                         pickupCapEnabled = pickupCapEnabled, dropCapEnabled = dropCapEnabled, minFareEnabled = minFareEnabled,
                         onlyRapido = onlyRapido, playSoundTts = playSoundTts,
@@ -941,7 +944,9 @@ fun CaptainSmartProApp(
                     AppScreen.LIVE_CHAT, AppScreen.GROUP_CHAT -> {
                         val isGroup = screen == AppScreen.GROUP_CHAT
                         LiveChatScreen(
-                            title = if (isGroup) "Captain Smart Pro Group" else "Live Chat • Proof: 1 Month Plan (₹$price1M)",
+                            title = if (isGroup) {
+                                if (groupInviteCallActive) "Captain Smart Pro Group • Audio Call Invite Active" else "Captain Smart Pro Group"
+                            } else "Live Chat • Proof: 1 Month Plan (₹$price1M)",
                             autoDeleteNote = if (isGroup) "24h auto-delete • Numbers hidden" else "12h auto-delete • Waiting Admin Approval",
                             items = activeChatItems.filter { it.isGroup == isGroup },
                             isAdmin = false, draft = draftChat, attachedLabel = attachedLabel,
@@ -1150,7 +1155,29 @@ fun CaptainSmartProApp(
                         onUploadQr = { qrPickerLauncher.launch("image/*") },
                         noticeInput = noticeText,
                         onNoticeInputChange = { noticeText = it },
-                        onPublishNotice = { activeNotice = noticeText.trim(); Toast.makeText(context, "Published", Toast.LENGTH_SHORT).show() },
+                        onPublishNotice = {
+                            val trimmed = noticeText.trim()
+                            if (trimmed.isNotEmpty()) {
+                                val now = System.currentTimeMillis()
+                                activeNotice = trimmed
+                                activeNoticeAtMillis = now
+                                prefs.edit()
+                                    .putString("public_notice_24h", trimmed)
+                                    .putLong("public_notice_at_millis", now)
+                                    .apply()
+                                notifications = listOf(
+                                    NotificationItem(
+                                        id = "pub_${now}",
+                                        title = "Admin Public Notice",
+                                        body = trimmed,
+                                        fromAdmin = true,
+                                        createdAtMillis = now
+                                    )
+                                ) + notifications
+                                noticeText = ""
+                                Toast.makeText(context, "Notice published to all riders (24h)", Toast.LENGTH_SHORT).show()
+                            }
+                        },
                         onOpenUpiQr = { showQrDialog = true },
                         onOpenLinks = { screen = AppScreen.RIDER_HOME },
                         onOpenRiders = { riderFilterMode = it; screen = AppScreen.ADMIN_RIDERS },
@@ -1427,6 +1454,16 @@ fun CaptainSmartProApp(
                         OutlinedTextField(value = price3M, onValueChange = { price3M = it }, modifier = Modifier.weight(1f), label = { Text("3M ₹", fontSize = 10.sp) }, textStyle = TextStyle(color = Color.White, fontSize = 12.sp), colors = whiteFieldColors())
                         OutlinedTextField(value = disc3M, onValueChange = { disc3M = it }, modifier = Modifier.weight(1f), label = { Text("3M %", fontSize = 10.sp) }, textStyle = TextStyle(color = Color.White, fontSize = 12.sp), colors = whiteFieldColors())
                     }
+                    if (adminQrBitmap != null) {
+                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Image(
+                                bitmap = adminQrBitmap!!.asImageBitmap(),
+                                contentDescription = "Uploaded QR Preview",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.size(120.dp).clip(RoundedCornerShape(8.dp)).background(Color.White).padding(4.dp)
+                            )
+                        }
+                    }
                     Button(onClick = { qrPickerLauncher.launch("image/*") }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = NavyBg)) {
                         Text("UPLOAD QR CODE", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
@@ -1487,6 +1524,8 @@ private fun MenuRow(icon: ImageVector, label: String, onClick: () -> Unit) {
 private fun RiderHomeCompactScreen(
     ui: UiStrings, rider: RiderAccount, unlocked: Boolean,
     todayEarningRupees: Int,
+    activeNotice: String,
+    activeNoticeAtMillis: Long,
     pickupMax: String, dropMax: String, minFareTip: String,
     pickupCapEnabled: Boolean, dropCapEnabled: Boolean, minFareEnabled: Boolean,
     onlyRapido: Boolean, playSoundTts: Boolean, autoAcceptOn: Boolean, gpsLiveOn: Boolean, parcelOnlyOn: Boolean,
@@ -1497,6 +1536,16 @@ private fun RiderHomeCompactScreen(
     onToggleParcel: () -> Unit, onSavePrefs: () -> Unit, onOpenSocial: (String) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        val noticeValid = activeNotice.isNotBlank() && (System.currentTimeMillis() - activeNoticeAtMillis) < TimeUnit.HOURS.toMillis(24L)
+        if (noticeValid) {
+            Row(
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Color(0xFF78350F)).border(1.dp, GoldAccent, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Notice: $activeNotice", color = GoldSoft, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            }
+        }
         Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(NavyPanel).border(1.dp, BorderGold, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 5.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text(
                 if (unlocked) "Active: ${rider.validityDays}d ${rider.hoursLeft}h • Target: ₹2000" else "${ui.ttsExpired} • Target: ₹2000",
@@ -1736,7 +1785,11 @@ private fun ReferEarnScreen(
             }
             Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    Box(modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(Brush.verticalGradient(listOf(Color(0xFF1D4ED8), NavyField))).border(1.dp, GoldAccent, RoundedCornerShape(10.dp)).padding(vertical = 8.dp), contentAlignment = Alignment.Center) { Text("Bike", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                    Row(modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(Brush.verticalGradient(listOf(Color(0xFF1D4ED8), NavyField))).border(1.dp, GoldAccent, RoundedCornerShape(10.dp)).padding(vertical = 8.dp, horizontal = 4.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.DirectionsBike, contentDescription = null, tint = GoldSoft, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text("Bike", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    }
                     Box(modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(Brush.verticalGradient(listOf(Color(0xFF1D4ED8), NavyField))).border(1.dp, GoldAccent, RoundedCornerShape(10.dp)).padding(vertical = 8.dp), contentAlignment = Alignment.Center) { Text("Scooty", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp) }
                     Box(modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(Brush.verticalGradient(listOf(Color(0xFF15803D), NavyField))).border(1.dp, GoldAccent, RoundedCornerShape(10.dp)).padding(vertical = 8.dp), contentAlignment = Alignment.Center) { Text("EV Scooty", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp) }
                 }
@@ -1792,18 +1845,7 @@ private fun AdminDashboardScreen(
             CompactStat("Today Earning", "₹$todayEarning", Modifier.weight(1f))
             CompactStat("All Today Earning", "₹$allTodayEarning", Modifier.weight(1f))
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-            Button(
-                onClick = onToggleGroupInviteCall,
-                modifier = Modifier.weight(1f),
-                colors = ButtonDefaults.buttonColors(containerColor = if (groupInviteCallActive) GreenBtn else NavyField, contentColor = Color.White)
-            ) {
-                Text(if (groupInviteCallActive) "Group Call: INVITING" else "Invite Group Audio Call", fontSize = 10.sp, fontWeight = FontWeight.Bold)
-            }
-            Button(onClick = onUploadQr, colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = NavyBg)) {
-                Text("UPLOAD QR", fontSize = 10.sp, fontWeight = FontWeight.Bold)
-            }
-        }
+
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Button(onClick = { onOpenRiders("ALL") }, modifier = Modifier.weight(1f)) { Text("All Riders", fontSize = 11.sp) }
             Button(onClick = onToggleAdminOnline, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = if (adminOnline) GreenBtn else RedBtn)) {
@@ -1813,11 +1855,7 @@ private fun AdminDashboardScreen(
         Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(NavyPanel).border(1.dp, BorderGold, RoundedCornerShape(10.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Publish Notice", color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
             OutlinedTextField(value = noticeInput, onValueChange = onNoticeInputChange, modifier = Modifier.fillMaxWidth(), textStyle = TextStyle(color = Color.White, fontSize = 12.sp), colors = whiteFieldColors())
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Button(onClick = onPublishNotice, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = NavyBg)) { Text("PUBLISH", fontSize = 10.sp) }
-                OutlinedButton(onClick = onOpenUpiQr, modifier = Modifier.weight(1f)) { Text("UPI & QR", color = Color.White, fontSize = 10.sp) }
-                OutlinedButton(onClick = onOpenLinks, modifier = Modifier.weight(1f)) { Text("LINKS", color = Color.White, fontSize = 10.sp) }
-            }
+            Button(onClick = onPublishNotice, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = NavyBg)) { Text("PUBLISH NOTICE TO ALL RIDERS", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
         }
         FullNameSocialBar(onOpenSocial)
     }
