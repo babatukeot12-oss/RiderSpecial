@@ -156,6 +156,16 @@ data class RiderAccount(
     val isBlocked: Boolean = false
 )
 
+data class RideHistoryRecord(
+    val id: String,
+    val pickupKm: String,
+    val dropKm: String,
+    val amount: String,
+    val pickupAddress: String,
+    val dropAddress: String,
+    val status: String
+)
+
 data class NotificationItem(
     val id: String,
     val title: String,
@@ -389,13 +399,13 @@ fun CaptainSmartProApp(
     var wrongPassAttempts by remember { mutableStateOf(prefs.getInt("wrong_pass_attempts", 0)) }
     var lockoutUntilMillis by remember { mutableStateOf(prefs.getLong("lockout_until_millis", 0L)) }
     LaunchedEffect(Unit) {
-        if (!prefs.getBoolean("auth_v11_migrated", false)) {
+        if (!prefs.getBoolean("auth_v13_migrated", false)) {
             wrongPassAttempts = 0
             lockoutUntilMillis = 0L
             prefs.edit()
                 .putInt("wrong_pass_attempts", 0)
                 .putLong("lockout_until_millis", 0L)
-                .putBoolean("auth_v11_migrated", true)
+                .putBoolean("auth_v13_migrated", true)
                 .apply()
         }
     }
@@ -733,7 +743,19 @@ fun CaptainSmartProApp(
                         shape = RoundedCornerShape(7.dp),
                         modifier = Modifier.clickable {
                             showMenu = false
-                            screen = if (isAdminScreen) AppScreen.RIDER_HOME else AppScreen.ADMIN_LOCK
+                            if (isAdminScreen) {
+                                passwordVerifiedThisSession = false
+                                adminSecurityVerified = false
+                                adminPasswordInput = ""
+                                wifeSecurityAnswer = ""
+                                screen = AppScreen.RIDER_HOME
+                            } else {
+                                passwordVerifiedThisSession = false
+                                adminSecurityVerified = false
+                                adminPasswordInput = ""
+                                wifeSecurityAnswer = ""
+                                screen = AppScreen.ADMIN_LOCK
+                            }
                         }
                     ) {
                         Row(modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -787,7 +809,6 @@ fun CaptainSmartProApp(
                                 }
                             }
                             MenuRow(Icons.Default.CardGiftcard, "Refer & Earn (+${referralBonusDays}d)") { showMenu = false; screen = AppScreen.REFER_EARN }
-                            MenuRow(Icons.Default.Notifications, "Notifications (24h)") { showMenu = false; screen = AppScreen.NOTIFICATIONS }
                             MenuRow(Icons.Default.History, "12h Ride History") { showMenu = false; screen = AppScreen.HISTORY_12H }
                             MenuRow(Icons.Default.Language, "Language ($selectedLanguage)") { showMenu = false; showLangDialog = true }
                             MenuRow(Icons.Default.Info, "About") { showMenu = false; showAboutDialog = true }
@@ -960,10 +981,27 @@ fun CaptainSmartProApp(
                         )
                     }
 
-                    AppScreen.HISTORY_12H -> Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
-                        OutlinedButton(onClick = { screen = AppScreen.RIDER_HOME }) { Text("← Back", color = Color.White, fontSize = 12.sp) }
-                        Spacer(Modifier.height(8.dp))
-                        Text("12h Ride History (${currentRider.todayRides})", color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    AppScreen.HISTORY_12H -> {
+                        val sampleHistory = listOf(
+                            RideHistoryRecord("r1", "1.4 Km", "6.8 Km", "₹120", "Boiragimoth, Dibrugarh", "Dibrugarh Railway Station", "Accepted"),
+                            RideHistoryRecord("r2", "0.9 Km", "4.2 Km", "₹85", "Chowkidingee, Dibrugarh", "AMCH Gate, Dibrugarh", "Accepted")
+                        )
+                        Column(modifier = Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { screen = AppScreen.RIDER_HOME }) { Text("← Back", color = Color.White, fontSize = 12.sp) }
+                            Text("12h Ride History • Accepted: ${currentRider.todayRides}", color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(sampleHistory, key = { it.id }) { rec ->
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(NavyPanel).border(1.dp, BorderGold.copy(0.6f), RoundedCornerShape(10.dp)).padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Text("${rec.status} • Amount: ${rec.amount}", color = Color(0xFF4ADE80), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                        Text("Pickup: ${rec.pickupKm} • ${rec.pickupAddress}", color = Color.White, fontSize = 11.sp)
+                                        Text("Drop: ${rec.dropKm} • ${rec.dropAddress}", color = GoldSoft, fontSize = 11.sp)
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     AppScreen.ADMIN_LOCK -> Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1006,9 +1044,12 @@ fun CaptainSmartProApp(
                                         wrongPassAttempts = 0
                                         prefs.edit().putInt("wrong_pass_attempts", 0).putLong("lockout_until_millis", 0L).apply()
                                         passwordVerifiedThisSession = true
-                                        if (!isNewAdminDevice) {
+                                        if (knownAdminDeviceId == null || knownAdminDeviceId == currentDeviceId) {
                                             knownAdminDeviceId = currentDeviceId
-                                            prefs.edit().putString("known_admin_device_id", currentDeviceId).apply()
+                                            prefs.edit()
+                                                .putString("known_admin_device_id", currentDeviceId)
+                                                .apply()
+                                            adminPasswordInput = ""
                                             screen = AppScreen.ADMIN_DASHBOARD
                                         } else {
                                             Toast.makeText(context, "New device: answer wife name", Toast.LENGTH_SHORT).show()
@@ -1032,7 +1073,11 @@ fun CaptainSmartProApp(
                                     if (answerOk) {
                                         adminSecurityVerified = true
                                         knownAdminDeviceId = currentDeviceId
-                                        prefs.edit().putString("known_admin_device_id", currentDeviceId).apply()
+                                        prefs.edit()
+                                            .putString("known_admin_device_id", currentDeviceId)
+                                            .apply()
+                                        adminPasswordInput = ""
+                                        wifeSecurityAnswer = ""
                                         screen = AppScreen.ADMIN_DASHBOARD
                                     } else {
                                         Toast.makeText(context, "Wrong answer for: What is your wife name?", Toast.LENGTH_SHORT).show()
@@ -1591,6 +1636,11 @@ private fun ReferEarnScreen(
                 CompactStat("STEP 2", "New Join", Modifier.weight(1f))
                 CompactStat("STEP 3", "Bonus", Modifier.weight(1f))
             }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                listOf("Bike", "Scooty", "EV Scooty", "Auto", "Cab").forEach { vLabel ->
+                    CompactPill(vLabel, true, Modifier.weight(1f)) {}
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 CompactStat("Old Rider", "+${oldRiderDays}d", Modifier.weight(1f))
                 CompactStat("New Rider", "+${newRiderDays}d", Modifier.weight(1f))
@@ -1716,10 +1766,13 @@ private fun AdminRidersScreen(riders: List<RiderAccount>, filterMode: String, qu
             items(filtered, key = { it.id }) { r ->
                 Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(NavyPanel).border(1.dp, BorderGold.copy(0.5f), RoundedCornerShape(8.dp)).clickable { onInspect(r) }.padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        RiderPhotoAvatar(r.name, Modifier.size(36.dp))
+                        Box(modifier = Modifier.clickable { onInspect(r) }) {
+                            RiderPhotoAvatar(r.name, Modifier.size(36.dp))
+                        }
                         Column {
                             Text("${r.name} • ${r.phone}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             Text("${r.vehicle.label} • ${r.validityDays}d • Ref:${r.referralCount}", color = GoldSoft, fontSize = 10.sp)
+                        }
                         }
                     }
                     Icon(Icons.Default.MoreVert, contentDescription = null, tint = Color.LightGray)
