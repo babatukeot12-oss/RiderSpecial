@@ -229,6 +229,30 @@ private fun stringsForLanguage(lang: String): UiStrings = when (lang) {
         "Rapido മാത്രം", "ശബ്ദം / TTS", "സെറ്റിംഗ്സ് സേവ് ചെയ്യുക",
         "വോയ്സ് അലർട്ട് ഓൺ", "വോയ്സ് അലർട്ട് ഓഫ്", "സെറ്റിംഗ്സ് സേവ് ചെയ്തു", "പ്ലാൻ അവസാനിച്ചു, ആദ്യം റീചാർജ് ചെയ്യുക"
     )
+    "Kannada" -> UiStrings(
+        "ಮುಖಪುಟ", "ರೀಚಾರ್ಜ್", "ಇಂದಿನ ರೈಡ್‌ಗಳು", "ಒಟ್ಟು ರೈಡ್‌ಗಳು",
+        "ಪಿಕಪ್ ಗರಿಷ್ಠ (Km)", "ಡ್ರಾಪ್ ಗರಿಷ್ಠ (Km)", "ಕನಿಷ್ಠ ದರ + ಟಿಪ್ (₹)",
+        "Rapido ಮಾತ್ರ", "ಧ್ವನಿ / TTS", "ಸೆಟ್ಟಿಂಗ್‌ಗಳನ್ನು ಉಳಿಸಿ",
+        "ಧ್ವನಿ ಎಚ್ಚರಿಕೆ ಆನ್", "ಧ್ವನಿ ಎಚ್ಚರಿಕೆ ಆಫ್", "ಸೆಟ್ಟಿಂಗ್‌ಗಳು ಉಳಿಸಲ್ಪಟ್ಟಿವೆ", "ಪ್ಲಾನ್ ಮುಗಿದಿದೆ, ಮೊದಲು ರೀಚಾರ್ಜ್ ಮಾಡಿ"
+    )
+    "Marathi" -> UiStrings(
+        "होम", "रिचार्ज", "आजच्या राइड्स", "एकूण राइड्स",
+        "पिकअप कमाल (Km)", "ड्रॉप कमाल (Km)", "किमान भाडे + टीप (₹)",
+        "फक्त Rapido", "आवाज / TTS", "सेटिंग्ज सेव्ह करा",
+        "व्हॉइस अलर्ट चालू", "व्हॉइस अलर्ट बंद", "सेटिंग्ज सेव्ह झाल्या", "प्लॅन संपला आहे, आधी रिचार्ज करा"
+    )
+    "Gujarati" -> UiStrings(
+        "હોમ", "રિચાર્જ", "આજની રાઇડ", "કુલ રાઇડ",
+        "પિકઅપ મહત્તમ (Km)", "ડ્રોપ મહત્તમ (Km)", "ઓછામાં ઓછું ભાડું + ટિપ (₹)",
+        "ફક્ત Rapido", "અવાજ / TTS", "સેટિંગ્સ સેવ કરો",
+        "વૉઇસ એલર્ટ ચાલુ", "વૉઇસ એલર્ટ બંધ", "સેટિંગ્સ સેવ થઈ ગઈ", "પ્લાન પૂરો થયો છે, પહેલા રિચાર્જ કરો"
+    )
+    "Punjabi" -> UiStrings(
+        "ਹੋਮ", "ਰੀਚਾਰਜ", "ਅੱਜ ਦੀਆਂ ਰਾਈਡਾਂ", "ਕੁੱਲ ਰਾਈਡਾਂ",
+        "ਪਿਕਅੱਪ ਵੱਧ ਤੋਂ ਵੱਧ (Km)", "ਡ੍ਰੌਪ ਵੱਧ ਤੋਂ ਵੱਧ (Km)", "ਘੱਟੋ-ਘੱਟ ਕਿਰਾਇਆ + ਟਿਪ (₹)",
+        "ਸਿਰਫ਼ Rapido", "ਆਵਾਜ਼ / TTS", "ਸੈਟਿੰਗਾਂ ਸੇਵ ਕਰੋ",
+        "ਵੌਇਸ ਅਲਰਟ ਚਾਲੂ", "ਵੌਇਸ ਅਲਰਟ ਬੰਦ", "ਸੈਟਿੰਗਾਂ ਸੇਵ ਹੋ ਗਈਆਂ", "ਪਲਾਨ ਖਤਮ ਹੈ, ਪਹਿਲਾਂ ਰੀਚਾਰਜ ਕਰੋ"
+    )
     "Hindi" -> UiStrings(
         "होम", "रिचार्ज", "आज की राइड", "कुल राइड",
         "पिकअप अधिकतम (Km)", "ड्रॉप अधिकतम (Km)", "न्यूनतम किराया + टिप (₹)",
@@ -436,7 +460,7 @@ fun CaptainSmartProApp(
     var showReferralDialog by remember { mutableStateOf(false) }
     var showTrialDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
-    var selectedLanguage by remember { mutableStateOf("English") }
+    var selectedLanguage by remember { mutableStateOf(context.getSharedPreferences("captain_smart_pro_prefs", Context.MODE_PRIVATE).getString("selected_language", "English") ?: "English") }
     val ui = remember(selectedLanguage) { stringsForLanguage(selectedLanguage) }
     val activeLocale = remember(selectedLanguage) { localeForLanguage(selectedLanguage) }
 
@@ -1007,6 +1031,17 @@ fun CaptainSmartProApp(
                             AutoAcceptGateConfig.minFareRupees = if (minFareEnabled) (minFareTip.toIntOrNull() ?: 50) else 0
                             AutoAcceptGateConfig.parcelOnlyMode = parcelOnlyOn
                             AutoAcceptGateConfig.ttsEnabled = playSoundTts
+                            prefs.edit()
+                                .putString("pickup_max", pickupMax)
+                                .putString("drop_max", dropMax)
+                                .putString("min_fare_tip", minFareTip)
+                                .putBoolean("pickup_cap_enabled", pickupCapEnabled)
+                                .putBoolean("drop_cap_enabled", dropCapEnabled)
+                                .putBoolean("min_fare_enabled", minFareEnabled)
+                                .putBoolean("only_rapido", onlyRapido)
+                                .putBoolean("ola_uber_enabled", olaUberEnabled)
+                                .putBoolean("play_sound_tts", playSoundTts)
+                                .apply()
                             onSpeak(ui.ttsSaved, activeLocale)
                             Toast.makeText(context, ui.ttsSaved, Toast.LENGTH_SHORT).show()
                         },
@@ -1625,15 +1660,33 @@ fun CaptainSmartProApp(
         if (showLangDialog) {
             AlertDialog(onDismissRequest = { showLangDialog = false }, containerColor = NavyPanel, title = { Text("Indian Languages", color = GoldAccent, fontSize = 15.sp) }, text = {
                 Column {
-                    listOf("English", "Hindi", "Assamese", "Bengali", "Marathi", "Tamil", "Telugu", "Kannada", "Malayalam", "Gujarati", "Punjabi").forEach { lang ->
-                        TextButton(onClick = {
-                            selectedLanguage = lang
-                            showLangDialog = false
-                            screen = AppScreen.RIDER_HOME
-                            val loc = localeForLanguage(lang)
-                            onSpeak("${stringsForLanguage(lang).homeTitle} - $lang", loc)
-                        }) {
-                            Text(if (lang == selectedLanguage) "• $lang" else lang, color = Color.White, fontSize = 12.sp)
+                    listOf(
+                        "English" to "English",
+                        "Hindi" to "हिंदी (Hindi)",
+                        "Kannada" to "ಕನ್ನಡ (Kannada)",
+                        "Telugu" to "తెలుగు (Telugu)",
+                        "Tamil" to "தமிழ் (Tamil)",
+                        "Bengali" to "বাংলা (Bengali)",
+                        "Marathi" to "मराठी (Marathi)",
+                        "Malayalam" to "മലയാളം (Malayalam)",
+                        "Assamese" to "অসমীয়া (Assamese)",
+                        "Gujarati" to "ગુજરાતી (Gujarati)",
+                        "Punjabi" to "ਪੰਜਾਬੀ (Punjabi)"
+                    ).forEach { (lang, display) ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable {
+                                selectedLanguage = lang
+                                prefs.edit().putString("selected_language", lang).apply()
+                                showLangDialog = false
+                                screen = AppScreen.RIDER_HOME
+                                val loc = localeForLanguage(lang)
+                                onSpeak("${stringsForLanguage(lang).homeTitle} - $lang", loc)
+                            }.padding(horizontal = 8.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(display, color = if (lang == selectedLanguage) GoldAccent else Color.White, fontSize = 13.sp, fontWeight = if (lang == selectedLanguage) FontWeight.Bold else FontWeight.Normal)
+                            Text(if (lang == selectedLanguage) "◉" else "○", color = if (lang == selectedLanguage) GoldAccent else Color.LightGray, fontSize = 14.sp)
                         }
                     }
                 }
@@ -2029,7 +2082,7 @@ private fun LiveChatScreen(
                                 bitmap = bmp.asImageBitmap(),
                                 contentDescription = "Sent Photo",
                                 contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(6.dp)).background(NavyField)
+                                modifier = Modifier.fillMaxWidth().height(160.dp).clip(RoundedCornerShape(6.dp)).background(NavyField).clickable { onDownloadMedia(item) }
                             )
                         }
                     }
