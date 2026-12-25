@@ -1090,6 +1090,13 @@ fun CaptainSmartProApp(
                         isExpired = !riderUnlocked && !currentRider.isBlocked,
                         price1M = price1M, isBlocked = currentRider.isBlocked, disc1M = disc1M, price2M = price2M, disc2M = disc2M, price3M = price3M, disc3M = disc3M,
                         onBack = { chatTargetGroup = false; screen = AppScreen.LIVE_CHAT },
+                        onGoHomeFromSub = {
+                            if (riderUnlocked) {
+                                screen = AppScreen.RIDER_HOME
+                            } else {
+                                Toast.makeText(context, "Plan expired or blocked. Recharge / Contact Admin first.", Toast.LENGTH_SHORT).show()
+                            }
+                        },
                         onCloseApp = { (context as? ComponentActivity)?.finish() },
                         onPayUpi = { planLabel ->
                             val intent = Intent(Intent.ACTION_VIEW, Uri.parse("upi://pay?pa=$upiId&pn=CaptainSmartPro&tn=$planLabel"))
@@ -1943,11 +1950,23 @@ private fun SocialChip(item: SocialLinkItem, modifier: Modifier, onOpen: (String
 }
 
 @Composable
-private fun SubscriptionQrScreen(upiId: String, qrBitmap: Bitmap?, qrLabel: String, isExpired: Boolean, isBlocked: Boolean = false, price1M: String, disc1M: String, price2M: String, disc2M: String, price3M: String, disc3M: String, onBack: () -> Unit, onCloseApp: () -> Unit, onPayUpi: (String) -> Unit, onSendProof: (String) -> Unit) {
+private fun SubscriptionQrScreen(upiId: String, qrBitmap: Bitmap?, qrLabel: String, isExpired: Boolean, isBlocked: Boolean = false, price1M: String, disc1M: String, price2M: String, disc2M: String, price3M: String, disc3M: String, onBack: () -> Unit, onGoHomeFromSub: () -> Unit = onBack, onCloseApp: () -> Unit, onPayUpi: (String) -> Unit, onSendProof: (String) -> Unit) {
     LazyColumn(modifier = Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 OutlinedButton(onClick = onBack) { Text("Live Chat Proof", color = GoldSoft, fontSize = 11.sp) }
+                Button(
+                    onClick = onGoHomeFromSub,
+                    colors = ButtonDefaults.buttonColors(containerColor = RedBtn),
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    Text("Back", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
             }
             if (isBlocked) {
                 Column(
