@@ -166,7 +166,8 @@ data class RideHistoryRecord(
     val amount: String,
     val pickupAddress: String,
     val dropAddress: String,
-    val status: String
+    val status: String,
+    val createdAtMillis: Long = System.currentTimeMillis()
 )
 
 data class NotificationItem(
@@ -545,6 +546,14 @@ fun CaptainSmartProApp(
                     fromAdmin = true,
                     createdAtMillis = nowMillis
                 )
+            )
+        )
+    }
+    var rideHistory by remember {
+        mutableStateOf(
+            listOf(
+                RideHistoryRecord("r1", "1.4 Km", "6.8 Km", "₹120", "Boiragimoth, Dibrugarh", "Dibrugarh Railway Station", "Accepted", nowMillis - TimeUnit.MINUTES.toMillis(30)),
+                RideHistoryRecord("r2", "0.9 Km", "4.2 Km", "₹85", "Chowkidingee, Dibrugarh", "AMCH Gate, Dibrugarh", "Accepted", nowMillis - TimeUnit.HOURS.toMillis(2))
             )
         )
     }
@@ -1306,27 +1315,38 @@ fun CaptainSmartProApp(
                     }
 
                     AppScreen.HISTORY_12H -> {
-                        val sampleHistory = listOf(
-                            RideHistoryRecord("r1", "1.4 Km", "6.8 Km", "₹120", "Boiragimoth, Dibrugarh", "Dibrugarh Railway Station", "Accepted"),
-                            RideHistoryRecord("r2", "0.9 Km", "4.2 Km", "₹85", "Chowkidingee, Dibrugarh", "AMCH Gate, Dibrugarh", "Accepted")
-                        )
+                        val activeHistory = rideHistory.filter { (System.currentTimeMillis() - it.createdAtMillis) < TimeUnit.HOURS.toMillis(12L) }
                         Column(modifier = Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 OutlinedButton(onClick = { screen = AppScreen.RIDER_HOME }) { Text("← Back", color = Color.White, fontSize = 12.sp) }
-                                TextButton(onClick = { Toast.makeText(context, "Ride history cleared", Toast.LENGTH_SHORT).show() }) {
-                                    Text("All Remove", color = Color(0xFFFCA5A5), fontSize = 11.sp)
+                                if (activeHistory.isNotEmpty()) {
+                                    TextButton(onClick = {
+                                        rideHistory = emptyList()
+                                        Toast.makeText(context, "Ride history cleared", Toast.LENGTH_SHORT).show()
+                                    }) {
+                                        Text("All Remove", color = Color(0xFFFCA5A5), fontSize = 11.sp)
+                                    }
                                 }
                             }
-                            Text("12h Ride History • Accepted: ${currentRider.todayRides}", color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(sampleHistory, key = { it.id }) { rec ->
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(NavyPanel).border(1.dp, BorderGold.copy(0.6f), RoundedCornerShape(10.dp)).padding(10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                                    ) {
-                                        Text("${rec.status} • Amount: ${rec.amount}", color = Color(0xFF4ADE80), fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                        Text("Pickup: ${rec.pickupKm} • ${rec.pickupAddress}", color = Color.White, fontSize = 11.sp)
-                                        Text("Drop: ${rec.dropKm} • ${rec.dropAddress}", color = GoldSoft, fontSize = 11.sp)
+                            Text("12h Ride History • Accepted: ${activeHistory.size}", color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            if (activeHistory.isEmpty()) {
+                                Text("No ride history (auto-deletes after 12h).", color = Color.LightGray, fontSize = 12.sp)
+                            } else {
+                                LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(activeHistory, key = { it.id }) { rec ->
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(NavyPanel).border(1.dp, BorderGold.copy(0.6f), RoundedCornerShape(10.dp)).padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                                Text("${rec.status} • Amount: ${rec.amount}", color = Color(0xFF4ADE80), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                                Text("Remove", color = Color(0xFFFCA5A5), fontSize = 10.sp, modifier = Modifier.clickable {
+                                                    rideHistory = rideHistory.filterNot { it.id == rec.id }
+                                                })
+                                            }
+                                            Text("Pickup: ${rec.pickupKm} • ${rec.pickupAddress}", color = Color.White, fontSize = 11.sp)
+                                            Text("Drop: ${rec.dropKm} • ${rec.dropAddress}", color = GoldSoft, fontSize = 11.sp)
+                                        }
                                     }
                                 }
                             }
