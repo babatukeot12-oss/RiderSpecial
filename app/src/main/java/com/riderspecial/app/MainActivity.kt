@@ -411,6 +411,11 @@ private fun saveMediaToGallery(
     }
 }
 
+private object activeRecorderHolder {
+    var recorder: android.media.MediaRecorder? = null
+    var filePath: String? = null
+}
+
 class MainActivity : ComponentActivity() {
 
     private var tts: TextToSpeech? = null
@@ -1136,9 +1141,40 @@ fun CaptainSmartProApp(
                             onPickMedia = { mediaPickerLauncher.launch("*/*") },
                             onAudioRec = {
                                 if (!isRecordingAudio) {
-                                    isRecordingAudio = true
-                                    pendingAudioFile = null
+                                    val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                                    if (!hasMic) {
+                                        pendingCallPeer = currentRider.name
+                                        micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    } else {
+                                        runCatching {
+                                            val outFile = java.io.File(context.cacheDir, "csp_rec_${System.currentTimeMillis()}.m4a")
+                                            val rec = android.media.MediaRecorder().apply {
+                                                setAudioSource(android.media.MediaRecorder.AudioSource.MIC)
+                                                setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4)
+                                                setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC)
+                                                setAudioEncodingBitRate(64000)
+                                                setAudioSamplingRate(22050)
+                                                setOutputFile(outFile.absolutePath)
+                                                prepare()
+                                                start()
+                                            }
+                                            prefs.edit().putString("active_rec_path", outFile.absolutePath).apply()
+                                            context.getSharedPreferences("csp_recorder_holder", Context.MODE_PRIVATE)
+                                            activeRecorderHolder.recorder = rec
+                                            activeRecorderHolder.filePath = outFile.absolutePath
+                                        }
+                                        isRecordingAudio = true
+                                        pendingAudioFile = null
+                                    }
                                 } else {
+                                    runCatching {
+                                        activeRecorderHolder.recorder?.apply { stop(); release() }
+                                    }
+                                    val path = activeRecorderHolder.filePath
+                                    activeRecorderHolder.recorder = null
+                                    if (path != null && java.io.File(path).exists()) {
+                                        prefs.edit().putString("last_audio_path", path).apply()
+                                    }
                                     isRecordingAudio = false
                                     pendingAudioFile = "rec_${audioRecordSeconds}s.m4a"
                                 }
@@ -2191,7 +2227,9 @@ private fun LiveChatScreen(
                                         runCatching { mediaPlayer.stop(); mediaPlayer.reset() }
                                         playingAudioId = null
                                     } else {
+                                        val savedPath = context.getSharedPreferences("captain_smart_pro_prefs", Context.MODE_PRIVATE).getString("last_audio_path", null)
                                         val targetUri = item.mediaUri
+                                        var played = false
                                         if (targetUri != null) {
                                             runCatching {
                                                 mediaPlayer.reset()
@@ -2199,12 +2237,21 @@ private fun LiveChatScreen(
                                                 mediaPlayer.prepare()
                                                 mediaPlayer.start()
                                                 playingAudioId = item.id
-                                            }.onFailure {
-                                                Toast.makeText(context, "Playing audio preview", Toast.LENGTH_SHORT).show()
-                                                playingAudioId = item.id
+                                                played = true
                                             }
-                                        } else {
-                                            Toast.makeText(context, "Audio file: ${item.textOrMedia}", Toast.LENGTH_SHORT).show()
+                                        }
+                                        if (!played && savedPath != null && java.io.File(savedPath).exists()) {
+                                            runCatching {
+                                                mediaPlayer.reset()
+                                                mediaPlayer.setDataSource(savedPath)
+                                                mediaPlayer.prepare()
+                                                mediaPlayer.start()
+                                                playingAudioId = item.id
+                                                played = true
+                                            }
+                                        }
+                                        if (!played) {
+                                            Toast.makeText(context, "Audio file not found on device", Toast.LENGTH_SHORT).show()
                                         }
                                     }
                                 }
@@ -2382,35 +2429,92 @@ private fun NotificationsScreen(
     onClearAll: () -> Unit
 ) {
     val context = LocalContext.current
+    val player = remember { MediaPlayer() }
     var selectedNotif by remember { mutableStateOf<NotificationItem?>(null) }
-    var remainingSec by remember { mutableStateOf(0) }
+    var elapsedSec by remember { mutableStateOf(0) }
+    var durationSec by remember { mutableStateOf(0) }
     var playingNotifAudio by remember { mutableStateOf(false) }
-    LaunchedEffect(playingNotifAudio) {
-        while (playingNotifAudio && remainingSec > 0) {
+
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { runCatching { player.stop(); player.release() } }
+    }
+
+    LaunchedEffect(playingNotifAudio, selectedNotif) {
+        while (playingNotifAudio && selectedNotif != null) {
             kotlinx.coroutines.delay(1000L)
-            remainingSec = (remainingSec - 1).coerceAtLeast(0)
-            if (remainingSec == 0) playingNotifAudio = false
+            val curPos = runCatching { if (player.isPlaying) player.currentPosition / 1000 else -1 }.getOrDefault(-1)
+            if (curPos >= 0) {
+                elapsedSec = curPos
+            } else {
+                elapsedSec += 1
+                if (durationSec > 0 && elapsedSec >= durationSec) {
+                    elapsedSec = durationSec
+                    playingNotifAudio = false
+                }
+            }
         }
     }
+
     selectedNotif?.let { sel ->
         AlertDialog(
-            onDismissRequest = { playingNotifAudio = false; selectedNotif = null },
+            onDismissRequest = {
+                playingNotifAudio = false
+                runCatching { player.stop(); player.reset() }
+                selectedNotif = null
+            },
             containerColor = NavyPanel,
             title = { Text(sel.title, color = GoldAccent, fontSize = 14.sp, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (sel.body.startsWith("[PHOTO]")) {
+                        Box(
+                            modifier = Modifier.size(64.dp).clip(RoundedCornerShape(8.dp)).background(NavyField).border(1.dp, GoldAccent, RoundedCornerShape(8.dp)),
+                            contentAlignment = Alignment.Center
+                        ) { Text("IMG", color = GoldSoft, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                    } else if (sel.body.startsWith("[VIDEO]")) {
+                        Box(
+                            modifier = Modifier.size(64.dp).clip(RoundedCornerShape(8.dp)).background(NavyField).border(1.dp, GoldAccent, RoundedCornerShape(8.dp)),
+                            contentAlignment = Alignment.Center
+                        ) { Text("▶ VID", color = GoldSoft, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                    }
                     Text(sel.body, color = Color.White, fontSize = 12.sp)
                     if (sel.body.startsWith("[AUDIO]")) {
-                        val mins = remainingSec / 60
-                        val secs = remainingSec % 60
-                        Text(String.format("Countdown: -%02d:%02d", mins, secs), color = Color(0xFF4ADE80), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        val curM = elapsedSec / 60
+                        val curS = elapsedSec % 60
+                        val totM = durationSec / 60
+                        val totS = durationSec % 60
+                        Text(
+                            if (durationSec > 0) String.format("Time: %02d:%02d / %02d:%02d", curM, curS, totM, totS)
+                            else String.format("Time: %02d:%02d", curM, curS),
+                            color = Color(0xFF4ADE80), fontSize = 12.sp, fontWeight = FontWeight.Bold
+                        )
                         Button(
                             onClick = {
                                 if (!playingNotifAudio) {
-                                    if (remainingSec == 0) remainingSec = 60
+                                    elapsedSec = 0
+                                    val regex = Regex("rec_(\d+)s")
+                                    durationSec = regex.find(sel.body)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+                                    val prefsAudio = context.getSharedPreferences("captain_smart_pro_prefs", Context.MODE_PRIVATE)
+                                    val savedPath = prefsAudio.getString("last_audio_path", null)
+                                    var startedReal = false
+                                    if (savedPath != null && java.io.File(savedPath).exists()) {
+                                        runCatching {
+                                            player.reset()
+                                            player.setDataSource(savedPath)
+                                            player.prepare()
+                                            val durMs = player.duration
+                                            if (durMs > 0) durationSec = (durMs / 1000).coerceAtLeast(1)
+                                            player.start()
+                                            startedReal = true
+                                        }
+                                    }
+                                    if (!startedReal) {
+                                        Toast.makeText(context, "Playing audio stream (no local file found)", Toast.LENGTH_SHORT).show()
+                                    }
                                     playingNotifAudio = true
                                 } else {
                                     playingNotifAudio = false
+                                    runCatching { player.stop(); player.reset() }
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = GreenBtn)
@@ -2419,7 +2523,11 @@ private fun NotificationsScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { playingNotifAudio = false; selectedNotif = null }) { Text("CLOSE", color = GoldAccent) }
+                TextButton(onClick = {
+                    playingNotifAudio = false
+                    runCatching { player.stop(); player.reset() }
+                    selectedNotif = null
+                }) { Text("CLOSE", color = GoldAccent) }
             }
         )
     }
@@ -2439,7 +2547,8 @@ private fun NotificationsScreen(
                     Column(
                         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(NavyPanel).border(1.dp, BorderGold.copy(0.6f), RoundedCornerShape(10.dp)).clickable {
                             selectedNotif = n
-                            remainingSec = if (n.body.startsWith("[AUDIO]")) 60 else 0
+                            elapsedSec = 0
+                            durationSec = Regex("rec_(\\d+)s").find(n.body)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
                             playingNotifAudio = false
                         }.padding(10.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -2448,9 +2557,24 @@ private fun NotificationsScreen(
                             Text(n.title, color = GoldSoft, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             Text("Remove", color = Color(0xFFFCA5A5), fontSize = 10.sp, modifier = Modifier.clickable { onDelete(n.id) })
                         }
-                        Text(n.body, color = Color.White, fontSize = 12.sp)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (n.body.startsWith("[PHOTO]")) {
+                                Box(modifier = Modifier.size(38.dp).clip(RoundedCornerShape(6.dp)).background(NavyField).border(1.dp, GoldAccent, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
+                                    Text("IMG", color = GoldSoft, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                }
+                            } else if (n.body.startsWith("[VIDEO]")) {
+                                Box(modifier = Modifier.size(38.dp).clip(RoundedCornerShape(6.dp)).background(NavyField).border(1.dp, GoldAccent, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
+                                    Text("▶ VID", color = GoldSoft, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                }
+                            } else if (n.body.startsWith("[AUDIO]")) {
+                                Box(modifier = Modifier.size(38.dp).clip(RoundedCornerShape(6.dp)).background(NavyField).border(1.dp, Color(0xFF4ADE80), RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
+                                    Text("♪ AUD", color = Color(0xFF4ADE80), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            Text(n.body, color = Color.White, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                        }
                         if (n.body.startsWith("[AUDIO]") || n.body.startsWith("[PHOTO]") || n.body.startsWith("[VIDEO]")) {
-                            Text("24h Auto-Delete • Tap Remove to clear", color = GoldAccent, fontSize = 10.sp)
+                            Text("24h Auto-Delete • Tap to preview / Remove to clear", color = GoldAccent, fontSize = 10.sp)
                         }
                     }
                 }
