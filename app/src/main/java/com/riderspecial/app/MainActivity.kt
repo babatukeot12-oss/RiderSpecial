@@ -135,6 +135,7 @@ enum class AppScreen {
     ADMIN_LOCK,
     ADMIN_DASHBOARD,
     ADMIN_RIDERS,
+    ADMIN_BLOCKED,
     NOTIFICATIONS
 }
 
@@ -541,7 +542,7 @@ fun CaptainSmartProApp(
     }
     var selectedRiderId by remember { mutableStateOf("1") }
     val currentRider = riders.firstOrNull { it.id == selectedRiderId } ?: riders.first()
-    val riderUnlocked = currentRider.isApproved && currentRider.validityDays > 0 && !currentRider.isBlocked
+    val riderUnlocked = currentRider.validityDays > 0 && !currentRider.isBlocked
 
     var pickupMax by remember { mutableStateOf("50") }
     var dropMax by remember { mutableStateOf("100") }
@@ -769,7 +770,7 @@ fun CaptainSmartProApp(
         }
     }
 
-    val isAdminScreen = screen == AppScreen.ADMIN_LOCK || screen == AppScreen.ADMIN_DASHBOARD || screen == AppScreen.ADMIN_RIDERS
+    val isAdminScreen = screen == AppScreen.ADMIN_LOCK || screen == AppScreen.ADMIN_DASHBOARD || screen == AppScreen.ADMIN_RIDERS || screen == AppScreen.ADMIN_BLOCKED
 
     LaunchedEffect(Unit) {
         val savedQrPath = prefs.getString("admin_qr_path", null)
@@ -923,6 +924,7 @@ fun CaptainSmartProApp(
                             MenuRow(Icons.Default.Person, "My Profile / Login") { showMenu = false; screen = AppScreen.RIDER_HOME }
                             MenuRow(Icons.Default.QrCode2, "Subscription Plan & QR") { showMenu = false; screen = AppScreen.SUBSCRIPTION_QR }
                             MenuRow(Icons.Default.Notifications, if (unreadNotifCount > 0) "Notifications (24h) • $unreadNotifCount" else "Notifications (24h)") { showMenu = false; unreadNotifCount = 0; screen = AppScreen.NOTIFICATIONS }
+                            MenuRow(Icons.Default.Person, "Blocked Riders (${riders.count { it.isBlocked }})") { showMenu = false; screen = AppScreen.ADMIN_BLOCKED }
                             MenuRow(Icons.Default.Chat, "Live Chat") { showMenu = false; chatTargetGroup = false; screen = AppScreen.LIVE_CHAT }
                             MenuRow(Icons.Default.Groups, "Captain Smart Group") { showMenu = false; chatTargetGroup = true; screen = AppScreen.GROUP_CHAT }
                             MenuRow(Icons.Default.Call, "Admin Call") {
@@ -1015,8 +1017,8 @@ fun CaptainSmartProApp(
                         upiId = upiId,
                         qrBitmap = adminQrBitmap,
                         qrLabel = adminQrLabel,
-                        isExpired = !riderUnlocked,
-                        price1M = price1M, disc1M = disc1M, price2M = price2M, disc2M = disc2M, price3M = price3M, disc3M = disc3M,
+                        isExpired = !riderUnlocked && !currentRider.isBlocked,
+                        price1M = price1M, isBlocked = currentRider.isBlocked, disc1M = disc1M, price2M = price2M, disc2M = disc2M, price3M = price3M, disc3M = disc3M,
                         onBack = { chatTargetGroup = false; screen = AppScreen.LIVE_CHAT },
                         onCloseApp = { (context as? ComponentActivity)?.finish() },
                         onPayUpi = { planLabel ->
@@ -1365,6 +1367,29 @@ fun CaptainSmartProApp(
                         onQueryChange = { riderSearchQuery = it }, onBack = { screen = AppScreen.ADMIN_DASHBOARD },
                         onInspect = { inspectRider = it; customDaysText = "30" }
                     )
+                    AppScreen.ADMIN_BLOCKED -> {
+                        val blockedList = riders.filter { it.isBlocked }
+                        Column(modifier = Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { screen = AppScreen.ADMIN_DASHBOARD }) { Text("← Back", color = Color.White, fontSize = 11.sp) }
+                            Text("Blocked Riders (${blockedList.size})", color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            if (blockedList.isEmpty()) {
+                                Text("No blocked riders.", color = Color.LightGray, fontSize = 12.sp)
+                            } else {
+                                LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(blockedList, key = { it.id }) { br ->
+                                        val reqs = chatItems.filter { it.phone == br.phone }
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(NavyPanel).border(1.dp, RedBtn, RoundedCornerShape(10.dp)).clickable { inspectRider = br; customDaysText = "30" }.padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text("${br.name} • ${br.phone} • ${br.vehicle.label}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                            Text("Requests/Messages: ${reqs.size} • Tap to review & Unblock", color = GoldSoft, fontSize = 11.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1830,13 +1855,22 @@ private fun SocialChip(item: SocialLinkItem, modifier: Modifier, onOpen: (String
 }
 
 @Composable
-private fun SubscriptionQrScreen(upiId: String, qrBitmap: Bitmap?, qrLabel: String, isExpired: Boolean, price1M: String, disc1M: String, price2M: String, disc2M: String, price3M: String, disc3M: String, onBack: () -> Unit, onCloseApp: () -> Unit, onPayUpi: (String) -> Unit, onSendProof: (String) -> Unit) {
+private fun SubscriptionQrScreen(upiId: String, qrBitmap: Bitmap?, qrLabel: String, isExpired: Boolean, isBlocked: Boolean = false, price1M: String, disc1M: String, price2M: String, disc2M: String, price3M: String, disc3M: String, onBack: () -> Unit, onCloseApp: () -> Unit, onPayUpi: (String) -> Unit, onSendProof: (String) -> Unit) {
     LazyColumn(modifier = Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onBack) { Text("Live Chat Proof", color = GoldSoft, fontSize = 11.sp) }
             }
-            if (isExpired) {
+            if (isBlocked) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Brush.verticalGradient(listOf(Color(0xFF7F1D1D), Color(0xFF450A0A)))).border(2.dp, RedBtn, RoundedCornerShape(12.dp)).padding(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text("Your ID is blocked", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text("Live Chat से Admin को मैसेज, फ़ोटो, वीडियो या रिक्वेस्ट भेजें। Admin अनब्लॉक करने पर ही ID खुलेगी।", color = GoldSoft, fontSize = 11.sp)
+                }
+            } else if (isExpired) {
                 Column(
                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Brush.verticalGradient(listOf(Color(0xFF991B1B), Color(0xFF450A0A)))).border(2.dp, GoldAccent, RoundedCornerShape(12.dp)).padding(12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -1925,6 +1959,9 @@ private fun LiveChatScreen(
             }
             Button(onClick = onOnlineCall, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp), colors = ButtonDefaults.buttonColors(containerColor = GreenBtn)) {
                 Text("Call", fontSize = 11.sp)
+            }
+            Button(onClick = onBack, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp), colors = ButtonDefaults.buttonColors(containerColor = RedBtn)) {
+                Text("Back", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -2195,6 +2232,48 @@ private fun NotificationsScreen(
     onDelete: (String) -> Unit,
     onClearAll: () -> Unit
 ) {
+    val context = LocalContext.current
+    var selectedNotif by remember { mutableStateOf<NotificationItem?>(null) }
+    var remainingSec by remember { mutableStateOf(0) }
+    var playingNotifAudio by remember { mutableStateOf(false) }
+    LaunchedEffect(playingNotifAudio) {
+        while (playingNotifAudio && remainingSec > 0) {
+            kotlinx.coroutines.delay(1000L)
+            remainingSec = (remainingSec - 1).coerceAtLeast(0)
+            if (remainingSec == 0) playingNotifAudio = false
+        }
+    }
+    selectedNotif?.let { sel ->
+        AlertDialog(
+            onDismissRequest = { playingNotifAudio = false; selectedNotif = null },
+            containerColor = NavyPanel,
+            title = { Text(sel.title, color = GoldAccent, fontSize = 14.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(sel.body, color = Color.White, fontSize = 12.sp)
+                    if (sel.body.startsWith("[AUDIO]")) {
+                        val mins = remainingSec / 60
+                        val secs = remainingSec % 60
+                        Text(String.format("Countdown: -%02d:%02d", mins, secs), color = Color(0xFF4ADE80), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Button(
+                            onClick = {
+                                if (!playingNotifAudio) {
+                                    if (remainingSec == 0) remainingSec = 60
+                                    playingNotifAudio = true
+                                } else {
+                                    playingNotifAudio = false
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = GreenBtn)
+                        ) { Text(if (playingNotifAudio) "Stop Audio" else "Play Audio", fontSize = 11.sp) }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { playingNotifAudio = false; selectedNotif = null }) { Text("CLOSE", color = GoldAccent) }
+            }
+        )
+    }
     Column(modifier = Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(onClick = onBack) { Text("← Back", color = Color.White, fontSize = 11.sp) }
@@ -2209,7 +2288,11 @@ private fun NotificationsScreen(
             LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(items, key = { it.id }) { n ->
                     Column(
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(NavyPanel).border(1.dp, BorderGold.copy(0.6f), RoundedCornerShape(10.dp)).padding(10.dp),
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(NavyPanel).border(1.dp, BorderGold.copy(0.6f), RoundedCornerShape(10.dp)).clickable {
+                            selectedNotif = n
+                            remainingSec = if (n.body.startsWith("[AUDIO]")) 60 else 0
+                            playingNotifAudio = false
+                        }.padding(10.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
