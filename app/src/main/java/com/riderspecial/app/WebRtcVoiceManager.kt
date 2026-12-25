@@ -23,7 +23,7 @@ data class VoiceSessionInfo(
     val peerName: String = "",
     val isAdminInitiated: Boolean = false,
     val isMuted: Boolean = false,
-    val isSpeakerOn: Boolean = false,
+    val isSpeakerOn: Boolean = true,
     val statusMessage: String = "Ready"
 )
 
@@ -36,27 +36,48 @@ class WebRtcVoiceManager(private val context: Context) {
     val sessionState: StateFlow<VoiceSessionInfo> = _sessionState.asStateFlow()
 
     fun startOnlineCall(peerName: String, isAdminInitiated: Boolean) {
+        val safePeer = peerName.ifBlank { "Admin" }
         _sessionState.value = VoiceSessionInfo(
             state = VoiceCallState.CONNECTING,
-            peerName = peerName,
+            peerName = safePeer,
             isAdminInitiated = isAdminInitiated,
             isMuted = false,
-            isSpeakerOn = false,
-            statusMessage = "Connecting live audio..."
+            isSpeakerOn = true,
+            statusMessage = "Online Live Call Ringing..."
         )
 
         val serviceIntent = Intent(context, CallForegroundService::class.java).apply {
             action = CallSessionBridge.ACTION_START_CALL
-            putExtra(CallSessionBridge.EXTRA_PEER_LABEL, peerName)
+            putExtra(CallSessionBridge.EXTRA_PEER_LABEL, safePeer)
             putExtra(CallSessionBridge.EXTRA_IS_ADMIN_CALL, isAdminInitiated)
             putExtra(CallSessionBridge.EXTRA_IS_OFFLINE_FALLBACK, false)
+            putExtra(CallSessionBridge.EXTRA_IS_RINGING, true)
         }
         startForegroundCallService(serviceIntent)
 
         configureAudioFocus(active = true)
+        applySpeakerRouting(speakerOn = true)
         _sessionState.value = _sessionState.value.copy(
             state = VoiceCallState.CONNECTED,
-            statusMessage = "Connected with $peerName"
+            statusMessage = "Connected with $safePeer"
+        )
+    }
+
+    fun markCallConnected(peerName: String? = null) {
+        val targetPeer = peerName?.takeIf { it.isNotBlank() }
+            ?: _sessionState.value.peerName.ifBlank { "Admin" }
+        val serviceIntent = Intent(context, CallForegroundService::class.java).apply {
+            action = CallSessionBridge.ACTION_START_CALL
+            putExtra(CallSessionBridge.EXTRA_PEER_LABEL, targetPeer)
+            putExtra(CallSessionBridge.EXTRA_IS_ADMIN_CALL, _sessionState.value.isAdminInitiated)
+            putExtra(CallSessionBridge.EXTRA_IS_OFFLINE_FALLBACK, false)
+            putExtra(CallSessionBridge.EXTRA_IS_RINGING, false)
+        }
+        startForegroundCallService(serviceIntent)
+        _sessionState.value = _sessionState.value.copy(
+            state = VoiceCallState.CONNECTED,
+            peerName = targetPeer,
+            statusMessage = "Connected with $targetPeer"
         )
     }
 
@@ -66,24 +87,31 @@ class WebRtcVoiceManager(private val context: Context) {
                 state = VoiceCallState.FAILED,
                 peerName = riderName,
                 isAdminInitiated = false,
+                isMuted = false,
+                isSpeakerOn = _sessionState.value.isSpeakerOn,
                 statusMessage = "Riders can only place online calls."
             )
             return
         }
 
+        val safeRider = riderName.ifBlank { "Rider" }
         val serviceIntent = Intent(context, CallForegroundService::class.java).apply {
             action = CallSessionBridge.ACTION_START_CALL
-            putExtra(CallSessionBridge.EXTRA_PEER_LABEL, riderName)
+            putExtra(CallSessionBridge.EXTRA_PEER_LABEL, safeRider)
             putExtra(CallSessionBridge.EXTRA_IS_ADMIN_CALL, true)
             putExtra(CallSessionBridge.EXTRA_IS_OFFLINE_FALLBACK, true)
+            putExtra(CallSessionBridge.EXTRA_IS_RINGING, false)
         }
         startForegroundCallService(serviceIntent)
 
+        configureAudioFocus(active = true)
         _sessionState.value = VoiceSessionInfo(
             state = VoiceCallState.OFFLINE_FALLBACK,
-            peerName = riderName,
+            peerName = safeRider,
             isAdminInitiated = true,
-            statusMessage = "Admin offline call routed for $riderName"
+            isMuted = false,
+            isSpeakerOn = true,
+            statusMessage = "Admin offline call routed for $safeRider"
         )
     }
 
@@ -92,19 +120,24 @@ class WebRtcVoiceManager(private val context: Context) {
         runCatching {
             audioManager?.isMicrophoneMute = nextMuted
         }
+        runCatching {
+            val muteIntent = Intent(context, CallForegroundService::class.java).apply {
+                action = CallSessionBridge.ACTION_TOGGLE_MUTE
+            }
+            context.startService(muteIntent)
+        }
         _sessionState.value = _sessionState.value.copy(isMuted = nextMuted)
         return nextMuted
     }
 
     fun toggleSpeaker(): Boolean {
         val nextSpeaker = !_sessionState.value.isSpeakerOn
+        applySpeakerRouting(speakerOn = nextSpeaker)
         runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                audioManager?.mode = if (nextSpeaker) AudioManager.MODE_IN_COMMUNICATION else AudioManager.MODE_NORMAL
-            } else {
-                @Suppress("DEPRECATION")
-                audioManager?.isSpeakerphoneOn = nextSpeaker
+            val speakerIntent = Intent(context, CallForegroundService::class.java).apply {
+                action = CallSessionBridge.ACTION_TOGGLE_SPEAKER
             }
+            context.startService(speakerIntent)
         }
         _sessionState.value = _sessionState.value.copy(isSpeakerOn = nextSpeaker)
         return nextSpeaker
@@ -127,6 +160,21 @@ class WebRtcVoiceManager(private val context: Context) {
         )
     }
 
+    private fun applySpeakerRouting(speakerOn: Boolean) {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                audioManager?.mode = if (speakerOn) {
+                    AudioManager.MODE_IN_COMMUNICATION
+                } else {
+                    AudioManager.MODE_NORMAL
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager?.isSpeakerphoneOn = speakerOn
+            }
+        }
+    }
+
     private fun startForegroundCallService(intent: Intent) {
         runCatching {
             ContextCompat.startForegroundService(context, intent)
@@ -135,7 +183,11 @@ class WebRtcVoiceManager(private val context: Context) {
 
     private fun configureAudioFocus(active: Boolean) {
         runCatching {
-            audioManager?.mode = if (active) AudioManager.MODE_IN_COMMUNICATION else AudioManager.MODE_NORMAL
+            audioManager?.mode = if (active) {
+                AudioManager.MODE_IN_COMMUNICATION
+            } else {
+                AudioManager.MODE_NORMAL
+            }
             if (!active) {
                 audioManager?.isMicrophoneMute = false
             }
