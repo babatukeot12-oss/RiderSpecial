@@ -219,21 +219,21 @@ class CaptainSmartAccessibilityService : AccessibilityService(), TextToSpeech.On
     }
 
     private fun extractFare(text: String): Int {
-        val regex = Regex("(?:₹|rs\.?|inr)\s*(\d+)", RegexOption.IGNORE_CASE)
+        val regex = Regex("""(?:₹|rs\.?|inr)\s*(\d+)""", RegexOption.IGNORE_CASE)
         val matches = regex.findAll(text).mapNotNull { it.groupValues.getOrNull(1)?.toIntOrNull() }.toList()
         if (matches.isEmpty()) return 0
         return matches.maxOrNull() ?: 0
     }
 
     private fun extractDistanceKm(text: String): Double {
-        val regex = Regex("(\d+(?:\.\d+)?)\s*km", RegexOption.IGNORE_CASE)
+        val regex = Regex("""(\d+(?:\.\d+)?)\s*km""", RegexOption.IGNORE_CASE)
         val matches = regex.findAll(text).mapNotNull { it.groupValues.getOrNull(1)?.toDoubleOrNull() }.toList()
         if (matches.isEmpty()) return 0.0
         return matches.maxOrNull() ?: 0.0
     }
 
     private fun recordHistory(rawText: String, distKm: Double, fare: Int) {
-        val clean = rawText.replace(Regex("\\s+"), " ").trim()
+        val clean = rawText.replace(Regex("""\s+"""), " ").trim()
         val entry = RideLogEntry(
             pickup = "Pickup",
             drop = clean.take(60).ifBlank { "Ride" },
