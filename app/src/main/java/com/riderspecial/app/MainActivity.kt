@@ -210,6 +210,24 @@ private data class UiStrings(
 )
 
 private fun stringsForLanguage(lang: String): UiStrings = when (lang) {
+    "Tamil" -> UiStrings(
+        "முகப்பு", "ரீசார்ஜ்", "இன்றைய பயணம்", "மொத்த பயணம்",
+        "பிக்அப் அதிகபட்சம் (Km)", "டிராப் அதிகபட்சம் (Km)", "குறைந்தபட்ச கட்டணம் + டிப் (₹)",
+        "Rapido மட்டும்", "குரல் / TTS", "அமைப்புகளை சேமி",
+        "குரல் எச்சரிக்கை இயக்கத்தில்", "குரல் எச்சரிக்கை நிறுத்தம்", "அமைப்புகள் சேமிக்கப்பட்டன", "திட்டம் முடிந்தது, முதலில் ரீசார்ஜ் செய்யவும்"
+    )
+    "Telugu" -> UiStrings(
+        "హోమ్", "రీఛార్జ్", "నేటి రైడ్స్", "మొత్తం రైడ్స్",
+        "పికప్ గరిష్టం (Km)", "డ్రాప్ గరిష్టం (Km)", "కనిష్ట ఛార్జీ + టిప్ (₹)",
+        "Rapido మాత్రమే", "వాయిస్ / TTS", "సెట్టింగ్స్ సేవ్ చేయండి",
+        "వాయిస్ అలర్ట్ ఆన్", "వాయిస్ అలర్ట్ ఆఫ్", "సెట్టింగ్స్ సేవ్ అయ్యాయి", "ప్లాన్ ముగిసింది, ముందుగా రీఛార్జ్ చేయండి"
+    )
+    "Malayalam" -> UiStrings(
+        "ഹോം", "റീചാർജ്", "ഇന്നത്തെ യാത്രകൾ", "മൊത്തം യാത്രകൾ",
+        "പിക്കപ്പ് പരമാവധി (Km)", "ഡ്രോപ്പ് പരമാവധി (Km)", "കുറഞ്ഞ നിരക്ക് + ടിപ്പ് (₹)",
+        "Rapido മാത്രം", "ശബ്ദം / TTS", "സെറ്റിംഗ്സ് സേവ് ചെയ്യുക",
+        "വോയ്സ് അലർട്ട് ഓൺ", "വോയ്സ് അലർട്ട് ഓഫ്", "സെറ്റിംഗ്സ് സേവ് ചെയ്തു", "പ്ലാൻ അവസാനിച്ചു, ആദ്യം റീചാർജ് ചെയ്യുക"
+    )
     "Hindi" -> UiStrings(
         "होम", "रिचार्ज", "आज की राइड", "कुल राइड",
         "पिकअप अधिकतम (Km)", "ड्रॉप अधिकतम (Km)", "न्यूनतम किराया + टिप (₹)",
@@ -428,13 +446,13 @@ fun CaptainSmartProApp(
     var wrongPassAttempts by remember { mutableStateOf(prefs.getInt("wrong_pass_attempts", 0)) }
     var lockoutUntilMillis by remember { mutableStateOf(prefs.getLong("lockout_until_millis", 0L)) }
     LaunchedEffect(Unit) {
-        if (!prefs.getBoolean("auth_v13_migrated", false)) {
+        if (!prefs.getBoolean("auth_v23_migrated", false)) {
             wrongPassAttempts = 0
             lockoutUntilMillis = 0L
             prefs.edit()
                 .putInt("wrong_pass_attempts", 0)
                 .putLong("lockout_until_millis", 0L)
-                .putBoolean("auth_v13_migrated", true)
+                .putBoolean("auth_v23_migrated", true)
                 .apply()
         }
     }
@@ -450,6 +468,7 @@ fun CaptainSmartProApp(
     var adminQrLabel by remember { mutableStateOf("Default UPI QR") }
     var newRiderPlanDays by remember { mutableStateOf(prefs.getString("new_rider_plan_days", "7") ?: "7") }
     var oldRiderPlanDays by remember { mutableStateOf(prefs.getString("old_rider_plan_days", "3") ?: "3") }
+    var unreadNotifCount by remember { mutableStateOf(0) }
     var notifications by remember {
         mutableStateOf(
             listOf(
@@ -895,7 +914,7 @@ fun CaptainSmartProApp(
                         if (!isAdminScreen) {
                             MenuRow(Icons.Default.Person, "My Profile / Login") { showMenu = false; screen = AppScreen.RIDER_HOME }
                             MenuRow(Icons.Default.QrCode2, "Subscription Plan & QR") { showMenu = false; screen = AppScreen.SUBSCRIPTION_QR }
-                            MenuRow(Icons.Default.Notifications, "Notifications (24h)") { showMenu = false; screen = AppScreen.NOTIFICATIONS }
+                            MenuRow(Icons.Default.Notifications, if (unreadNotifCount > 0) "Notifications (24h) • $unreadNotifCount" else "Notifications (24h)") { showMenu = false; unreadNotifCount = 0; screen = AppScreen.NOTIFICATIONS }
                             MenuRow(Icons.Default.Chat, "Live Chat") { showMenu = false; chatTargetGroup = false; screen = AppScreen.LIVE_CHAT }
                             MenuRow(Icons.Default.Groups, "Captain Smart Group") { showMenu = false; chatTargetGroup = true; screen = AppScreen.GROUP_CHAT }
                             MenuRow(Icons.Default.Call, "Admin Call") {
@@ -911,6 +930,7 @@ fun CaptainSmartProApp(
                             MenuRow(Icons.Default.Language, "Language ($selectedLanguage)") { showMenu = false; showLangDialog = true }
                             MenuRow(Icons.Default.Info, "About") { showMenu = false; showAboutDialog = true }
                         } else {
+                            MenuRow(Icons.Default.Notifications, if (unreadNotifCount > 0) "Notifications (24h) • $unreadNotifCount" else "Notifications (24h)") { showMenu = false; unreadNotifCount = 0; screen = AppScreen.NOTIFICATIONS }
                             MenuRow(Icons.Default.Groups, "Captain Smart Group") { showMenu = false; chatTargetGroup = true; screen = AppScreen.GROUP_CHAT }
                             MenuRow(Icons.Default.ManageAccounts, "Subscription Plan") { showMenu = false; showQrDialog = true }
                             MenuRow(Icons.Default.QrCode2, "Plans, Discounts, UPI & QR") { showMenu = false; showQrDialog = true }
@@ -1009,6 +1029,7 @@ fun CaptainSmartProApp(
                             } else "Live Chat • Proof: 1 Month Plan (₹$price1M)",
                             autoDeleteNote = if (isGroup) "24h auto-delete • Numbers hidden" else "12h auto-delete • Waiting Admin Approval",
                             items = activeChatItems.filter { it.isGroup == isGroup },
+                            isGroupChat = isGroup,
                             isAdmin = false, draft = draftChat, attachedLabel = attachedLabel,
                             isRecordingAudio = isRecordingAudio,
                             audioRecordSeconds = audioRecordSeconds,
@@ -1841,6 +1862,7 @@ private fun SubscriptionQrScreen(upiId: String, qrBitmap: Bitmap?, qrLabel: Stri
 @Composable
 private fun LiveChatScreen(
     title: String, autoDeleteNote: String, items: List<ChatProofItem>, isAdmin: Boolean,
+    isGroupChat: Boolean = false,
     draft: String, attachedLabel: String?,
     isRecordingAudio: Boolean = false,
     audioRecordSeconds: Int = 0,
@@ -1961,10 +1983,10 @@ private fun LiveChatScreen(
                             )
                         }
                         if (item.isPhoto || item.isVideo || item.isAudio || item.mediaUri != null) {
-                            Text("Download to Gallery", color = GoldAccent, fontSize = 11.sp, modifier = Modifier.clickable { onDownloadMedia(item) })
+                            Text("Download", color = GoldAccent, fontSize = 11.sp, modifier = Modifier.clickable { onDownloadMedia(item) })
                         }
                     }
-                    if (isAdmin || item.status == ProofStatus.PENDING) {
+                    if (!isGroupChat && (isAdmin || item.status == ProofStatus.PENDING)) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
                                 Button(onClick = { onApprove(item, 30) }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp), colors = ButtonDefaults.buttonColors(containerColor = GreenBtn)) { Text("+30d", fontSize = 10.sp) }
@@ -2150,6 +2172,9 @@ private fun NotificationsScreen(
                             Text("Remove", color = Color(0xFFFCA5A5), fontSize = 10.sp, modifier = Modifier.clickable { onDelete(n.id) })
                         }
                         Text(n.body, color = Color.White, fontSize = 12.sp)
+                        if (n.body.startsWith("[AUDIO]") || n.body.startsWith("[PHOTO]") || n.body.startsWith("[VIDEO]")) {
+                            Text("24h Auto-Delete • Tap Remove to clear", color = GoldAccent, fontSize = 10.sp)
+                        }
                     }
                 }
             }
