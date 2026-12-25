@@ -17,61 +17,100 @@ class RideAutoAcceptService : AccessibilityService() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var retryRunnable: Runnable? = null
+    private var slowRetryRunnable: Runnable? = null
     private var retryCount = 0
+    private var slowRetryStep = 0
     private var lastHandledSignature = ""
     private var lastHandledAtMs = 0L
 
     private val acceptKeywords = listOf(
-        "accept", "accept ride", "accept order",
-        "स्वीकार", "राइड स्वीकार", "ऑर्डर स्वीकार",
-        "গ্রহণ", "গ্ৰহণ", "স্বীকাৰ",
-        "ஏற்க", "ஏற்றுக்கொள்", "பயணத்தை ஏற்க",
-        "అంగీకరించు", "రైడ్ అంగీకరించు",
-        "ಒಪ್ಪಿಕೊಳ್ಳಿ", "ಅಂಗೀಕರಿಸಿ",
-        "അംഗീകരിക്കുക", "സ്വീകരിക്കുക",
-        "स्वीकारा", "मान्य करा",
-        "સ્વીકારો", "મંજૂર કરો",
-        "ਸਵੀਕਾਰ ਕਰੋ",
-        "গ্রহণ করুন", "গ্ৰহণ কৰক"
+        "accept", "accept ride", "accept order", "confirm", "book",
+        "स्वीकार", "राइड स्वीकार", "ऑर्डर स्वीकार", "कन्फर्म",
+        "গ্রহণ", "ग्रहण", "স্বীকার", "নিশ্চিত",
+        "ஏற்க", "ஏற்றுக்கொள்", "பயணத்தை ஏற்க", "உறுதி",
+        "అంగీకరించు", "రైడ్ అంగీకరించు", "నిర్ధారించు",
+        "ಒಪ್ಪಿಕೊಳ್ಳಿ", "ಅಂಗೀಕರಿಸಿ", "ದೃಢೀಕರಿಸಿ",
+        "സ്വീകരിക്കുക", "സ്വീകരിക്കുക", "സ്ഥിരീകരിക്കുക",
+        "स्वीकारा", "मान्य करा", "पुष्टी",
+        "સ્વીકારો", "મંજૂર કરો", "ખાતરી",
+        "ਸਵੀਕਾਰ ਕਰੋ", "ਪੁਸ਼ਟੀ"
     )
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
 
-        val prefs = getSharedPreferences("csp_prefs", Context.MODE_PRIVATE)
-        val autoAcceptOn = prefs.getBoolean("auto_accept_on", false)
-        val planExpiresAt = prefs.getLong("plan_expires_at", 0L)
-        if (!autoAcceptOn || planExpiresAt <= System.currentTimeMillis()) return
+        if (!AutoAcceptGateConfig.isPlanActive) {
+            cancelPendingRetries()
+            return
+        }
+
+        val cspPrefs = getSharedPreferences("csp_prefs", Context.MODE_PRIVATE)
+        val mainPrefs = getSharedPreferences("captain_smart_pro_prefs", Context.MODE_PRIVATE)
+
+        val autoAcceptOn = cspPrefs.getBoolean("auto_accept_on", AutoAcceptGateConfig.autoAcceptEnabled)
+        if (!autoAcceptOn) {
+            cancelPendingRetries()
+            return
+        }
+
+        val planExpiresAt = cspPrefs.getLong("plan_expires_at", 0L)
+        if (planExpiresAt > 0L && planExpiresAt <= System.currentTimeMillis()) {
+            cancelPendingRetries()
+            return
+        }
 
         val pkg = (event.packageName?.toString() ?: "").lowercase(Locale.ROOT)
-        val onlyRapido = prefs.getBoolean("only_rapido", true)
-        if (onlyRapido && pkg.isNotBlank() && !pkg.contains("rapido")) return
+        val onlyRapido = mainPrefs.getBoolean("only_rapido", cspPrefs.getBoolean("only_rapido", true))
+        val olaUberEnabled = mainPrefs.getBoolean("ola_uber_enabled", cspPrefs.getBoolean("ola_uber_enabled", false))
+
+        if (pkg.isNotBlank()) {
+            val isRapido = pkg.contains("rapido")
+            val isOlaUber = pkg.contains("ola") || pkg.contains("uber")
+            if (onlyRapido && !isRapido && !(olaUberEnabled && isOlaUber)) {
+                return
+            }
+            if (!onlyRapido && olaUberEnabled && !isRapido && !isOlaUber) {
+                return
+            }
+        }
 
         val root = rootInActiveWindow ?: return
         val texts = mutableListOf<String>()
         collectTexts(root, texts)
         val joinedText = texts.joinToString(" | ")
+        val lowerText = joinedText.lowercase(Locale.ROOT)
 
         val parsed = parseRideTelemetry(joinedText)
-        val parcelMode = prefs.getBoolean("parcel_on", false)
-        val isParcelRide = joinedText.lowercase(Locale.ROOT).contains("parcel") ||
-            joinedText.lowercase(Locale.ROOT).contains("package") ||
+        val parcelMode = mainPrefs.getBoolean(
+            "parcel_only_mode",
+            cspPrefs.getBoolean("parcel_on", AutoAcceptGateConfig.parcelOnlyMode)
+        )
+        val isParcelRide = lowerText.contains("parcel") ||
+            lowerText.contains("package") ||
             joinedText.contains("पार्सल")
 
-        if (parcelMode && !isParcelRide && joinedText.lowercase(Locale.ROOT).contains("passenger")) {
+        if (parcelMode && !isParcelRide && lowerText.contains("passenger")) {
             return
         }
 
-        val pickupFilterOn = prefs.getBoolean("pickup_filter_on", false)
-        val maxPickupKm = prefs.getString("pickup_km", "50")?.toDoubleOrNull() ?: 50.0
-        val dropFilterOn = prefs.getBoolean("drop_filter_on", false)
-        val maxDropKm = prefs.getString("drop_km", "100")?.toDoubleOrNull() ?: 100.0
-        val minFareFilterOn = prefs.getBoolean("min_fare_filter_on", false)
-        val minFare = prefs.getString("min_fare", "50")?.toIntOrNull() ?: 50
+        val pickupFilterOn = cspPrefs.getBoolean("pickup_filter_on", true)
+        val maxPickupKm = mainPrefs.getString("pickup_max", null)?.toDoubleOrNull()
+            ?: cspPrefs.getString("pickup_km", null)?.toDoubleOrNull()
+            ?: AutoAcceptGateConfig.maxPickupKm
+
+        val dropFilterOn = cspPrefs.getBoolean("drop_filter_on", true)
+        val maxDropKm = mainPrefs.getString("drop_max", null)?.toDoubleOrNull()
+            ?: cspPrefs.getString("drop_km", null)?.toDoubleOrNull()
+            ?: AutoAcceptGateConfig.maxDropKm
+
+        val minFareFilterOn = cspPrefs.getBoolean("min_fare_filter_on", true)
+        val minFare = mainPrefs.getString("min_fare_tip", null)?.toIntOrNull()
+            ?: cspPrefs.getString("min_fare", null)?.toIntOrNull()
+            ?: AutoAcceptGateConfig.minFareRupees
 
         if (pickupFilterOn && parsed.pickupKm > 0.0 && maxPickupKm > 0.0 && parsed.pickupKm > maxPickupKm) return
         if (dropFilterOn && parsed.dropKm > 0.0 && maxDropKm > 0.0 && parsed.dropKm > maxDropKm) return
-        if (minFareFilterOn && parsed.totalFare > 0 && parsed.totalFare < minFare) return
+        if (minFareFilterOn && parsed.totalFare > 0 && minFare > 0 && parsed.totalFare < minFare) return
 
         val targetNode = findAcceptNode(root) ?: return
         val signature = "${parsed.pickupKm}_${parsed.dropKm}_${parsed.totalFare}_${targetNode.text}"
@@ -81,24 +120,33 @@ class RideAutoAcceptService : AccessibilityService() {
             lastHandledSignature = signature
             lastHandledAtMs = now
             retryCount = 0
+            slowRetryStep = 0
         }
 
         cancelPendingRetries()
+
         // 0.00ms immediate attempt
         if (tryClickNodeOrGesture(targetNode)) {
             sendVerifiedAccepted(parsed, parcelMode, retryCount + 1)
             return
         }
 
-        // Continuous fast retry loop (1ms, 2ms, 3ms... up to 60 attempts)
+        // Continuous fast retry loop (1ms..25ms up to 60 attempts), then ongoing backoff
         scheduleRetryLoop(parsed, parcelMode)
     }
 
     private fun scheduleRetryLoop(parsed: RideTelemetry, parcelMode: Boolean) {
         retryRunnable = object : Runnable {
             override fun run() {
-                val prefs = getSharedPreferences("csp_prefs", Context.MODE_PRIVATE)
-                if (!prefs.getBoolean("auto_accept_on", false)) return
+                if (!AutoAcceptGateConfig.isPlanActive) {
+                    cancelPendingRetries()
+                    return
+                }
+                val cspPrefs = getSharedPreferences("csp_prefs", Context.MODE_PRIVATE)
+                if (!cspPrefs.getBoolean("auto_accept_on", AutoAcceptGateConfig.autoAcceptEnabled)) {
+                    cancelPendingRetries()
+                    return
+                }
 
                 val root = rootInActiveWindow
                 val node = if (root != null) findAcceptNode(root) else null
@@ -112,21 +160,61 @@ class RideAutoAcceptService : AccessibilityService() {
                 if (retryCount < 60) {
                     val delayMs = retryCount.coerceIn(1, 25).toLong()
                     mainHandler.postDelayed(this, delayMs)
+                } else {
+                    scheduleSlowBackoffLoop(parsed, parcelMode)
                 }
             }
         }
         mainHandler.postDelayed(retryRunnable!!, 1L)
     }
 
+    private fun scheduleSlowBackoffLoop(parsed: RideTelemetry, parcelMode: Boolean) {
+        slowRetryRunnable = object : Runnable {
+            override fun run() {
+                if (!AutoAcceptGateConfig.isPlanActive) {
+                    cancelPendingRetries()
+                    return
+                }
+                val cspPrefs = getSharedPreferences("csp_prefs", Context.MODE_PRIVATE)
+                if (!cspPrefs.getBoolean("auto_accept_on", AutoAcceptGateConfig.autoAcceptEnabled)) {
+                    cancelPendingRetries()
+                    return
+                }
+
+                val root = rootInActiveWindow
+                val node = if (root != null) findAcceptNode(root) else null
+                retryCount += 1
+                slowRetryStep += 1
+
+                if (node != null && tryClickNodeOrGesture(node)) {
+                    sendVerifiedAccepted(parsed, parcelMode, retryCount)
+                    return
+                }
+
+                val delayMs = when (slowRetryStep) {
+                    1 -> 1000L
+                    2 -> 2000L
+                    3 -> 3000L
+                    else -> 12000L
+                }
+                mainHandler.postDelayed(this, delayMs)
+            }
+        }
+        mainHandler.postDelayed(slowRetryRunnable!!, 1000L)
+    }
+
     private fun cancelPendingRetries() {
         retryRunnable?.let { mainHandler.removeCallbacks(it) }
+        slowRetryRunnable?.let { mainHandler.removeCallbacks(it) }
         retryRunnable = null
+        slowRetryRunnable = null
     }
 
     private fun tryClickNodeOrGesture(node: AccessibilityNodeInfo): Boolean {
         if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
             return true
         }
+
         var parent = node.parent
         var depth = 0
         while (parent != null && depth < 4) {
@@ -136,6 +224,7 @@ class RideAutoAcceptService : AccessibilityService() {
             parent = parent.parent
             depth++
         }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             val rect = Rect()
             node.getBoundsInScreen(rect)
@@ -149,6 +238,7 @@ class RideAutoAcceptService : AccessibilityService() {
                 return dispatchGesture(gesture, null, null)
             }
         }
+
         return false
     }
 
@@ -185,15 +275,15 @@ class RideAutoAcceptService : AccessibilityService() {
     )
 
     private fun parseRideTelemetry(text: String): RideTelemetry {
-        val kmMatches = Regex("""(\d+(?:\.\d+)?)\s*(?:km|KM|किमी|கி\.மீ|కి\.మీ|ಕಿ\.ಮೀ)""")
-            .findAll(text)
+        val kmRegex = Regex("""(\d+(?:\.\d+)?)\s*(?:km|KM|किमी|கி\.மீ|మీ|ಕಿ\.ಮೀ|കി\.മീ)""")
+        val kmMatches = kmRegex.findAll(text)
             .mapNotNull { it.groupValues.getOrNull(1)?.toDoubleOrNull() }
             .toList()
         val pickupKm = kmMatches.getOrNull(0) ?: 0.0
         val dropKm = kmMatches.getOrNull(1) ?: 0.0
 
-        val fareMatches = Regex("""(?:₹|Rs\.?|INR)\s*(\d+)""")
-            .findAll(text)
+        val fareRegex = Regex("""(?:₹|Rs\.?|INR)\s*(\d+)""", RegexOption.IGNORE_CASE)
+        val fareMatches = fareRegex.findAll(text)
             .mapNotNull { it.groupValues.getOrNull(1)?.toIntOrNull() }
             .toList()
         val totalFare = fareMatches.maxOrNull() ?: 0
