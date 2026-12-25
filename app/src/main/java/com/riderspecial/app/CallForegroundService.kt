@@ -15,11 +15,18 @@ import androidx.core.app.NotificationCompat
 object CallSessionBridge {
     const val ACTION_START_CALL = "com.riderspecial.app.ACTION_START_CALL"
     const val ACTION_STOP_CALL = "com.riderspecial.app.ACTION_STOP_CALL"
+    const val ACTION_TOGGLE_MUTE = "com.riderspecial.app.ACTION_TOGGLE_MUTE"
+    const val ACTION_TOGGLE_SPEAKER = "com.riderspecial.app.ACTION_TOGGLE_SPEAKER"
+
     const val EXTRA_PEER_LABEL = "extra_peer_label"
     const val EXTRA_IS_ADMIN_CALL = "extra_is_admin_call"
     const val EXTRA_IS_OFFLINE_FALLBACK = "extra_is_offline_fallback"
+    const val EXTRA_IS_RINGING = "extra_is_ringing"
 
     @Volatile var isCallActive: Boolean = false
+    @Volatile var isRinging: Boolean = false
+    @Volatile var isMuted: Boolean = false
+    @Volatile var isSpeakerOn: Boolean = true
     @Volatile var currentPeer: String = ""
     @Volatile var currentModeLabel: String = "Idle"
 }
@@ -37,19 +44,43 @@ class CallForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             CallSessionBridge.ACTION_STOP_CALL -> {
-                CallSessionBridge.isCallActive = false
-                CallSessionBridge.currentPeer = ""
-                CallSessionBridge.currentModeLabel = "Idle"
+                resetSessionState()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
             }
+
+            CallSessionBridge.ACTION_TOGGLE_MUTE -> {
+                CallSessionBridge.isMuted = !CallSessionBridge.isMuted
+                if (CallSessionBridge.isCallActive) {
+                    updateForegroundNotification(
+                        peer = CallSessionBridge.currentPeer.ifBlank { "Admin" },
+                        modeLabel = CallSessionBridge.currentModeLabel
+                    )
+                }
+                return START_STICKY
+            }
+
+            CallSessionBridge.ACTION_TOGGLE_SPEAKER -> {
+                CallSessionBridge.isSpeakerOn = !CallSessionBridge.isSpeakerOn
+                if (CallSessionBridge.isCallActive) {
+                    updateForegroundNotification(
+                        peer = CallSessionBridge.currentPeer.ifBlank { "Admin" },
+                        modeLabel = CallSessionBridge.currentModeLabel
+                    )
+                }
+                return START_STICKY
+            }
+
             else -> {
-                val peer = intent?.getStringExtra(CallSessionBridge.EXTRA_PEER_LABEL) ?: "Admin"
+                val peer = intent?.getStringExtra(CallSessionBridge.EXTRA_PEER_LABEL)
+                    ?: CallSessionBridge.currentPeer.ifBlank { "Admin" }
                 val isAdminCall = intent?.getBooleanExtra(CallSessionBridge.EXTRA_IS_ADMIN_CALL, false) ?: false
                 val isOfflineFallback = intent?.getBooleanExtra(CallSessionBridge.EXTRA_IS_OFFLINE_FALLBACK, false) ?: false
+                val isRinging = intent?.getBooleanExtra(CallSessionBridge.EXTRA_IS_RINGING, false) ?: false
 
                 CallSessionBridge.isCallActive = true
+                CallSessionBridge.isRinging = isRinging
                 CallSessionBridge.currentPeer = peer
                 CallSessionBridge.currentModeLabel = when {
                     isAdminCall && isOfflineFallback -> "Admin Offline Call"
@@ -57,19 +88,31 @@ class CallForegroundService : Service() {
                     else -> "Rider Online Call"
                 }
 
-                val notification = buildNotification(peer, CallSessionBridge.currentModeLabel)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    startForeground(
-                        notificationId,
-                        notification,
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-                    )
-                } else {
-                    startForeground(notificationId, notification)
-                }
+                updateForegroundNotification(peer, CallSessionBridge.currentModeLabel)
                 return START_STICKY
             }
         }
+    }
+
+    private fun updateForegroundNotification(peer: String, modeLabel: String) {
+        val notification = buildNotification(peer, modeLabel)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                notificationId,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            )
+        } else {
+            startForeground(notificationId, notification)
+        }
+    }
+
+    private fun resetSessionState() {
+        CallSessionBridge.isCallActive = false
+        CallSessionBridge.isRinging = false
+        CallSessionBridge.isMuted = false
+        CallSessionBridge.currentPeer = ""
+        CallSessionBridge.currentModeLabel = "Idle"
     }
 
     private fun createNotificationChannel() {
@@ -95,10 +138,16 @@ class CallForegroundService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val statusText = if (CallSessionBridge.isRinging) {
+            "Ringing: $peer"
+        } else {
+            "Connected: $peer"
+        }
+
         return NotificationCompat.Builder(this, channelId)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle("Captain Smart Pro • $modeLabel")
-            .setContentText("Connected: $peer")
+            .setContentText(statusText)
             .setContentIntent(pendingIntent)
             .setOngoing(true)
             .build()
@@ -106,8 +155,12 @@ class CallForegroundService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
-        CallSessionBridge.isCallActive = false
+        resetSessionState()
         super.onDestroy()
     }
 }
