@@ -2492,7 +2492,7 @@ private fun NotificationsScreen(
                             onClick = {
                                 if (!playingNotifAudio) {
                                     elapsedSec = 0
-                                    val regex = Regex("rec_(\d+)s")
+                                    val regex = Regex("rec_(\\d+)s")
                                     durationSec = regex.find(sel.body)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
                                     val prefsAudio = context.getSharedPreferences("captain_smart_pro_prefs", Context.MODE_PRIVATE)
                                     val savedPath = prefsAudio.getString("last_audio_path", null)
