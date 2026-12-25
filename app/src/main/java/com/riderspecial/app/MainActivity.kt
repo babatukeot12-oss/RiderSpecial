@@ -293,6 +293,36 @@ private fun localeForLanguage(lang: String): Locale = when (lang) {
     else -> Locale("en", "IN")
 }
 
+private fun ttsMessageForKey(lang: String, key: String): String = when (key) {
+    "welcome" -> when (lang) {
+        "Hindi" -> "सर, आपका स्वागत है"
+        "Assamese" -> "ছাৰ, আপোনাক স্বাগতম"
+        "Bengali" -> "স্যার, আপনাকে স্বাগতম"
+        "Tamil" -> "சார், உங்களை வரவேற்கிறோம்"
+        "Telugu" -> "సార్, మీకు స్వాగతం"
+        "Kannada" -> "ಸರ್, ನಿಮಗೆ ಸ್ವಾಗತ"
+        "Malayalam" -> "സാർ, സ്വാഗതം"
+        "Marathi" -> "सर, तुमचे स्वागत आहे"
+        "Gujarati" -> "સર, તમારું સ્વાગત છે"
+        "Punjabi" -> "ਸਰ, ਤੁਹਾਡਾ ਸਵਾਗਤ ਹੈ"
+        else -> "Sir welcome"
+    }
+    "ride_accepted" -> when (lang) {
+        "Hindi" -> "राइड एक्सेप्ट हो गई"
+        "Assamese" -> "ৰাইড গ্ৰহণ কৰা হ'ল"
+        "Bengali" -> "রাইড গ্রহণ করা হয়েছে"
+        "Tamil" -> "பயணம் ஏற்கப்பட்டது"
+        "Telugu" -> "రైడ్ అంగీకరించబడింది"
+        "Kannada" -> "ರೈಡ್ ಸ್ವೀಕರಿಸಲಾಗಿದೆ"
+        "Malayalam" -> "യാത്ര സ്വീകരിച്ചു"
+        "Marathi" -> "राइड स्वीकारली गेली"
+        "Gujarati" -> "રાઇડ સ્વીકારવામાં આવી"
+        "Punjabi" -> "ਰਾਈਡ ਸਵੀਕਾਰ ਕਰ ਲਈ ਗਈ ਹੈ"
+        else -> "Ride accepted"
+    }
+    else -> stringsForLanguage(lang).ttsSaved
+}
+
 @Suppress("DEPRECATION")
 private fun setSpeakerphoneCompat(audioManager: AudioManager?, enabled: Boolean) {
     audioManager?.isSpeakerphoneOn = enabled
@@ -399,7 +429,12 @@ class MainActivity : ComponentActivity() {
                 CaptainSmartProApp(
                     onSpeak = { msg, locale ->
                         if (ttsReady && AutoAcceptGateConfig.ttsEnabled) {
-                            tts?.language = locale
+                            val avail = tts?.isLanguageAvailable(locale) ?: TextToSpeech.LANG_MISSING_DATA
+                            if (avail >= TextToSpeech.LANG_AVAILABLE) {
+                                tts?.language = locale
+                            } else {
+                                tts?.language = Locale("hi", "IN")
+                            }
                             tts?.speak(msg, TextToSpeech.QUEUE_FLUSH, null, "ui_tts")
                         }
                     },
@@ -948,7 +983,6 @@ fun CaptainSmartProApp(
                             MenuRow(Icons.Default.Person, "My Profile / Login") { showMenu = false; screen = AppScreen.RIDER_HOME }
                             MenuRow(Icons.Default.QrCode2, "Subscription Plan & QR") { showMenu = false; screen = AppScreen.SUBSCRIPTION_QR }
                             MenuRow(Icons.Default.Notifications, if (unreadNotifCount > 0) "Notifications (24h) • $unreadNotifCount" else "Notifications (24h)") { showMenu = false; unreadNotifCount = 0; screen = AppScreen.NOTIFICATIONS }
-                            MenuRow(Icons.Default.Person, "Blocked Riders (${riders.count { it.isBlocked }})") { showMenu = false; screen = AppScreen.ADMIN_BLOCKED }
                             MenuRow(Icons.Default.Chat, "Live Chat") { showMenu = false; chatTargetGroup = false; screen = AppScreen.LIVE_CHAT }
                             MenuRow(Icons.Default.Groups, "Captain Smart Group") { showMenu = false; chatTargetGroup = true; screen = AppScreen.GROUP_CHAT }
                             MenuRow(Icons.Default.Call, "Admin Call") {
@@ -965,6 +999,7 @@ fun CaptainSmartProApp(
                             MenuRow(Icons.Default.Info, "About") { showMenu = false; showAboutDialog = true }
                         } else {
                             MenuRow(Icons.Default.Notifications, if (unreadNotifCount > 0) "Notifications (24h) • $unreadNotifCount" else "Notifications (24h)") { showMenu = false; unreadNotifCount = 0; screen = AppScreen.NOTIFICATIONS }
+                            MenuRow(Icons.Default.Person, "Blocked Riders (${riders.count { it.isBlocked }})") { showMenu = false; screen = AppScreen.ADMIN_BLOCKED }
                             MenuRow(Icons.Default.Groups, "Captain Smart Group") { showMenu = false; chatTargetGroup = true; screen = AppScreen.GROUP_CHAT }
                             MenuRow(Icons.Default.ManageAccounts, "Subscription Plan") { showMenu = false; showQrDialog = true }
                             MenuRow(Icons.Default.QrCode2, "Plans, Discounts, UPI & QR") { showMenu = false; showQrDialog = true }
@@ -1089,7 +1124,7 @@ fun CaptainSmartProApp(
                                     Toast.makeText(context, "Waiting for Admin group call invite", Toast.LENGTH_SHORT).show()
                                 }
                             },
-                            onDraftChange = { draftChat = it }, onBack = { screen = if (riderUnlocked) AppScreen.RIDER_HOME else AppScreen.SUBSCRIPTION_QR },
+                            onDraftChange = { draftChat = it }, onBack = { screen = if (riderUnlocked) AppScreen.RIDER_HOME else AppScreen.SUBSCRIPTION_QR }, onGoRiderHome = { screen = AppScreen.RIDER_HOME },
                             onPickMedia = { mediaPickerLauncher.launch("*/*") },
                             onAudioRec = {
                                 if (!isRecordingAudio) {
@@ -1680,7 +1715,7 @@ fun CaptainSmartProApp(
                                 showLangDialog = false
                                 screen = AppScreen.RIDER_HOME
                                 val loc = localeForLanguage(lang)
-                                onSpeak("${stringsForLanguage(lang).homeTitle} - $lang", loc)
+                                onSpeak("${stringsForLanguage(lang).homeTitle}. ${ttsMessageForKey(lang, "welcome")}", loc)
                             }.padding(horizontal = 8.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -1985,7 +2020,7 @@ private fun LiveChatScreen(
     pendingMediaPreview: String? = null,
     showGroupInviteBadge: Boolean = false,
     onInviteGroupCall: () -> Unit = {},
-    onDraftChange: (String) -> Unit, onBack: () -> Unit,
+    onDraftChange: (String) -> Unit, onBack: () -> Unit, onGoRiderHome: () -> Unit = onBack,
     onPickMedia: () -> Unit, onAudioRec: () -> Unit,
     onConfirmPendingMedia: () -> Unit = {},
     onRejectPendingMedia: () -> Unit = {},
@@ -2013,7 +2048,7 @@ private fun LiveChatScreen(
             Button(onClick = onOnlineCall, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp), colors = ButtonDefaults.buttonColors(containerColor = GreenBtn)) {
                 Text("Call", fontSize = 11.sp)
             }
-            Button(onClick = onBack, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp), colors = ButtonDefaults.buttonColors(containerColor = RedBtn)) {
+            Button(onClick = onGoRiderHome, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp), colors = ButtonDefaults.buttonColors(containerColor = RedBtn)) {
                 Text("Back", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             }
         }
