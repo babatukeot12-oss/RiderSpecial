@@ -136,6 +136,7 @@ enum class AppScreen {
     ADMIN_DASHBOARD,
     ADMIN_RIDERS,
     ADMIN_BLOCKED,
+    ADMIN_SUBSCRIBED,
     NOTIFICATIONS
 }
 
@@ -829,7 +830,7 @@ fun CaptainSmartProApp(
         }
     }
 
-    val isAdminScreen = screen == AppScreen.ADMIN_LOCK || screen == AppScreen.ADMIN_DASHBOARD || screen == AppScreen.ADMIN_RIDERS || screen == AppScreen.ADMIN_BLOCKED
+    val isAdminScreen = screen == AppScreen.ADMIN_LOCK || screen == AppScreen.ADMIN_DASHBOARD || screen == AppScreen.ADMIN_RIDERS || screen == AppScreen.ADMIN_BLOCKED || screen == AppScreen.ADMIN_SUBSCRIBED
 
     LaunchedEffect(Unit) {
         val savedQrPath = prefs.getString("admin_qr_path", null)
@@ -1001,7 +1002,7 @@ fun CaptainSmartProApp(
                             MenuRow(Icons.Default.Notifications, if (unreadNotifCount > 0) "Notifications (24h) • $unreadNotifCount" else "Notifications (24h)") { showMenu = false; unreadNotifCount = 0; screen = AppScreen.NOTIFICATIONS }
                             MenuRow(Icons.Default.Person, "Blocked Riders (${riders.count { it.isBlocked }})") { showMenu = false; screen = AppScreen.ADMIN_BLOCKED }
                             MenuRow(Icons.Default.Groups, "Captain Smart Group") { showMenu = false; chatTargetGroup = true; screen = AppScreen.GROUP_CHAT }
-                            MenuRow(Icons.Default.ManageAccounts, "Subscription Plan") { showMenu = false; showQrDialog = true }
+                            MenuRow(Icons.Default.ManageAccounts, "Subscription Plan (${riders.count { it.validityDays > 0 && !it.isBlocked }})") { showMenu = false; screen = AppScreen.ADMIN_SUBSCRIBED }
                             MenuRow(Icons.Default.QrCode2, "Plans, Discounts, UPI & QR") { showMenu = false; showQrDialog = true }
                             MenuRow(Icons.Default.Link, "Social Media Links") { showMenu = false; showSocialEditDialog = true }
                             MenuRow(Icons.Default.CardGiftcard, "Refer & Earn Settings") { showMenu = false; showReferralDialog = true }
@@ -1402,6 +1403,7 @@ fun CaptainSmartProApp(
                             ).show()
                         },
                         onUploadQr = { qrPickerLauncher.launch("image/*") },
+                        activeNotice = activeNotice,
                         noticeInput = noticeText,
                         onNoticeInputChange = { noticeText = it },
                         onPublishNotice = {
@@ -1461,6 +1463,33 @@ fun CaptainSmartProApp(
                                         ) {
                                             Text("${br.name} • ${br.phone} • ${br.vehicle.label}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                             Text("Requests/Messages: ${reqs.size} • Tap to review & Unblock", color = GoldSoft, fontSize = 11.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    AppScreen.ADMIN_SUBSCRIBED -> {
+                        val activeSubs = riders.filter { it.validityDays > 0 && !it.isBlocked }
+                        Column(modifier = Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { screen = AppScreen.ADMIN_DASHBOARD }) { Text("← Back", color = Color.White, fontSize = 11.sp) }
+                            Text("Active Subscription Riders (${activeSubs.size})", color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            if (activeSubs.isEmpty()) {
+                                Text("No riders with active subscription plan.", color = Color.LightGray, fontSize = 12.sp)
+                            } else {
+                                LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(activeSubs, key = { it.id }) { sr ->
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(NavyPanel).border(1.dp, BorderGold, RoundedCornerShape(10.dp)).clickable { inspectRider = sr; customDaysText = "30" }.padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                RiderPhotoAvatar(sr.name, Modifier.size(34.dp))
+                                                Column {
+                                                    Text("${sr.name} • ${sr.phone} • ${sr.vehicle.label}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                                    Text("Validity: ${sr.validityDays}d • Rides: ${sr.totalRides} • Tap to manage", color = Color(0xFF4ADE80), fontSize = 11.sp)
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -2124,7 +2153,16 @@ private fun LiveChatScreen(
                         Text(headerText, color = GoldSoft, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         Text("Remove", color = Color(0xFFFCA5A5), fontSize = 10.sp, modifier = Modifier.clickable { onDeleteMessage(item) })
                     }
-                    Text(item.textOrMedia, color = Color.White, fontSize = 12.sp)
+                    if (item.isVideo) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 2.dp)) {
+                            Box(modifier = Modifier.size(44.dp).clip(RoundedCornerShape(6.dp)).background(NavyField).border(1.dp, GoldAccent, RoundedCornerShape(6.dp)).clickable { onDownloadMedia(item) }, contentAlignment = Alignment.Center) {
+                                Text("▶ VID", color = GoldSoft, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Text(item.textOrMedia, color = Color.White, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                        }
+                    } else {
+                        Text(item.textOrMedia, color = Color.White, fontSize = 12.sp)
+                    }
                     if (item.isPhoto && item.mediaUri != null) {
                         val bmp = remember(item.mediaUri) {
                             runCatching {
@@ -2256,6 +2294,7 @@ private fun AdminDashboardScreen(
     groupInviteCallActive: Boolean,
     onToggleGroupInviteCall: () -> Unit,
     onUploadQr: () -> Unit,
+    activeNotice: String = "",
     noticeInput: String,
     onNoticeInputChange: (String) -> Unit,
     onPublishNotice: () -> Unit,
@@ -2287,6 +2326,9 @@ private fun AdminDashboardScreen(
         }
         Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(NavyPanel).border(1.dp, BorderGold, RoundedCornerShape(10.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Publish Notice", color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            if (activeNotice.isNotBlank()) {
+                Text("Active Notice: $activeNotice", color = GoldSoft, fontSize = 11.sp)
+            }
             OutlinedTextField(value = noticeInput, onValueChange = onNoticeInputChange, modifier = Modifier.fillMaxWidth(), textStyle = TextStyle(color = Color.White, fontSize = 12.sp), colors = whiteFieldColors())
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 Button(onClick = onPublishNotice, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = NavyBg)) { Text("PUBLISH NOTICE", fontSize = 10.sp, fontWeight = FontWeight.Bold) }
