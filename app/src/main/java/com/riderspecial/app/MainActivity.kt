@@ -1941,6 +1941,16 @@ private fun LiveChatScreen(
                 Text(if (isRecordingAudio) "Stop (${audioRecordSeconds}s)" else "Audio Rec", fontSize = 11.sp, fontWeight = FontWeight.Bold)
             }
         }
+        if (isGroupChat) {
+            Row(
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(NavyPanel).border(1.dp, BorderGold.copy(0.45f), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("Online / Offline:", color = GoldSoft, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text("Tap rider icon to view details", color = Color.LightGray, fontSize = 10.sp)
+            }
+        }
         if (showGroupInviteBadge) {
             Button(
                 onClick = onInviteGroupCall,
@@ -2024,11 +2034,6 @@ private fun LiveChatScreen(
                     }
                     if (!isGroupChat && (isAdmin || item.status == ProofStatus.PENDING)) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
-                                Button(onClick = { onApprove(item, 30) }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp), colors = ButtonDefaults.buttonColors(containerColor = GreenBtn)) { Text("+30d", fontSize = 10.sp) }
-                                Button(onClick = { onApprove(item, 60) }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp), colors = ButtonDefaults.buttonColors(containerColor = GreenBtn)) { Text("+60d", fontSize = 10.sp) }
-                                Button(onClick = { onApprove(item, 90) }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp), colors = ButtonDefaults.buttonColors(containerColor = GreenBtn)) { Text("+90d", fontSize = 10.sp) }
-                            }
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                                 OutlinedButton(onClick = { onManageAccount(item) }, modifier = Modifier.weight(1f)) { Text("Manage Account", color = GoldSoft, fontSize = 10.sp) }
                                 Button(onClick = { onFakeCancel(item) }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = RedBtn)) { Text("Fake Cancel", fontSize = 10.sp) }
