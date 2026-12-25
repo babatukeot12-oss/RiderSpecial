@@ -1,10 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged|typeNotificationStateChanged"
-    android:accessibilityFeedbackType="feedbackGeneric|feedbackSpoken"
+    android:accessibilityFeedbackType="feedbackGeneric|feedbackSpoken|feedbackAudible"
     android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows|flagReportViewIds|flagIncludeNotImportantViews"
     android:canPerformGestures="true"
     android:canRetrieveWindowContent="true"
     android:description="@string/accessibility_service_description"
     android:notificationTimeout="0"
+    android:packageNames="com.rapido.passenger,com.rapido.rider,com.olacabs.customer,com.olacabs.ola,com.ubercab,com.ubercab.driver"
     android:settingsActivity="com.riderspecial.app.MainActivity" />
