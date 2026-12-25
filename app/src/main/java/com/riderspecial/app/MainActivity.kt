@@ -549,8 +549,9 @@ fun CaptainSmartProApp(
     var pickupCapEnabled by remember { mutableStateOf(true) }
     var dropCapEnabled by remember { mutableStateOf(true) }
     var minFareEnabled by remember { mutableStateOf(true) }
-    var onlyRapido by remember { mutableStateOf(true) }
-    var playSoundTts by remember { mutableStateOf(true) }
+    var onlyRapido by remember { mutableStateOf(prefs.getBoolean("only_rapido", true)) }
+    var olaUberEnabled by remember { mutableStateOf(prefs.getBoolean("ola_uber_enabled", false)) }
+    var playSoundTts by remember { mutableStateOf(prefs.getBoolean("play_sound_tts", true)) }
     var autoAcceptOn by remember { mutableStateOf(false) }
     var gpsLiveOn by remember { mutableStateOf(false) }
     var parcelOnlyOn by remember { mutableStateOf(false) }
@@ -834,6 +835,13 @@ fun CaptainSmartProApp(
     LaunchedEffect(groupInviteCallActive) {
         prefs.edit().putBoolean("group_invite_call_active", groupInviteCallActive).apply()
     }
+    LaunchedEffect(onlyRapido, olaUberEnabled, playSoundTts) {
+        prefs.edit()
+            .putBoolean("only_rapido", onlyRapido)
+            .putBoolean("ola_uber_enabled", olaUberEnabled)
+            .putBoolean("play_sound_tts", playSoundTts)
+            .apply()
+    }
 
     LaunchedEffect(riderUnlocked, screen, callPeerName) {
         if (!riderUnlocked && screen == AppScreen.RIDER_HOME && callPeerName == null) {
@@ -955,7 +963,7 @@ fun CaptainSmartProApp(
                         activeNoticeAtMillis = activeNoticeAtMillis,
                         pickupMax = pickupMax, dropMax = dropMax, minFareTip = minFareTip,
                         pickupCapEnabled = pickupCapEnabled, dropCapEnabled = dropCapEnabled, minFareEnabled = minFareEnabled,
-                        onlyRapido = onlyRapido, playSoundTts = playSoundTts,
+                        onlyRapido = onlyRapido, olaUberEnabled = olaUberEnabled, playSoundTts = playSoundTts,
                         autoAcceptOn = autoAcceptOn, gpsLiveOn = gpsLiveOn, parcelOnlyOn = parcelOnlyOn,
                         overlayGranted = overlayGranted || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && Settings.canDrawOverlays(context)),
                         onRechargeClick = { screen = AppScreen.SUBSCRIPTION_QR },
@@ -972,6 +980,7 @@ fun CaptainSmartProApp(
                         onDropCapToggle = { dropCapEnabled = it; onSpeak(if (it) "Drop filter on" else "Drop filter off", activeLocale) },
                         onMinFareToggle = { minFareEnabled = it; onSpeak(if (it) "Fare filter on" else "Fare filter off", activeLocale) },
                         onOnlyRapidoChange = { onlyRapido = it; onSpeak(if (it) "Only Rapido on" else "All apps", activeLocale) },
+                        onOlaUberChange = { olaUberEnabled = it; onSpeak(if (it) "Ola Uber on" else "Ola Uber off", activeLocale) },
                         onTtsChange = { enabled ->
                             playSoundTts = enabled
                             AutoAcceptGateConfig.ttsEnabled = enabled
@@ -1135,6 +1144,14 @@ fun CaptainSmartProApp(
                                 } else {
                                     Toast.makeText(context, "Rider account not found", Toast.LENGTH_SHORT).show()
                                 }
+                            },
+                            onDeleteMessage = { item ->
+                                chatItems = chatItems.filterNot { it.id == item.id }
+                                Toast.makeText(context, "Message removed", Toast.LENGTH_SHORT).show()
+                            },
+                            onClearAllMessages = {
+                                chatItems = chatItems.filterNot { it.isGroup == isGroup }
+                                Toast.makeText(context, "All messages cleared", Toast.LENGTH_SHORT).show()
                             }
                         )
                     }
@@ -1178,7 +1195,12 @@ fun CaptainSmartProApp(
                             RideHistoryRecord("r2", "0.9 Km", "4.2 Km", "₹85", "Chowkidingee, Dibrugarh", "AMCH Gate, Dibrugarh", "Accepted")
                         )
                         Column(modifier = Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { screen = AppScreen.RIDER_HOME }) { Text("← Back", color = Color.White, fontSize = 12.sp) }
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedButton(onClick = { screen = AppScreen.RIDER_HOME }) { Text("← Back", color = Color.White, fontSize = 12.sp) }
+                                TextButton(onClick = { Toast.makeText(context, "Ride history cleared", Toast.LENGTH_SHORT).show() }) {
+                                    Text("All Remove", color = Color(0xFFFCA5A5), fontSize = 11.sp)
+                                }
+                            }
                             Text("12h Ride History • Accepted: ${currentRider.todayRides}", color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                             LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 items(sampleHistory, key = { it.id }) { rec ->
@@ -1325,6 +1347,12 @@ fun CaptainSmartProApp(
                                 noticeText = ""
                                 Toast.makeText(context, "Notice published to all riders (24h)", Toast.LENGTH_SHORT).show()
                             }
+                        },
+                        onClearNotice = {
+                            activeNotice = ""
+                            activeNoticeAtMillis = 0L
+                            prefs.edit().remove("public_notice_24h").remove("public_notice_at_millis").apply()
+                            Toast.makeText(context, "Notice removed from all riders", Toast.LENGTH_SHORT).show()
                         },
                         onOpenUpiQr = { showQrDialog = true },
                         onOpenLinks = { screen = AppScreen.RIDER_HOME },
@@ -1623,7 +1651,6 @@ fun CaptainSmartProApp(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedTextField(value = oldRiderPlanDays, onValueChange = { oldRiderPlanDays = it }, label = { Text("Old Rider Days", fontSize = 10.sp) }, textStyle = TextStyle(color = Color.White, fontSize = 13.sp), colors = whiteFieldColors())
                     OutlinedTextField(value = newRiderPlanDays, onValueChange = { newRiderPlanDays = it }, label = { Text("New Rider Days", fontSize = 10.sp) }, textStyle = TextStyle(color = Color.White, fontSize = 13.sp), colors = whiteFieldColors())
-                    OutlinedTextField(value = referralBonusDays, onValueChange = { referralBonusDays = it }, label = { Text("Bonus Days", fontSize = 10.sp) }, textStyle = TextStyle(color = Color.White, fontSize = 13.sp), colors = whiteFieldColors())
                 }
             }, confirmButton = { Button(onClick = { showReferralDialog = false }) { Text("SAVE") } })
         }
@@ -1676,11 +1703,11 @@ private fun RiderHomeCompactScreen(
     activeNoticeAtMillis: Long,
     pickupMax: String, dropMax: String, minFareTip: String,
     pickupCapEnabled: Boolean, dropCapEnabled: Boolean, minFareEnabled: Boolean,
-    onlyRapido: Boolean, playSoundTts: Boolean, autoAcceptOn: Boolean, gpsLiveOn: Boolean, parcelOnlyOn: Boolean,
+    onlyRapido: Boolean, olaUberEnabled: Boolean, playSoundTts: Boolean, autoAcceptOn: Boolean, gpsLiveOn: Boolean, parcelOnlyOn: Boolean,
     overlayGranted: Boolean, onRechargeClick: () -> Unit, onOpenAccessibility: () -> Unit, onOpenBattery: () -> Unit,
     onOpenOverlay: () -> Unit, onPickupChange: (String) -> Unit, onDropChange: (String) -> Unit, onFareChange: (String) -> Unit,
     onPickupCapToggle: (Boolean) -> Unit, onDropCapToggle: (Boolean) -> Unit, onMinFareToggle: (Boolean) -> Unit,
-    onOnlyRapidoChange: (Boolean) -> Unit, onTtsChange: (Boolean) -> Unit, onToggleAuto: () -> Unit, onToggleGps: () -> Unit,
+    onOnlyRapidoChange: (Boolean) -> Unit, onOlaUberChange: (Boolean) -> Unit, onTtsChange: (Boolean) -> Unit, onToggleAuto: () -> Unit, onToggleGps: () -> Unit,
     onToggleParcel: () -> Unit, onSavePrefs: () -> Unit, onOpenSocial: (String) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1730,6 +1757,7 @@ private fun RiderHomeCompactScreen(
         SwitchableInputRow(ui.dropMax, dropMax, onDropChange, dropCapEnabled, onDropCapToggle, unlocked)
         SwitchableInputRow(ui.minFare, minFareTip, onFareChange, minFareEnabled, onMinFareToggle, unlocked)
         CompactSwitch(ui.onlyRapido, onlyRapido, onOnlyRapidoChange)
+        CompactSwitch("Ola, Uber", olaUberEnabled, onOlaUberChange)
         CompactSwitch(ui.playTts, playSoundTts, onTtsChange)
         Button(onClick = onSavePrefs, modifier = Modifier.fillMaxWidth().height(36.dp), colors = ButtonDefaults.buttonColors(containerColor = GreenBtn)) {
             Text(ui.savePrefs, fontWeight = FontWeight.Bold, fontSize = 11.sp)
@@ -1875,7 +1903,7 @@ private fun LiveChatScreen(
     onConfirmPendingMedia: () -> Unit = {},
     onRejectPendingMedia: () -> Unit = {},
     onOnlineCall: () -> Unit, onSend: () -> Unit,
-    onDownloadMedia: (ChatProofItem) -> Unit, onApprove: (ChatProofItem, Int) -> Unit, onFakeCancel: (ChatProofItem) -> Unit, onManageAccount: (ChatProofItem) -> Unit = {}
+    onDownloadMedia: (ChatProofItem) -> Unit, onApprove: (ChatProofItem, Int) -> Unit, onFakeCancel: (ChatProofItem) -> Unit, onManageAccount: (ChatProofItem) -> Unit = {}, onDeleteMessage: (ChatProofItem) -> Unit = {}, onClearAllMessages: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val mediaPlayer = remember { MediaPlayer() }
@@ -1889,6 +1917,11 @@ private fun LiveChatScreen(
             Column(modifier = Modifier.weight(1f)) {
                 Text(title, color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
                 Text(autoDeleteNote, color = Color.LightGray, fontSize = 10.sp)
+            }
+            if (items.isNotEmpty()) {
+                TextButton(onClick = onClearAllMessages, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
+                    Text("Clear All", color = Color(0xFFFCA5A5), fontSize = 10.sp)
+                }
             }
             Button(onClick = onOnlineCall, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp), colors = ButtonDefaults.buttonColors(containerColor = GreenBtn)) {
                 Text("Call", fontSize = 11.sp)
@@ -1933,7 +1966,10 @@ private fun LiveChatScreen(
             items(items, key = { it.id }) { item ->
                 Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(NavyPanel).border(1.dp, BorderGold.copy(0.5f), RoundedCornerShape(8.dp)).padding(8.dp)) {
                     val headerText = if (item.isGroup && !isAdmin) "${item.senderName} • ${item.status.name}" else "${item.senderName} (${item.phone}) • ${item.status.name}"
-                    Text(headerText, color = GoldSoft, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(headerText, color = GoldSoft, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("Remove", color = Color(0xFFFCA5A5), fontSize = 10.sp, modifier = Modifier.clickable { onDeleteMessage(item) })
+                    }
                     Text(item.textOrMedia, color = Color.White, fontSize = 12.sp)
                     if (item.isPhoto && item.mediaUri != null) {
                         val bmp = remember(item.mediaUri) {
@@ -2074,6 +2110,7 @@ private fun AdminDashboardScreen(
     noticeInput: String,
     onNoticeInputChange: (String) -> Unit,
     onPublishNotice: () -> Unit,
+    onClearNotice: () -> Unit = {},
     onOpenUpiQr: () -> Unit,
     onOpenLinks: () -> Unit,
     onOpenRiders: (String) -> Unit,
@@ -2102,7 +2139,10 @@ private fun AdminDashboardScreen(
         Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(NavyPanel).border(1.dp, BorderGold, RoundedCornerShape(10.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Publish Notice", color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
             OutlinedTextField(value = noticeInput, onValueChange = onNoticeInputChange, modifier = Modifier.fillMaxWidth(), textStyle = TextStyle(color = Color.White, fontSize = 12.sp), colors = whiteFieldColors())
-            Button(onClick = onPublishNotice, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = NavyBg)) { Text("PUBLISH NOTICE TO ALL RIDERS", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                Button(onClick = onPublishNotice, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = NavyBg)) { Text("PUBLISH NOTICE", fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                OutlinedButton(onClick = onClearNotice) { Text("Remove", color = Color(0xFFFCA5A5), fontSize = 10.sp) }
+            }
         }
         FullNameSocialBar(onOpenSocial)
     }
