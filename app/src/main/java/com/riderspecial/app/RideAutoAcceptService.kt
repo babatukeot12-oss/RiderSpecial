@@ -32,14 +32,14 @@ class RideAutoAcceptService : AccessibilityService() {
         // Hindi / Marathi / Gujarati / Punjabi
         "स्वीकार", "राइड स्वीकार", "ऑर्डर स्वीकार", "कन्फर्म", "कन्फर्म करें", "मैच",
         "स्वीकारा", "मान्य करा", "पुष्टी", "स्वीकारो", "मंजूर करो", "खातरी",
-        "ਸਵੀਕਾਰ ਕਰੋ", "ਪੁਸ਼ਟੀ",
+        "सवीकार करो", "ਪੁਸ਼ਟੀ",
         // Bengali / Assamese / Odia
-        "গ্রহণ", "গ্রহন", "বুক", "নিশ্চিত", "স্বীকার", "গ্ৰহণ", "নিশ্চিত কৰক",
-        "ଗ୍ରହଣ", "ନିଶ୍ଚିତ",
+        "গ্ৰহণ", "গ্রহণ", "বুক", "নিশ্চিত", "স্বীকার", "প্রমাণ", "নিশ্চিত কৰক",
+        "গ্রহণ", "নিশ্চিত",
         // Tamil / Telugu / Kannada / Malayalam
         "ஏற்க", "ஏற்றுக்கொள்", "பயணத்தை ஏற்க", "உறுதி",
         "అంగీకరించు", "రైడ్ అంగీకరించు", "నిర్ధారించు",
-        "ಒಪ್ಪಿಕೊಳ್ಳಿ", "ಅಂಗೀಕರಿಸಿ", "ದೃಢೀಕರಿಸಿ",
+        "ಒಪ್ಪಿಕೊಳ್ಳಿ", "ದೃಢೀಕರಿಸಿ",
         "സ്വീകരിക്കുക", "സ്വീകരിക്കാം", "സ്ഥിരീകരിക്കുക"
     )
 
@@ -126,23 +126,24 @@ class RideAutoAcceptService : AccessibilityService() {
         val signature = "${platform}_${parsed.pickupKm}_${parsed.dropKm}_${parsed.totalFare}_${targetNode.text}"
         val now = System.currentTimeMillis()
 
-        if (signature != lastHandledSignature || (now - lastHandledAtMs) > 4000L) {
+        if (signature != lastHandledSignature || (now - lastHandledAtMs) > 3500L) {
             lastHandledSignature = signature
             lastHandledAtMs = now
             retryCount = 0
             slowRetryStep = 0
+            cancelPendingRetries()
         }
 
-        cancelPendingRetries()
-
-        // 0.00ms immediate attempt
+        // 0.00ms तुरंत पहला प्रयास
         if (tryClickNodeOrGesture(targetNode)) {
             sendVerifiedAccepted(parsed, platform, parcelMode, retryCount + 1)
             return
         }
 
-        // Continuous 1ms -> 2ms -> 3ms... rapid retry loop
-        scheduleRetryLoop(parsed, platform, parcelMode)
+        // एक्सेप्ट न होने तक 0.00ms / 1ms -> 2ms -> 3ms... लगातार रिट्राई
+        if (retryRunnable == null) {
+            scheduleRetryLoop(parsed, platform, parcelMode)
+        }
     }
 
     private fun detectPlatform(pkg: String): String {
@@ -155,7 +156,8 @@ class RideAutoAcceptService : AccessibilityService() {
     }
 
     private fun scheduleRetryLoop(parsed: RideTelemetry, platform: String, parcelMode: Boolean) {
-        retryRunnable = object : Runnable {
+        cancelPendingRetries()
+        val runnable = object : Runnable {
             override fun run() {
                 if (!AutoAcceptGateConfig.isPlanActive) {
                     cancelPendingRetries()
@@ -176,7 +178,7 @@ class RideAutoAcceptService : AccessibilityService() {
                     return
                 }
 
-                if (retryCount < 200) {
+                if (retryCount < 400) {
                     val delayMs = retryCount.coerceIn(1, 15).toLong()
                     mainHandler.postDelayed(this, delayMs)
                 } else {
@@ -184,11 +186,13 @@ class RideAutoAcceptService : AccessibilityService() {
                 }
             }
         }
-        mainHandler.postDelayed(retryRunnable!!, 1L)
+        retryRunnable = runnable
+        mainHandler.post(runnable)
     }
 
     private fun scheduleSlowBackoffLoop(parsed: RideTelemetry, platform: String, parcelMode: Boolean) {
-        slowRetryRunnable = object : Runnable {
+        slowRetryRunnable?.let { mainHandler.removeCallbacks(it) }
+        val runnable = object : Runnable {
             override fun run() {
                 if (!AutoAcceptGateConfig.isPlanActive) {
                     cancelPendingRetries()
@@ -211,15 +215,16 @@ class RideAutoAcceptService : AccessibilityService() {
                 }
 
                 val delayMs = when (slowRetryStep) {
-                    1 -> 250L
-                    2 -> 500L
-                    3 -> 1000L
-                    else -> 2500L
+                    1 -> 120L
+                    2 -> 250L
+                    3 -> 500L
+                    else -> 1200L
                 }
                 mainHandler.postDelayed(this, delayMs)
             }
         }
-        mainHandler.postDelayed(slowRetryRunnable!!, 250L)
+        slowRetryRunnable = runnable
+        mainHandler.postDelayed(runnable, 120L)
     }
 
     private fun cancelPendingRetries() {
@@ -252,7 +257,7 @@ class RideAutoAcceptService : AccessibilityService() {
                 val cy = rect.exactCenterY()
                 val path = Path().apply { moveTo(cx, cy) }
                 val gesture = GestureDescription.Builder()
-                    .addStroke(GestureDescription.StrokeDescription(path, 0L, 10L))
+                    .addStroke(GestureDescription.StrokeDescription(path, 0L, 12L))
                     .build()
                 return dispatchGesture(gesture, null, null)
             }
@@ -296,7 +301,7 @@ class RideAutoAcceptService : AccessibilityService() {
     )
 
     private fun parseRideTelemetry(text: String): RideTelemetry {
-        val kmRegex = Regex("""(\d+(?:\.\d+)?)\s*(?:km|KM|किमी|কিমি|কিমী|கி.மீ|కి.మీ|ಕಿ.ಮೀ|കി.മീ)""")
+        val kmRegex = Regex("""(\d+(?:\.\d+)?)\s*(?:km|KM|किमी|किमी|किमी|கி.மீ|కి.మీ|ಕಿ.ಮೀ)""")
         val kmMatches = kmRegex.findAll(text)
             .mapNotNull { it.groupValues.getOrNull(1)?.toDoubleOrNull() }
             .toList()
