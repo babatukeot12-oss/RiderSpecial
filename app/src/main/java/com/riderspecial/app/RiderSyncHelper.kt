@@ -20,7 +20,7 @@ object RiderSyncHelper {
 
     private val db by lazy { FirebaseDatabase.getInstance().reference }
 
-    // 1. सभी 188 राइडर्स बिना फ़िल्टर/गायब हुए पढ़ें
+    // 1. सभी राइडर्स बिना फ़िल्टर/गायब हुए पढ़ें (नए जुड़ने वाले भी अपने-आप शामिल होंगे)
     fun listenAllRiders(onResult: (List<RiderRow>) -> Unit) {
         db.child("captain_smart_pro").child("riders")
             .addValueEventListener(object : ValueEventListener {
@@ -42,7 +42,6 @@ object RiderSyncHelper {
                             ?: false
 
                         val row = RiderRow(rawKey, phone, name, validity, online)
-                        // डुप्लीकेट की आए तो ज़्यादा डेटा वाली एंट्री रखें
                         val existing = mapByPhone[phone]
                         if (existing == null || existing.name == existing.phone) {
                             mapByPhone[phone] = row
@@ -55,6 +54,24 @@ object RiderSyncHelper {
                     onResult(emptyList())
                 }
             })
+    }
+
+    // 1b. नाम या मोबाइल नंबर से राइडर चुनने/खोजने के लिए फ़िल्टर
+    fun filterRiders(all: List<RiderRow>, query: String): List<RiderRow> {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) return all
+        val normQ = normalizePhone(q)
+        return all.filter { row ->
+            row.name.lowercase().contains(q) ||
+                row.phone.contains(q) ||
+                (normQ.isNotEmpty() && row.phone.contains(normQ))
+        }
+    }
+
+    // 1c. चुने हुए मोबाइल नंबरों के आधार पर कई राइडर एक साथ चुनें
+    fun selectRiders(all: List<RiderRow>, selectedPhones: Set<String>): List<RiderRow> {
+        val normalizedSet = selectedPhones.map { normalizePhone(it) }.toSet()
+        return all.filter { normalizePhone(it.phone) in normalizedSet }
     }
 
     // 2. वैलिडिटी को 99 या ऑटो-बढ़ने से रोकने के लिए सुरक्षित सेट (सिर्फ़ एडमिन एक्शन पर)
@@ -114,7 +131,6 @@ object RiderSyncHelper {
         try {
             context.startActivity(intent)
         } catch (_: Exception) {
-            // फ़ॉलबैक: ब्राउज़र में खोलें
             val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
