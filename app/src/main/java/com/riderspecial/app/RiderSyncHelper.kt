@@ -10,7 +10,7 @@ import com.google.firebase.database.ValueEventListener
 
 object RiderSyncHelper {
 
-    private const val ONLINE_WINDOW_MS = 3 * 60 * 1000L // 3 मिनट के अंदर एक्टिव = असली Online
+    private const val ONLINE_WINDOW_MS = 3 * 60 * 1000L
 
     data class RiderRow(
         val key: String,
@@ -26,101 +26,144 @@ object RiderSyncHelper {
 
     private val db by lazy { FirebaseDatabase.getInstance().reference }
 
-    // 1. सभी राइडर्स (असली Online heartbeat के साथ, बिना फ़ेक ऑनलाइन)
+    // 1. सभी राइडर्स (root `riders` + fallback `captain_smart_pro/riders`, असली Online heartbeat के साथ)
     fun listenAllRiders(onResult: (List<RiderRow>) -> Unit) {
-        db.child("captain_smart_pro").child("riders")
-            .addValueEventListener(object : ValueEventListener {
-                override fun onDataChange(snapshot: DataSnapshot) {
-                    val now = System.currentTimeMillis()
-                    val mapByPhone = LinkedHashMap<String, RiderRow>()
+        val rootRidersRef = db.child("riders")
+        val legacyRidersRef = db.child("captain_smart_pro").child("riders")
 
-                    for (child in snapshot.children) {
-                        val isDeleted = child.child("isDeleted").getValue(Boolean::class.java)
-                            ?: child.child("deleted").getValue(Boolean::class.java)
-                            ?: false
-                        if (isDeleted) continue
+        var rootSnapshot: DataSnapshot? = null
+        var legacySnapshot: DataSnapshot? = null
 
-                        val rawKey = child.key.orEmpty().trim()
-                        val rawPhone = child.child("phone").getValue(String::class.java) ?: rawKey
-                        val phone = normalizePhone(rawPhone)
-                        if (phone.isEmpty()) continue
+        fun emitMerged() {
+            val now = System.currentTimeMillis()
+            val mapByPhone = LinkedHashMap<String, RiderRow>()
 
-                        val name = child.child("name").getValue(String::class.java)
-                            ?: child.child("riderName").getValue(String::class.java)
-                            ?: phone
+            fun ingest(snap: DataSnapshot?, preferOverExisting: Boolean) {
+                if (snap == null) return
+                for (child in snap.children) {
+                    val isDeleted = child.child("isDeleted").getValue(Boolean::class.java)
+                        ?: child.child("deleted").getValue(Boolean::class.java)
+                        ?: false
+                    if (isDeleted) continue
 
-                        val vehicle = child.child("vehicle").getValue(String::class.java)
-                            ?: child.child("vehicleType").getValue(String::class.java)
-                            ?: child.child("vehicleLabel").getValue(String::class.java)
-                            ?: "Bike"
+                    val rawKey = child.key.orEmpty().trim()
+                    val rawPhone = child.child("mobile").getValue(String::class.java)
+                        ?: child.child("phone").getValue(String::class.java)
+                        ?: child.child("riderId").getValue(String::class.java)
+                        ?: rawKey
+                    val phone = normalizePhone(rawPhone)
+                    if (phone.isEmpty()) continue
 
-                        val photoUrl = child.child("photoUrl").getValue(String::class.java)
-                            ?: child.child("avatarUrl").getValue(String::class.java)
-                            ?: ""
+                    val name = child.child("fullName").getValue(String::class.java)?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: child.child("name").getValue(String::class.java)?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: child.child("riderName").getValue(String::class.java)?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: phone
 
-                        val validity = readIntFlexible(child, "validityDays", "validity", "days")
-                            .coerceIn(0, 365)
+                    val vehicle = child.child("vehicleType").getValue(String::class.java)?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: child.child("vehicle").getValue(String::class.java)?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: child.child("vehicleLabel").getValue(String::class.java)?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: "Bike"
 
-                        val referralCount = readIntFlexible(child, "referralCount", "referrals")
-                            .coerceAtLeast(0)
+                    val photoUrl = child.child("photoUrl").getValue(String::class.java)?.trim().orEmpty()
+                        .ifBlank { child.child("avatarUrl").getValue(String::class.java)?.trim().orEmpty() }
+                        .ifBlank { child.child("photoB64").getValue(String::class.java)?.trim().orEmpty() }
 
-                        val isBlocked = child.child("isBlocked").getValue(Boolean::class.java)
-                            ?: child.child("blocked").getValue(Boolean::class.java)
-                            ?: false
-
-                        val rawOnline = child.child("isOnline").getValue(Boolean::class.java)
-                            ?: child.child("online").getValue(Boolean::class.java)
-                            ?: false
-
-                        val lastActive = readLongFlexible(
-                            child,
-                            "lastActiveAt",
-                            "lastSeenAt",
-                            "heartbeatAt",
-                            "updatedAt"
-                        )
-
-                        // अगर heartbeat मौजूद है तो ताज़ा होने पर ही Online; वरना rawOnline पर फ़ॉलबैक
-                        val realOnline = !isBlocked && when {
-                            lastActive > 0L -> rawOnline && (now - lastActive) <= ONLINE_WINDOW_MS
-                            else -> rawOnline
-                        }
-
-                        val row = RiderRow(
-                            key = rawKey,
-                            phone = phone,
-                            name = name,
-                            vehicle = vehicle,
-                            photoUrl = photoUrl,
-                            validityDays = validity,
-                            referralCount = referralCount,
-                            isBlocked = isBlocked,
-                            isOnline = realOnline
-                        )
-
-                        val existing = mapByPhone[phone]
-                        if (existing == null || (existing.name == existing.phone && name != phone)) {
-                            mapByPhone[phone] = row
+                    val explicitValidity = readIntFlexible(child, "validityDays", "validity", "days")
+                    val validity = if (explicitValidity > 0) {
+                        explicitValidity.coerceIn(0, 365)
+                    } else {
+                        val trialStart = readLongFlexible(child, "trialStart", "trialStartedAt")
+                        if (trialStart > 0L) {
+                            val elapsedDays = ((now - trialStart) / (24L * 60L * 60L * 1000L)).toInt()
+                            (7 - elapsedDays).coerceIn(0, 365)
+                        } else {
+                            0
                         }
                     }
 
-                    onResult(mapByPhone.values.toList())
-                }
+                    val referralCount = readIntFlexible(child, "referralCount", "referrals")
+                        .coerceAtLeast(0)
 
-                override fun onCancelled(error: DatabaseError) {
-                    onResult(emptyList())
+                    val isBlocked = child.child("isBlocked").getValue(Boolean::class.java)
+                        ?: child.child("blocked").getValue(Boolean::class.java)
+                        ?: false
+
+                    val rawOnline = child.child("isOnline").getValue(Boolean::class.java)
+                        ?: child.child("online").getValue(Boolean::class.java)
+                        ?: false
+
+                    val lastActive = readLongFlexible(
+                        child,
+                        "lastActiveAt",
+                        "lastSeenAt",
+                        "lastSeen",
+                        "locationUpdatedAt",
+                        "heartbeatAt",
+                        "updatedAt"
+                    )
+
+                    val realOnline = !isBlocked && when {
+                        lastActive > 0L -> rawOnline && (now - lastActive) <= ONLINE_WINDOW_MS
+                        else -> rawOnline
+                    }
+
+                    val row = RiderRow(
+                        key = rawKey,
+                        phone = phone,
+                        name = name,
+                        vehicle = vehicle,
+                        photoUrl = photoUrl,
+                        validityDays = validity,
+                        referralCount = referralCount,
+                        isBlocked = isBlocked,
+                        isOnline = realOnline
+                    )
+
+                    val existing = mapByPhone[phone]
+                    if (existing == null || preferOverExisting || (existing.name == existing.phone && name != phone)) {
+                        mapByPhone[phone] = row
+                    }
                 }
-            })
+            }
+
+            ingest(legacySnapshot, preferOverExisting = false)
+            ingest(rootSnapshot, preferOverExisting = true)
+            onResult(mapByPhone.values.toList())
+        }
+
+        rootRidersRef.addValueEventListener(object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                rootSnapshot = snapshot
+                emitMerged()
+            }
+
+            override fun onCancelled(error: DatabaseError) {
+                emitMerged()
+            }
+        })
+
+        legacyRidersRef.addValueEventListener(object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                legacySnapshot = snapshot
+                emitMerged()
+            }
+
+            override fun onCancelled(error: DatabaseError) {
+                emitMerged()
+            }
+        })
     }
 
-    // राइडर ऐप से अपना लाइव heartbeat भेजने के लिए
     fun pushRiderHeartbeat(riderKey: String, isOnline: Boolean) {
         if (riderKey.isBlank()) return
+        val now = System.currentTimeMillis()
         val updates = mapOf<String, Any>(
             "isOnline" to isOnline,
             "online" to isOnline,
-            "lastActiveAt" to System.currentTimeMillis()
+            "lastActiveAt" to now,
+            "lastSeen" to now
         )
+        db.child("riders").child(riderKey).updateChildren(updates)
         db.child("captain_smart_pro").child("riders").child(riderKey).updateChildren(updates)
     }
 
@@ -149,11 +192,13 @@ object RiderSyncHelper {
         onDone: (Boolean) -> Unit = {}
     ) {
         val safeDays = exactDays.coerceIn(0, 365)
+        val now = System.currentTimeMillis()
         val updates = mapOf<String, Any>(
             "validityDays" to safeDays,
             "validity" to safeDays,
-            "validityLockedAt" to System.currentTimeMillis()
+            "validityLockedAt" to now
         )
+        db.child("riders").child(riderKey).updateChildren(updates)
         db.child("captain_smart_pro").child("riders").child(riderKey)
             .updateChildren(updates)
             .addOnCompleteListener { onDone(it.isSuccessful) }
@@ -161,12 +206,15 @@ object RiderSyncHelper {
 
     // 2b. Block / Unblock
     fun setRiderBlocked(riderKey: String, blocked: Boolean, onDone: (Boolean) -> Unit = {}) {
+        val now = System.currentTimeMillis()
         val updates = mapOf<String, Any>(
             "isBlocked" to blocked,
             "blocked" to blocked,
-            "isOnline" to if (blocked) false else true,
-            "updatedAt" to System.currentTimeMillis()
+            "isOnline" to !blocked,
+            "online" to !blocked,
+            "updatedAt" to now
         )
+        db.child("riders").child(riderKey).updateChildren(updates)
         db.child("captain_smart_pro").child("riders").child(riderKey)
             .updateChildren(updates)
             .addOnCompleteListener { onDone(it.isSuccessful) }
@@ -177,13 +225,14 @@ object RiderSyncHelper {
         val normPhone = normalizePhone(phone)
         val now = System.currentTimeMillis()
         if (normPhone.isNotEmpty()) {
-            db.child("captain_smart_pro").child("deleted_riders").child(normPhone).setValue(
-                mapOf(
-                    "deletedAt" to now,
-                    "freshTrialEligible" to true
-                )
+            val marker = mapOf(
+                "deletedAt" to now,
+                "freshTrialEligible" to true
             )
+            db.child("captain_smart_pro").child("deleted_riders").child(normPhone).setValue(marker)
+            db.child("deleted_riders").child(normPhone).setValue(marker)
         }
+        db.child("riders").child(riderKey).removeValue()
         db.child("captain_smart_pro").child("riders").child(riderKey)
             .removeValue()
             .addOnCompleteListener { onDone(it.isSuccessful) }
@@ -217,6 +266,35 @@ object RiderSyncHelper {
                     onResult(emptyMap())
                 }
             })
+    }
+
+    // 3b. दोनों कीज़ में एक साथ सोशल लिंक सेव (ताकि कुछ देर बाद हटे नहीं)
+    fun saveSocialLinks(links: Map<String, String>, onDone: (Boolean) -> Unit = {}) {
+        fun clean(key: String): String = links[key]?.trim().orEmpty()
+        val fb = clean("facebook")
+        val wa = clean("whatsapp")
+        val yt = clean("youtube")
+        val tg = clean("telegram")
+        val ig = clean("instagram")
+        val tw = clean("twitter")
+
+        val updates = mapOf<String, Any>(
+            "facebook" to fb,
+            "facebookUrl" to fb,
+            "whatsapp" to wa,
+            "whatsappUrl" to wa,
+            "youtube" to yt,
+            "youtubeUrl" to yt,
+            "telegram" to tg,
+            "telegramUrl" to tg,
+            "instagram" to ig,
+            "instagramUrl" to ig,
+            "twitter" to tw,
+            "twitterUrl" to tw
+        )
+        db.child("captain_smart_pro").child("config")
+            .updateChildren(updates)
+            .addOnCompleteListener { onDone(it.isSuccessful) }
     }
 
     // 4. लिंक खोलने का सुरक्षित तरीका
