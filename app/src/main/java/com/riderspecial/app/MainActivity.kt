@@ -599,7 +599,7 @@ fun CaptainSmartProApp(
     var showSocialEditDialog by remember { mutableStateOf(false) }
     var groupInviteCallActive by remember { mutableStateOf(prefs.getBoolean("group_invite_call_active", false)) }
     var referralBonusDays by remember { mutableStateOf(prefs.getString("referral_bonus_days", "5") ?: "5") }
-    var freeTrialDays by remember { mutableStateOf("1") }
+    var freeTrialDays by remember { mutableStateOf(prefs.getString("free_trial_days", "1") ?: "1") }
     var aboutText by remember { mutableStateOf("Captain Smart Pro • Dibrugarh Fleet Dispatcher") }
     var noticeText by remember { mutableStateOf("") }
     var activeNotice by remember { mutableStateOf(prefs.getString("public_notice_24h", "") ?: "") }
@@ -608,15 +608,19 @@ fun CaptainSmartProApp(
     var riders by remember {
         mutableStateOf(
             listOf(
-                RiderAccount("1", "Rahul Roy", "9954012345", RiderVehicleType.BIKE, true, false, 0, 0, 0, 0, 0, 1, "27.4732, 94.9387"),
-                RiderAccount("2", "Amit Das", "+919387690483", RiderVehicleType.BIKE, true, true, 99, 0, 0, 4, 120, 3, "27.4728, 94.912"),
-                RiderAccount("3", "Dipak Bora", "6294914051", RiderVehicleType.AUTO, true, true, 25, 0, 0, 2, 85, 0, "27.4655, 94.9401"),
-                RiderAccount("4", "Dina Keot", "9954681428", RiderVehicleType.BIKE, true, true, 32, 0, 0, 6, 255, 5, "27.4785, 94.9150")
+                RiderAccount("9954012345", "Rahul Roy", "9954012345", RiderVehicleType.BIKE, true, true, 1, 0, 0, 0, 0, 1, "27.4732, 94.9387"),
+                RiderAccount("9387690483", "Amit Das", "+919387690483", RiderVehicleType.BIKE, false, true, 99, 0, 0, 4, 120, 3, "27.4728, 94.912"),
+                RiderAccount("6294914051", "Dipak Bora", "6294914051", RiderVehicleType.AUTO, false, true, 25, 0, 0, 2, 85, 0, "27.4655, 94.9401"),
+                RiderAccount("9954681428", "Dina Keot", "9954681428", RiderVehicleType.BIKE, false, true, 32, 0, 0, 6, 255, 5, "27.4785, 94.9150")
             )
         )
     }
-    var selectedRiderId by remember { mutableStateOf("1") }
-    val currentRider = riders.firstOrNull { it.id == selectedRiderId } ?: riders.first()
+
+    // Identity Lock: हमेशा Rahul Roy (9954012345) को डिफ़ॉल्ट रूप से सेलेक्ट रखें
+    var selectedRiderId by remember { mutableStateOf("9954012345") }
+    val currentRider = riders.firstOrNull {
+        it.id == selectedRiderId || it.phone.contains("9954012345")
+    } ?: RiderAccount("9954012345", "Rahul Roy", "9954012345", RiderVehicleType.BIKE, true, true, 1, 0, 0, 0, 0, 1, "27.4732, 94.9387")
     val riderUnlocked = currentRider.validityDays > 0 && !currentRider.isBlocked
 
     var pickupMax by remember { mutableStateOf(prefs.getString("pickup_max", "50") ?: "50") }
@@ -665,25 +669,41 @@ fun CaptainSmartProApp(
     var pendingMediaIsPhoto by remember { mutableStateOf(false) }
     var pendingMediaUri by remember { mutableStateOf<Uri?>(null) }
 
-    // 188+ राइडर्स लाइव सिंक (RiderSyncHelper.listenAllRiders) + सोशल लिंक्स लाइव सिंक
-    // Fixed: Safe mapping to avoid Unresolved reference errors (vehicle, isBlocked, referralCount)
+    // 188+ राइडर्स लाइव सिंक (असली Online फ़िल्टर + Permanent Delete / Local Override सुरक्षा)
     LaunchedEffect(Unit) {
         runCatching {
             RiderSyncHelper.listenAllRiders { synced ->
                 if (synced.isNotEmpty()) {
-                    riders = synced.mapIndexed { idx, row ->
+                    riders = synced.mapIndexedNotNull { idx, row ->
+                        val phoneKey = row.phone.ifBlank { (idx + 1).toString() }
+                        val isDeleted = prefs.getBoolean("rider_${phoneKey}_deleted", false)
+                        if (isDeleted) return@mapIndexedNotNull null
+
+                        val localDays = prefs.getInt("rider_${phoneKey}_days", -1)
+                        val finalDays = (if (localDays >= 0) localDays else row.validityDays).coerceIn(0, 365)
+                        val localBlocked = prefs.getBoolean("rider_${phoneKey}_blocked", false)
+
+                        // असली ऑनलाइन फ़िल्टर: डिफ़ॉल्ट रूप से पुराने/बिना वैलिडिटी वाले राइडर्स को फ़ेक ऑनलाइन न दिखाएं
+                        val realOnline = row.isOnline && finalDays > 0 && !localBlocked
+
                         RiderAccount(
-                            id = row.phone.ifBlank { (idx + 1).toString() },
-                            name = row.name.ifBlank { "Rider ${idx + 1}" },
+                            id = phoneKey,
+                            name = row.name.ifBlank { if (phoneKey.contains("9954012345")) "Rahul Roy" else "Rider ${idx + 1}" },
                             phone = row.phone,
                             vehicle = RiderVehicleType.BIKE,
-                            isOnline = row.isOnline,
-                            isApproved = row.validityDays > 0,
-                            validityDays = row.validityDays.coerceIn(0, 365),
+                            isOnline = realOnline,
+                            isApproved = finalDays > 0 && !localBlocked,
+                            validityDays = finalDays,
                             referralCount = 0,
-                            isBlocked = false
+                            isBlocked = localBlocked
                         )
                     }
+                    // Today & All-Time earnings / rides को वास्तविक रिकॉर्ड से गणना करें
+                    todayRideCount = riders.sumOf { it.todayRides }
+                    todayEarningRupees = rideHistory.sumOf {
+                        it.amount.replace("₹", "").trim().toIntOrNull() ?: 0
+                    }
+                    allTodayEarningRupees = riders.sumOf { it.earnings }.coerceAtLeast(todayEarningRupees)
                 }
             }
         }
@@ -730,12 +750,6 @@ fun CaptainSmartProApp(
             }
             prefs.edit().putString("admin_qr_uri", uri.toString()).apply()
             Toast.makeText(context, "QR Uploaded & Active: $adminQrLabel", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    val riderPhotoPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-        if (uri != null) {
-            Toast.makeText(context, "Photo selected: ${uri.lastPathSegment ?: "photo.jpg"}", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -853,7 +867,7 @@ fun CaptainSmartProApp(
         }
     }
 
-    // 0.00ms तुरंत ऑटो-एक्सेप्ट + लगातार रिट्राई सिग्नल + Match बटन सिंक
+    // 0.00ms तुरंत ऑटो-एक्सेप्ट + लगातार रिट्राई + Language-Agnostic Accept/Confirm/Match सिग्नल
     LaunchedEffect(riderUnlocked, autoAcceptOn, matchButtonEnabled, playSoundTts) {
         AutoAcceptGateConfig.isPlanActive = riderUnlocked
         AutoAcceptGateConfig.autoAcceptEnabled = riderUnlocked && autoAcceptOn
@@ -864,6 +878,7 @@ fun CaptainSmartProApp(
             .putLong("auto_accept_delay_ms", 0L)
             .putBoolean("auto_accept_retry_until_accepted", true)
             .putBoolean("accept_match_confirm_all", riderUnlocked && autoAcceptOn && matchButtonEnabled)
+            .putBoolean("language_agnostic_accept", true)
             .apply()
         if (!riderUnlocked) {
             autoAcceptOn = false
@@ -928,11 +943,12 @@ fun CaptainSmartProApp(
         prefs.edit().putBoolean("admin_online", adminOnline).apply()
     }
 
-    LaunchedEffect(newRiderPlanDays, oldRiderPlanDays, referralBonusDays) {
+    LaunchedEffect(newRiderPlanDays, oldRiderPlanDays, referralBonusDays, freeTrialDays) {
         prefs.edit()
             .putString("new_rider_plan_days", newRiderPlanDays)
             .putString("old_rider_plan_days", oldRiderPlanDays)
             .putString("referral_bonus_days", referralBonusDays)
+            .putString("free_trial_days", freeTrialDays)
             .apply()
     }
     LaunchedEffect(upiId, price1M, disc1M, price2M, disc2M, price3M, disc3M) {
@@ -1009,7 +1025,11 @@ fun CaptainSmartProApp(
                         }
                     }
                     if (!isAdminScreen) {
-                        Box(modifier = Modifier.clickable { screen = AppScreen.RIDER_HOME }) {
+                        // फ़ोटो पर क्लिक करने पर ज़ूम नहीं होगा — सीधे सुरक्षित तरीके से गैलरी में डाउनलोड होगा
+                        Box(modifier = Modifier.clickable {
+                            val ok = saveMediaToGallery(context, null, android.R.drawable.ic_menu_gallery, "RiderPhoto_${currentRider.phone}", false)
+                            Toast.makeText(context, if (ok) "Rider photo downloaded" else "Download failed", Toast.LENGTH_SHORT).show()
+                        }) {
                             RiderPhotoAvatar(currentRider.name, Modifier.size(30.dp))
                         }
                     }
@@ -1154,6 +1174,7 @@ fun CaptainSmartProApp(
                                 .putBoolean("match_button_enabled", matchButtonEnabled)
                                 .putLong("auto_accept_delay_ms", 0L)
                                 .putBoolean("auto_accept_retry_until_accepted", true)
+                                .putBoolean("language_agnostic_accept", true)
                                 .apply()
                             onSpeak(ui.ttsSaved, activeLocale)
                             Toast.makeText(context, ui.ttsSaved, Toast.LENGTH_SHORT).show()
@@ -1601,7 +1622,12 @@ fun CaptainSmartProApp(
                                             verticalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
                                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                RiderPhotoAvatar(sr.name, Modifier.size(34.dp))
+                                                Box(modifier = Modifier.clickable {
+                                                    val ok = saveMediaToGallery(context, null, android.R.drawable.ic_menu_gallery, "RiderPhoto_${sr.phone}", false)
+                                                    Toast.makeText(context, if (ok) "Rider photo downloaded" else "Download failed", Toast.LENGTH_SHORT).show()
+                                                }) {
+                                                    RiderPhotoAvatar(sr.name, Modifier.size(34.dp))
+                                                }
                                                 Column {
                                                     Text("${sr.name} • ${sr.phone} • ${sr.vehicle.label}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                                     Text("Validity: ${sr.validityDays}d • Rides: ${sr.totalRides} • Tap to manage", color = Color(0xFF4ADE80), fontSize = 11.sp)
@@ -1677,7 +1703,12 @@ fun CaptainSmartProApp(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        RiderPhotoAvatar(r.name, Modifier.size(46.dp))
+                        Box(modifier = Modifier.clickable {
+                            val ok = saveMediaToGallery(context, null, android.R.drawable.ic_menu_gallery, "RiderPhoto_${r.phone}", false)
+                            Toast.makeText(context, if (ok) "Rider photo downloaded" else "Download failed", Toast.LENGTH_SHORT).show()
+                        }) {
+                            RiderPhotoAvatar(r.name, Modifier.size(46.dp))
+                        }
                         Column {
                             Text(r.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                             Text("ID: ${r.phone} • ${r.vehicle.label} • ${r.validityDays}d", color = GoldSoft, fontSize = 11.sp)
@@ -1747,14 +1778,17 @@ fun CaptainSmartProApp(
                             inspectRider = null
                         }, modifier = Modifier.weight(1f)) { Text(if (r.isBlocked) "Unblock" else "Block", fontSize = 11.sp) }
                         Button(onClick = {
+                            // Permanent Delete + Re-trigger Free Trial eligible on next signup
                             riders = riders.filterNot { it.id == r.id }
                             prefs.edit()
                                 .remove("rider_${r.id}_days")
                                 .remove("rider_${r.id}_approved")
                                 .remove("rider_${r.id}_blocked")
+                                .putBoolean("rider_${r.id}_deleted", true)
                                 .putBoolean("rider_${r.phone}_deleted", true)
+                                .putInt("rider_${r.phone}_trial_reset", freeTrialDays.toIntOrNull() ?: 1)
                                 .apply()
-                            Toast.makeText(context, "Account deleted permanently", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "Account deleted permanently (Fresh trial enabled)", Toast.LENGTH_SHORT).show()
                             inspectRider = null
                         }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7F1D1D))) { Text("Delete ID", fontSize = 11.sp) }
                     }
@@ -1984,6 +2018,7 @@ private fun RiderHomeCompactScreen(
     onToggleAuto: () -> Unit, onToggleMatch: () -> Unit, onToggleGps: () -> Unit,
     onToggleParcel: () -> Unit, onSavePrefs: () -> Unit, onOpenSocial: (String) -> Unit
 ) {
+    val context = LocalContext.current
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         val noticeValid = activeNotice.isNotBlank() && (System.currentTimeMillis() - activeNoticeAtMillis) < TimeUnit.HOURS.toMillis(24L)
         if (noticeValid) {
@@ -1995,11 +2030,22 @@ private fun RiderHomeCompactScreen(
                 Text("Notice: $activeNotice", color = GoldSoft, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             }
         }
-        Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(NavyPanel).border(1.dp, BorderGold, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 5.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                if (unlocked) "Active: ${rider.validityDays}d ${rider.hoursLeft}h • Target: ₹2000" else "${ui.ttsExpired} • Target: ₹2000",
-                color = if (unlocked) Color(0xFF4ADE80) else GoldSoft, fontSize = 10.sp, modifier = Modifier.weight(1f)
-            )
+        // Rider Identity Card: फ़ोटो, नाम, मोबाइल नंबर और वाहन (क्लिक पर डायरेक्ट डाउनलोड)
+        Row(
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(NavyPanel).border(1.dp, BorderGold, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(modifier = Modifier.clickable {
+                val ok = saveMediaToGallery(context, null, android.R.drawable.ic_menu_gallery, "RiderPhoto_${rider.phone}", false)
+                Toast.makeText(context, if (ok) "Rider photo downloaded" else "Download failed", Toast.LENGTH_SHORT).show()
+            }) {
+                RiderPhotoAvatar(rider.name, Modifier.size(38.dp))
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text("${rider.name} • ${rider.vehicle.label}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Text("${rider.phone} • Tap photo to download", color = GoldSoft, fontSize = 10.sp)
+            }
             Button(onClick = onRechargeClick, colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = NavyBg), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp), modifier = Modifier.height(26.dp)) {
                 Text(ui.recharge, fontWeight = FontWeight.Bold, fontSize = 10.sp)
             }
@@ -2016,7 +2062,7 @@ private fun RiderHomeCompactScreen(
         Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(NavyPanel).padding(horizontal = 8.dp, vertical = 5.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
                 Text("Rapido / Uber • 0.00ms Auto", color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                Text(if (autoAcceptOn && unlocked) "Active (Accept/Confirm/Match)" else "Locked / Standby", color = Color.LightGray, fontSize = 10.sp)
+                Text(if (autoAcceptOn && unlocked) "Active (All Lang: Accept/Confirm/Match)" else "Locked / Standby", color = Color.LightGray, fontSize = 10.sp)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 Button(
@@ -2253,7 +2299,7 @@ private fun LiveChatScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text("Online / Offline:", color = GoldSoft, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                Text("Tap rider icon to view details", color = Color.LightGray, fontSize = 10.sp)
+                Text("Tap rider icon to download photo", color = Color.LightGray, fontSize = 10.sp)
             }
         }
         if (showGroupInviteBadge) {
@@ -2484,6 +2530,7 @@ private fun AdminDashboardScreen(
 
 @Composable
 private fun AdminRidersScreen(riders: List<RiderAccount>, filterMode: String, query: String, onQueryChange: (String) -> Unit, onBack: () -> Unit, onInspect: (RiderAccount) -> Unit) {
+    val context = LocalContext.current
     var localFilter by remember(filterMode) { mutableStateOf(filterMode) }
     val filtered = riders.filter { r ->
         val okMode = when (localFilter) { "ONLINE" -> r.isOnline; "OFFLINE" -> !r.isOnline; else -> true }
@@ -2502,7 +2549,10 @@ private fun AdminRidersScreen(riders: List<RiderAccount>, filterMode: String, qu
             items(filtered, key = { it.id }) { r ->
                 Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(NavyPanel).border(1.dp, BorderGold.copy(0.5f), RoundedCornerShape(8.dp)).clickable { onInspect(r) }.padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(modifier = Modifier.clickable { onInspect(r) }) {
+                        Box(modifier = Modifier.clickable {
+                            val ok = saveMediaToGallery(context, null, android.R.drawable.ic_menu_gallery, "RiderPhoto_${r.phone}", false)
+                            Toast.makeText(context, if (ok) "Rider photo downloaded" else "Download failed", Toast.LENGTH_SHORT).show()
+                        }) {
                             RiderPhotoAvatar(r.name, Modifier.size(36.dp))
                         }
                         Column {
