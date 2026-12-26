@@ -1,9 +1,10 @@
 package com.riderspecial.app
 
+import android.Manifest
 import android.content.ContentValues
 import android.content.Context
-import android.Manifest
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -13,10 +14,6 @@ import android.media.Ringtone
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
-import android.content.SharedPreferences
-import androidx.compose.foundation.Image
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import android.os.Bundle
 import android.provider.MediaStore
 import android.provider.Settings
@@ -26,6 +23,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -64,7 +62,6 @@ import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PhoneCallback
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.AlertDialog
@@ -83,6 +80,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -93,11 +91,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -233,7 +233,7 @@ private fun stringsForLanguage(lang: String): UiStrings = when (lang) {
     )
     "Kannada" -> UiStrings(
         "ಮುಖಪುಟ", "ರೀಚಾರ್ಜ್", "ಇಂದಿನ ರೈಡ್‌ಗಳು", "ಒಟ್ಟು ರೈಡ್‌ಗಳು",
-        "ಪಿಕಪ್ ಗರಿಷ್ಠ (Km)", "ಡ್ರಾಪ್ ಗರಿಷ್ಠ (Km)", "ಕನಿಷ್ಠ ದರ + ಟಿಪ್ (₹)",
+        "ಪಿಕಪ್ ಗರಿಷ್ಠ (Km)", "ಡ್ರಾಪ್ ಗರಿಷ್ಠ (Km)", "ಕನಿಷ್ಠ ದರ + ತಿಪ್ (₹)",
         "Rapido ಮಾತ್ರ", "ಧ್ವನಿ / TTS", "ಸೆಟ್ಟಿಂಗ್‌ಗಳನ್ನು ಉಳಿಸಿ",
         "ಧ್ವನಿ ಎಚ್ಚರಿಕೆ ಆನ್", "ಧ್ವನಿ ಎಚ್ಚರಿಕೆ ಆಫ್", "ಸೆಟ್ಟಿಂಗ್‌ಗಳು ಉಳಿಸಲ್ಪಟ್ಟಿವೆ", "ಪ್ಲಾನ್ ಮುಗಿದಿದೆ, ಮೊದಲು ರೀಚಾರ್ಜ್ ಮಾಡಿ"
     )
@@ -330,7 +330,7 @@ private fun setSpeakerphoneCompat(audioManager: AudioManager?, enabled: Boolean)
     audioManager?.isSpeakerphoneOn = enabled
 }
 
-private fun adjustDaysClamped(current: Int, delta: Int): Int = (current + delta).coerceAtLeast(0)
+private fun adjustDaysClamped(current: Int, delta: Int): Int = (current + delta).coerceIn(0, 365)
 
 private fun saveMediaToGallery(
     context: Context,
@@ -495,6 +495,10 @@ fun CaptainSmartProApp(
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
     val nowMillis = remember { System.currentTimeMillis() }
 
+    val prefs: SharedPreferences = remember {
+        context.getSharedPreferences("captain_smart_pro_prefs", Context.MODE_PRIVATE)
+    }
+
     var screen by remember { mutableStateOf(AppScreen.RIDER_HOME) }
     var showMenu by remember { mutableStateOf(false) }
     var showLangDialog by remember { mutableStateOf(false) }
@@ -502,13 +506,10 @@ fun CaptainSmartProApp(
     var showReferralDialog by remember { mutableStateOf(false) }
     var showTrialDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
-    var selectedLanguage by remember { mutableStateOf(context.getSharedPreferences("captain_smart_pro_prefs", Context.MODE_PRIVATE).getString("selected_language", "English") ?: "English") }
+    var selectedLanguage by remember { mutableStateOf(prefs.getString("selected_language", "English") ?: "English") }
     val ui = remember(selectedLanguage) { stringsForLanguage(selectedLanguage) }
     val activeLocale = remember(selectedLanguage) { localeForLanguage(selectedLanguage) }
 
-    val prefs: SharedPreferences = remember {
-        context.getSharedPreferences("captain_smart_pro_prefs", Context.MODE_PRIVATE)
-    }
     var adminOnline by remember { mutableStateOf(prefs.getBoolean("admin_online", true)) }
     var wrongPassAttempts by remember { mutableStateOf(prefs.getInt("wrong_pass_attempts", 0)) }
     var lockoutUntilMillis by remember { mutableStateOf(prefs.getLong("lockout_until_millis", 0L)) }
@@ -570,7 +571,7 @@ fun CaptainSmartProApp(
     var callPeerName by remember { mutableStateOf<String?>(null) }
     var playingAudioId by remember { mutableStateOf<String?>(null) }
     val mediaPlayer = remember { MediaPlayer() }
-    androidx.compose.runtime.DisposableEffect(Unit) {
+    DisposableEffect(Unit) {
         onDispose {
             runCatching {
                 mediaPlayer.stop()
@@ -618,16 +619,17 @@ fun CaptainSmartProApp(
     val currentRider = riders.firstOrNull { it.id == selectedRiderId } ?: riders.first()
     val riderUnlocked = currentRider.validityDays > 0 && !currentRider.isBlocked
 
-    var pickupMax by remember { mutableStateOf("50") }
-    var dropMax by remember { mutableStateOf("100") }
-    var minFareTip by remember { mutableStateOf("50") }
-    var pickupCapEnabled by remember { mutableStateOf(true) }
-    var dropCapEnabled by remember { mutableStateOf(true) }
-    var minFareEnabled by remember { mutableStateOf(true) }
+    var pickupMax by remember { mutableStateOf(prefs.getString("pickup_max", "50") ?: "50") }
+    var dropMax by remember { mutableStateOf(prefs.getString("drop_max", "100") ?: "100") }
+    var minFareTip by remember { mutableStateOf(prefs.getString("min_fare_tip", "50") ?: "50") }
+    var pickupCapEnabled by remember { mutableStateOf(prefs.getBoolean("pickup_cap_enabled", true)) }
+    var dropCapEnabled by remember { mutableStateOf(prefs.getBoolean("drop_cap_enabled", true)) }
+    var minFareEnabled by remember { mutableStateOf(prefs.getBoolean("min_fare_enabled", true)) }
     var onlyRapido by remember { mutableStateOf(prefs.getBoolean("only_rapido", true)) }
     var olaUberEnabled by remember { mutableStateOf(prefs.getBoolean("ola_uber_enabled", false)) }
     var playSoundTts by remember { mutableStateOf(prefs.getBoolean("play_sound_tts", true)) }
-    var autoAcceptOn by remember { mutableStateOf(false) }
+    var autoAcceptOn by remember { mutableStateOf(prefs.getBoolean("auto_accept_on", false)) }
+    var matchButtonEnabled by remember { mutableStateOf(prefs.getBoolean("match_button_enabled", true)) }
     var gpsLiveOn by remember { mutableStateOf(false) }
     var parcelOnlyOn by remember { mutableStateOf(false) }
     var overlayGranted by remember { mutableStateOf(false) }
@@ -662,6 +664,58 @@ fun CaptainSmartProApp(
     var pendingMediaIsVideo by remember { mutableStateOf(false) }
     var pendingMediaIsPhoto by remember { mutableStateOf(false) }
     var pendingMediaUri by remember { mutableStateOf<Uri?>(null) }
+
+    // 188+ राइडर्स लाइव सिंक (RiderSyncHelper.listenAllRiders) + सोशल लिंक्स लाइव सिंक
+    LaunchedEffect(Unit) {
+        runCatching {
+            RiderSyncHelper.listenAllRiders { synced ->
+                if (synced.isNotEmpty()) {
+                    riders = synced.mapIndexed { idx, row ->
+                        val vType = when {
+                            row.vehicle.contains("Auto", true) -> RiderVehicleType.AUTO
+                            row.vehicle.contains("Cab", true) -> RiderVehicleType.CAB
+                            row.vehicle.contains("EV", true) -> RiderVehicleType.EV_SCOOTY
+                            row.vehicle.contains("Scooty", true) -> RiderVehicleType.SCOOTY
+                            row.vehicle.contains("Rickshaw", true) -> RiderVehicleType.E_RICKSHAW
+                            else -> RiderVehicleType.BIKE
+                        }
+                        RiderAccount(
+                            id = row.phone.ifBlank { (idx + 1).toString() },
+                            name = row.name.ifBlank { "Rider ${idx + 1}" },
+                            phone = row.phone,
+                            vehicle = vType,
+                            isOnline = row.isOnline,
+                            isApproved = row.validityDays > 0 && !row.isBlocked,
+                            validityDays = row.validityDays.coerceIn(0, 365),
+                            referralCount = row.referralCount,
+                            isBlocked = row.isBlocked
+                        )
+                    }
+                }
+            }
+        }
+        runCatching {
+            RiderSyncHelper.listenSocialLinks { map ->
+                map["facebook"]?.takeIf { it.isNotBlank() }?.let { socialFb = it }
+                map["whatsapp"]?.takeIf { it.isNotBlank() }?.let { socialWa = it }
+                map["telegram"]?.takeIf { it.isNotBlank() }?.let { socialTg = it }
+                map["youtube"]?.takeIf { it.isNotBlank() }?.let { socialYt = it }
+                map["instagram"]?.takeIf { it.isNotBlank() }?.let { socialIg = it }
+                map["twitter"]?.takeIf { it.isNotBlank() }?.let { socialX = it }
+            }
+        }
+    }
+
+    val activeSocialLinks = remember(socialFb, socialWa, socialTg, socialYt, socialIg, socialX) {
+        listOf(
+            SocialLinkItem("Facebook", "f", Color(0xFF1877F2), socialFb),
+            SocialLinkItem("WhatsApp", "W", Color(0xFF25D366), socialWa),
+            SocialLinkItem("Telegram", "T", Color(0xFF229ED9), socialTg),
+            SocialLinkItem("YouTube", "Y", Color(0xFFFF0000), socialYt),
+            SocialLinkItem("Instagram", "I", Color(0xFFE1306C), socialIg),
+            SocialLinkItem("Twitter", "X", Color(0xFF1DA1F2), socialX)
+        )
+    }
 
     val qrPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
@@ -806,10 +860,18 @@ fun CaptainSmartProApp(
         }
     }
 
-    LaunchedEffect(riderUnlocked, autoAcceptOn, playSoundTts) {
+    // 0.00ms तुरंत ऑटो-एक्सेप्ट + लगातार रिट्राई सिग्नल + Match बटन सिंक
+    LaunchedEffect(riderUnlocked, autoAcceptOn, matchButtonEnabled, playSoundTts) {
         AutoAcceptGateConfig.isPlanActive = riderUnlocked
         AutoAcceptGateConfig.autoAcceptEnabled = riderUnlocked && autoAcceptOn
         AutoAcceptGateConfig.ttsEnabled = playSoundTts
+        prefs.edit()
+            .putBoolean("auto_accept_on", autoAcceptOn)
+            .putBoolean("match_button_enabled", matchButtonEnabled)
+            .putLong("auto_accept_delay_ms", 0L)
+            .putBoolean("auto_accept_retry_until_accepted", true)
+            .putBoolean("accept_match_confirm_all", riderUnlocked && autoAcceptOn && matchButtonEnabled)
+            .apply()
         if (!riderUnlocked) {
             autoAcceptOn = false
             gpsLiveOn = false
@@ -866,12 +928,6 @@ fun CaptainSmartProApp(
                     }
                 }
             }
-        }
-        riders = riders.map { r ->
-            val d = prefs.getInt("rider_${r.id}_days", -1)
-            val app = prefs.getBoolean("rider_${r.id}_approved", r.isApproved)
-            val blk = prefs.getBoolean("rider_${r.id}_blocked", r.isBlocked)
-            if (d >= 0) r.copy(validityDays = d, isApproved = app, isBlocked = blk) else r
         }
     }
 
@@ -1040,8 +1096,10 @@ fun CaptainSmartProApp(
                         pickupMax = pickupMax, dropMax = dropMax, minFareTip = minFareTip,
                         pickupCapEnabled = pickupCapEnabled, dropCapEnabled = dropCapEnabled, minFareEnabled = minFareEnabled,
                         onlyRapido = onlyRapido, olaUberEnabled = olaUberEnabled, playSoundTts = playSoundTts,
-                        autoAcceptOn = autoAcceptOn, gpsLiveOn = gpsLiveOn, parcelOnlyOn = parcelOnlyOn,
+                        autoAcceptOn = autoAcceptOn, matchButtonEnabled = matchButtonEnabled,
+                        gpsLiveOn = gpsLiveOn, parcelOnlyOn = parcelOnlyOn,
                         overlayGranted = overlayGranted || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && Settings.canDrawOverlays(context)),
+                        socialLinks = activeSocialLinks,
                         onRechargeClick = { screen = AppScreen.SUBSCRIPTION_QR },
                         onOpenAccessibility = { runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } },
                         onOpenBattery = { runCatching { context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } },
@@ -1065,7 +1123,16 @@ fun CaptainSmartProApp(
                         },
                         onToggleAuto = {
                             if (!riderUnlocked) { onSpeak(ui.ttsExpired, activeLocale); screen = AppScreen.SUBSCRIPTION_QR }
-                            else { autoAcceptOn = !autoAcceptOn; onSpeak(if (autoAcceptOn) "Auto accept on" else "Auto accept off", activeLocale) }
+                            else {
+                                autoAcceptOn = !autoAcceptOn
+                                onSpeak(if (autoAcceptOn) "Auto accept on 0ms" else "Auto accept off", activeLocale)
+                            }
+                        },
+                        onToggleMatch = {
+                            matchButtonEnabled = !matchButtonEnabled
+                            val msg = if (matchButtonEnabled) "Match button on" else "Match button off"
+                            onSpeak(msg, activeLocale)
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                         },
                         onToggleGps = {
                             if (!riderUnlocked) screen = AppScreen.SUBSCRIPTION_QR
@@ -1091,11 +1158,14 @@ fun CaptainSmartProApp(
                                 .putBoolean("only_rapido", onlyRapido)
                                 .putBoolean("ola_uber_enabled", olaUberEnabled)
                                 .putBoolean("play_sound_tts", playSoundTts)
+                                .putBoolean("match_button_enabled", matchButtonEnabled)
+                                .putLong("auto_accept_delay_ms", 0L)
+                                .putBoolean("auto_accept_retry_until_accepted", true)
                                 .apply()
                             onSpeak(ui.ttsSaved, activeLocale)
                             Toast.makeText(context, ui.ttsSaved, Toast.LENGTH_SHORT).show()
                         },
-                        onOpenSocial = { url -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }
+                        onOpenSocial = { url -> RiderSyncHelper.openSocialLink(context, url) }
                     )
 
                     AppScreen.SUBSCRIPTION_QR -> SubscriptionQrScreen(
@@ -1168,7 +1238,6 @@ fun CaptainSmartProApp(
                                                 start()
                                             }
                                             prefs.edit().putString("active_rec_path", outFile.absolutePath).apply()
-                                            context.getSharedPreferences("csp_recorder_holder", Context.MODE_PRIVATE)
                                             activeRecorderHolder.recorder = rec
                                             activeRecorderHolder.filePath = outFile.absolutePath
                                         }
@@ -1250,7 +1319,7 @@ fun CaptainSmartProApp(
                                 chatItems = chatItems.map { if (it.id == item.id) it.copy(status = ProofStatus.APPROVED) else it }
                                 riders = riders.map { r ->
                                     if (r.phone == item.phone) {
-                                        val next = r.validityDays + days
+                                        val next = adjustDaysClamped(r.validityDays, days)
                                         prefs.edit().putInt("rider_${r.id}_days", next).putBoolean("rider_${r.id}_approved", true).apply()
                                         r.copy(validityDays = next, isApproved = true)
                                     } else r
@@ -1395,9 +1464,7 @@ fun CaptainSmartProApp(
                                         passwordVerifiedThisSession = true
                                         if (knownAdminDeviceId == null || knownAdminDeviceId == currentDeviceId) {
                                             knownAdminDeviceId = currentDeviceId
-                                            prefs.edit()
-                                                .putString("known_admin_device_id", currentDeviceId)
-                                                .apply()
+                                            prefs.edit().putString("known_admin_device_id", currentDeviceId).apply()
                                             adminPasswordInput = ""
                                             screen = AppScreen.ADMIN_DASHBOARD
                                         } else {
@@ -1422,9 +1489,7 @@ fun CaptainSmartProApp(
                                     if (answerOk) {
                                         adminSecurityVerified = true
                                         knownAdminDeviceId = currentDeviceId
-                                        prefs.edit()
-                                            .putString("known_admin_device_id", currentDeviceId)
-                                            .apply()
+                                        prefs.edit().putString("known_admin_device_id", currentDeviceId).apply()
                                         adminPasswordInput = ""
                                         wifeSecurityAnswer = ""
                                         screen = AppScreen.ADMIN_DASHBOARD
@@ -1461,6 +1526,7 @@ fun CaptainSmartProApp(
                         onUploadQr = { qrPickerLauncher.launch("image/*") },
                         activeNotice = activeNotice,
                         noticeInput = noticeText,
+                        socialLinks = activeSocialLinks,
                         onNoticeInputChange = { noticeText = it },
                         onPublishNotice = {
                             val trimmed = noticeText.trim()
@@ -1494,7 +1560,7 @@ fun CaptainSmartProApp(
                         onOpenUpiQr = { showQrDialog = true },
                         onOpenLinks = { screen = AppScreen.RIDER_HOME },
                         onOpenRiders = { riderFilterMode = it; screen = AppScreen.ADMIN_RIDERS },
-                        onOpenSocial = { url -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }
+                        onOpenSocial = { url -> RiderSyncHelper.openSocialLink(context, url) }
                     )
 
                     AppScreen.ADMIN_RIDERS -> AdminRidersScreen(
@@ -1502,6 +1568,7 @@ fun CaptainSmartProApp(
                         onQueryChange = { riderSearchQuery = it }, onBack = { screen = AppScreen.ADMIN_DASHBOARD },
                         onInspect = { inspectRider = it; customDaysText = "30" }
                     )
+
                     AppScreen.ADMIN_BLOCKED -> {
                         val blockedList = riders.filter { it.isBlocked }
                         Column(modifier = Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1525,6 +1592,7 @@ fun CaptainSmartProApp(
                             }
                         }
                     }
+
                     AppScreen.ADMIN_SUBSCRIBED -> {
                         val activeSubs = riders.filter { it.validityDays > 0 && !it.isBlocked }
                         Column(modifier = Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1572,40 +1640,40 @@ fun CaptainSmartProApp(
                     }
                 }
             } else {
-            Dialog(onDismissRequest = { callMinimized = true }) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(NavyPanel).border(2.dp, GoldAccent, RoundedCornerShape(18.dp)).padding(18.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(modifier = Modifier.size(64.dp).clip(CircleShape).background(GoldAccent.copy(alpha = 0.2f)).border(1.5.dp, GoldAccent, CircleShape), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.Call, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(32.dp))
-                    }
-                    Text(peer, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                    Text(callStatusText, color = GoldSoft, fontSize = 12.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                        Button(
-                            onClick = { callMuted = !callMuted; runCatching { audioManager?.isMicrophoneMute = callMuted } },
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColors(containerColor = if (callMuted) GoldAccent else NavyField, contentColor = if (callMuted) NavyBg else Color.White)
-                        ) { Text(if (callMuted) "Muted" else "Mute", fontSize = 11.sp) }
-                        Button(
-                            onClick = {
-                                callSpeakerOn = !callSpeakerOn
-                                runCatching { setSpeakerphoneCompat(audioManager, callSpeakerOn) }
-                            },
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColors(containerColor = if (callSpeakerOn) GreenBtn else NavyField, contentColor = Color.White)
-                        ) { Text(if (callSpeakerOn) "Speaker ON" else "Earpiece", fontSize = 11.sp) }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                        Button(onClick = { onPlayRing(false); callStatusText = "Connected (Live Audio)" }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = GreenBtn)) { Text("Answer", fontWeight = FontWeight.Bold) }
-                        Button(onClick = { endAudioCall(declined = false) }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = RedBtn)) { Text("Disconnect Call", fontWeight = FontWeight.Bold) }
-                    }
-                    TextButton(onClick = { callMinimized = true }) {
-                        Text("Background / Use App During Call", color = GoldSoft, fontSize = 11.sp)
+                Dialog(onDismissRequest = { callMinimized = true }) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(NavyPanel).border(2.dp, GoldAccent, RoundedCornerShape(18.dp)).padding(18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(modifier = Modifier.size(64.dp).clip(CircleShape).background(GoldAccent.copy(alpha = 0.2f)).border(1.5.dp, GoldAccent, CircleShape), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Call, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(32.dp))
+                        }
+                        Text(peer, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        Text(callStatusText, color = GoldSoft, fontSize = 12.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            Button(
+                                onClick = { callMuted = !callMuted; runCatching { audioManager?.isMicrophoneMute = callMuted } },
+                                modifier = Modifier.weight(1f),
+                                colors = ButtonDefaults.buttonColors(containerColor = if (callMuted) GoldAccent else NavyField, contentColor = if (callMuted) NavyBg else Color.White)
+                            ) { Text(if (callMuted) "Muted" else "Mute", fontSize = 11.sp) }
+                            Button(
+                                onClick = {
+                                    callSpeakerOn = !callSpeakerOn
+                                    runCatching { setSpeakerphoneCompat(audioManager, callSpeakerOn) }
+                                },
+                                modifier = Modifier.weight(1f),
+                                colors = ButtonDefaults.buttonColors(containerColor = if (callSpeakerOn) GreenBtn else NavyField, contentColor = Color.White)
+                            ) { Text(if (callSpeakerOn) "Speaker ON" else "Earpiece", fontSize = 11.sp) }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            Button(onClick = { onPlayRing(false); callStatusText = "Connected (Live Audio)" }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = GreenBtn)) { Text("Answer", fontWeight = FontWeight.Bold) }
+                            Button(onClick = { endAudioCall(declined = false) }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = RedBtn)) { Text("Disconnect Call", fontWeight = FontWeight.Bold) }
+                        }
+                        TextButton(onClick = { callMinimized = true }) {
+                            Text("Background / Use App During Call", color = GoldSoft, fontSize = 11.sp)
+                        }
                     }
                 }
-            }
             }
         }
 
@@ -1679,9 +1747,12 @@ fun CaptainSmartProApp(
                         }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = RedBtn)) { Text("Fake Cancel", fontSize = 11.sp) }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Button(onClick = { val nextBlk = !r.isBlocked
+                        Button(onClick = {
+                            val nextBlk = !r.isBlocked
                             riders = riders.map { if (it.id == r.id) it.copy(isBlocked = nextBlk) else it }
-                            prefs.edit().putBoolean("rider_${r.id}_blocked", nextBlk).apply(); inspectRider = null }, modifier = Modifier.weight(1f)) { Text(if (r.isBlocked) "Unblock" else "Block", fontSize = 11.sp) }
+                            prefs.edit().putBoolean("rider_${r.id}_blocked", nextBlk).apply()
+                            inspectRider = null
+                        }, modifier = Modifier.weight(1f)) { Text(if (r.isBlocked) "Unblock" else "Block", fontSize = 11.sp) }
                         Button(onClick = {
                             riders = riders.filterNot { it.id == r.id }
                             prefs.edit()
@@ -1908,11 +1979,16 @@ private fun RiderHomeCompactScreen(
     activeNoticeAtMillis: Long,
     pickupMax: String, dropMax: String, minFareTip: String,
     pickupCapEnabled: Boolean, dropCapEnabled: Boolean, minFareEnabled: Boolean,
-    onlyRapido: Boolean, olaUberEnabled: Boolean, playSoundTts: Boolean, autoAcceptOn: Boolean, gpsLiveOn: Boolean, parcelOnlyOn: Boolean,
-    overlayGranted: Boolean, onRechargeClick: () -> Unit, onOpenAccessibility: () -> Unit, onOpenBattery: () -> Unit,
+    onlyRapido: Boolean, olaUberEnabled: Boolean, playSoundTts: Boolean,
+    autoAcceptOn: Boolean, matchButtonEnabled: Boolean,
+    gpsLiveOn: Boolean, parcelOnlyOn: Boolean,
+    overlayGranted: Boolean,
+    socialLinks: List<SocialLinkItem>,
+    onRechargeClick: () -> Unit, onOpenAccessibility: () -> Unit, onOpenBattery: () -> Unit,
     onOpenOverlay: () -> Unit, onPickupChange: (String) -> Unit, onDropChange: (String) -> Unit, onFareChange: (String) -> Unit,
     onPickupCapToggle: (Boolean) -> Unit, onDropCapToggle: (Boolean) -> Unit, onMinFareToggle: (Boolean) -> Unit,
-    onOnlyRapidoChange: (Boolean) -> Unit, onOlaUberChange: (Boolean) -> Unit, onTtsChange: (Boolean) -> Unit, onToggleAuto: () -> Unit, onToggleGps: () -> Unit,
+    onOnlyRapidoChange: (Boolean) -> Unit, onOlaUberChange: (Boolean) -> Unit, onTtsChange: (Boolean) -> Unit,
+    onToggleAuto: () -> Unit, onToggleMatch: () -> Unit, onToggleGps: () -> Unit,
     onToggleParcel: () -> Unit, onSavePrefs: () -> Unit, onOpenSocial: (String) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1945,12 +2021,27 @@ private fun RiderHomeCompactScreen(
             OutlinedButton(onClick = onOpenOverlay, modifier = Modifier.weight(1f).height(30.dp), contentPadding = PaddingValues(2.dp)) { Text(if (overlayGranted) "Overlay ✓" else "Overlay", color = GoldSoft, fontSize = 10.sp, maxLines = 1) }
         }
         Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(NavyPanel).padding(horizontal = 8.dp, vertical = 5.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Column {
-                Text("Rapido • 81% • Mobile Data", color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                Text(if (autoAcceptOn && unlocked) "Active" else "Locked / Standby", color = Color.LightGray, fontSize = 10.sp)
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Rapido / Uber • 0.00ms Auto", color = GoldAccent, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                Text(if (autoAcceptOn && unlocked) "Active (Accept/Confirm/Match)" else "Locked / Standby", color = Color.LightGray, fontSize = 10.sp)
             }
-            Button(onClick = onToggleAuto, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp), modifier = Modifier.height(28.dp), colors = ButtonDefaults.buttonColors(containerColor = if (autoAcceptOn && unlocked) GreenBtn else GoldAccent, contentColor = if (autoAcceptOn && unlocked) Color.White else NavyBg)) {
-                Text(if (autoAcceptOn && unlocked) "AUTO ON" else "AUTO OFF", fontWeight = FontWeight.Bold, fontSize = 10.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Button(
+                    onClick = onToggleMatch,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    modifier = Modifier.height(28.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = if (matchButtonEnabled && unlocked) GoldAccent else NavyField, contentColor = if (matchButtonEnabled && unlocked) NavyBg else Color.White)
+                ) {
+                    Text(if (matchButtonEnabled) "MATCH ON" else "MATCH OFF", fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                }
+                Button(
+                    onClick = onToggleAuto,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    modifier = Modifier.height(28.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = if (autoAcceptOn && unlocked) GreenBtn else GoldAccent, contentColor = if (autoAcceptOn && unlocked) Color.White else NavyBg)
+                ) {
+                    Text(if (autoAcceptOn && unlocked) "AUTO ON" else "AUTO OFF", fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1967,7 +2058,7 @@ private fun RiderHomeCompactScreen(
         Button(onClick = onSavePrefs, modifier = Modifier.fillMaxWidth().height(36.dp), colors = ButtonDefaults.buttonColors(containerColor = GreenBtn)) {
             Text(ui.savePrefs, fontWeight = FontWeight.Bold, fontSize = 11.sp)
         }
-        FullNameSocialBar(onOpenSocial)
+        FullNameSocialBar(socialLinks, onOpenSocial)
     }
 }
 
@@ -2006,15 +2097,7 @@ private fun CompactSwitch(label: String, checked: Boolean, onChecked: (Boolean) 
 private data class SocialLinkItem(val name: String, val badge: String, val color: Color, val url: String)
 
 @Composable
-private fun FullNameSocialBar(onOpen: (String) -> Unit) {
-    val links = listOf(
-        SocialLinkItem("Facebook", "f", Color(0xFF1877F2), "https://facebook.com"),
-        SocialLinkItem("WhatsApp", "W", Color(0xFF25D366), "https://whatsapp.com"),
-        SocialLinkItem("Telegram", "T", Color(0xFF229ED9), "https://t.me"),
-        SocialLinkItem("YouTube", "Y", Color(0xFFFF0000), "https://youtube.com"),
-        SocialLinkItem("Instagram", "I", Color(0xFFE1306C), "https://instagram.com"),
-        SocialLinkItem("Twitter", "X", Color(0xFF1DA1F2), "https://x.com")
-    )
+private fun FullNameSocialBar(links: List<SocialLinkItem>, onOpen: (String) -> Unit) {
     Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(NavyPanel).border(1.dp, BorderGold.copy(0.5f), RoundedCornerShape(8.dp)).padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { links.take(3).forEach { SocialChip(it, Modifier.weight(1f), onOpen) } }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { links.drop(3).forEach { SocialChip(it, Modifier.weight(1f), onOpen) } }
@@ -2134,7 +2217,7 @@ private fun LiveChatScreen(
     val context = LocalContext.current
     val mediaPlayer = remember { MediaPlayer() }
     var playingAudioId by remember { mutableStateOf<String?>(null) }
-    androidx.compose.runtime.DisposableEffect(Unit) {
+    DisposableEffect(Unit) {
         onDispose { runCatching { mediaPlayer.stop(); mediaPlayer.release() } }
     }
     Column(modifier = Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2363,6 +2446,7 @@ private fun AdminDashboardScreen(
     onUploadQr: () -> Unit,
     activeNotice: String = "",
     noticeInput: String,
+    socialLinks: List<SocialLinkItem>,
     onNoticeInputChange: (String) -> Unit,
     onPublishNotice: () -> Unit,
     onClearNotice: () -> Unit = {},
@@ -2384,7 +2468,6 @@ private fun AdminDashboardScreen(
             CompactStat("Today Earning", "₹$todayEarning", Modifier.weight(1f))
             CompactStat("All Today Earning", "₹$allTodayEarning", Modifier.weight(1f))
         }
-
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Button(onClick = { onOpenRiders("ALL") }, modifier = Modifier.weight(1f)) { Text("All Riders", fontSize = 11.sp) }
             Button(onClick = onToggleAdminOnline, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = if (adminOnline) GreenBtn else RedBtn)) {
@@ -2402,7 +2485,7 @@ private fun AdminDashboardScreen(
                 OutlinedButton(onClick = onClearNotice) { Text("Remove", color = Color(0xFFFCA5A5), fontSize = 10.sp) }
             }
         }
-        FullNameSocialBar(onOpenSocial)
+        FullNameSocialBar(socialLinks, onOpenSocial)
     }
 }
 
@@ -2455,7 +2538,7 @@ private fun NotificationsScreen(
     var durationSec by remember { mutableStateOf(0) }
     var playingNotifAudio by remember { mutableStateOf(false) }
 
-    androidx.compose.runtime.DisposableEffect(Unit) {
+    DisposableEffect(Unit) {
         onDispose { runCatching { player.stop(); player.release() } }
     }
 
